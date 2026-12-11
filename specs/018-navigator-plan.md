@@ -1117,12 +1117,12 @@ Goal: captures show the navigator with several workspaces, the filter modes, eac
 Goal: `docs/tui-walkthrough.md` covers 018 with scenarios that run against a scratch sandbox, and the docs match what shipped.
 
 ### Tasks
-- [ ] Scenarios: rows and groups; Files and its filters; Add workspace…
+- [x] Scenarios: rows and groups; Files and its filters; Add workspace…
       for each route; workspace, project, folder and session commands;
       the `--empty` start. Rewrite 3.1 and 6.4.
-- [ ] Update `docs/tui-design.md`'s navigator, `docs/scryned-protocol.md`
+- [x] Update `docs/tui-design.md`'s navigator, `docs/scryned-protocol.md`
       (`ignored`, `total`, `~`), `tui/mod.rs`'s module table.
-- [ ] Run every scenario against a scratch sandbox through the terminal
+- [x] Run every scenario against a scratch sandbox through the terminal
       driver, never the developer's own.
 
 ### Acceptance criteria
@@ -1136,6 +1136,65 @@ Goal: `docs/tui-walkthrough.md` covers 018 with scenarios that run against a scr
 
 ### Notes
 - Follow 017 Phase 14's way of running scenarios.
+
+### Evidence
+- **Files changed.** `docs/tui-walkthrough.md`: new Scenario 13 (13.1
+  bands, projects and groups; 13.2 the Files tree; 13.3 the filter bar;
+  13.4 from `--empty` to a running shell; 13.5 Add workspace… on each
+  route; 13.6 workspace commands; 13.7 projects and folders; 13.8 agents
+  and shells), the intro, an `--empty` / `-Empty` row in the launch table
+  and its note under what the sandbox holds; 3.1 and 6.4 rewritten; every
+  Changes, root and "Agents and shells list" step moved to Files and rows
+  (1, 2.1, 2.2, 3.2, 3.3, 4.1 step 2's picker, 4.3, 4.4, 5.1–5.5, 6.1,
+  6.3, 8's band, 9 intro, 9.1–9.7, 10.1, 11.2, 12.4, 12.6, 12.7).
+  `docs/tui-design.md`: Add workspace… and New project… (routes, this
+  machine, a required first folder, no roots), workspace commands, running
+  sessions as rows, the context actions table, the filter bar widget, the
+  icons now drawn, empty states and `--empty`, Edit workspace settings…
+  unavailable until 021. `tui/mod.rs`: the `model`, `navigator`, `browse`
+  and `persist` rows name their 018 phases. `docs/scryned-protocol.md`
+  already documents `ignored`, `total` and `root.add`'s `~`: unchanged.
+- **How scenarios ran.** As in 017 Phase 14: a throwaway integration test
+  (deleted) ran `scripts/tui-sandbox.sh --dir <scratch> --bin
+  app/target/debug` in a `Tty` of a temporary host daemon, one scratch
+  sandbox per scenario, each stopped with `--stop --dir`. All of 13, and
+  1, 2.1, 2.2, 3.1–3.3, 4.1, 4.4, 5.4, 6.4 (steps 2–7), 8, 9.1, 9.2, 9.3's
+  dialog, 9.5, 9.7, 12.6 and 12.7's icons ran as written; the text was
+  corrected to what they drew. The remaining edited steps (4.3, 5.1–5.3,
+  5.5, 6.1, 6.3, 9.4, 9.6, 10.1, 11.2, 12.4) changed only "expand `atlas`
+  and open X from its Files", which those runs exercise.
+- **Findings (not fixed here).**
+  1. An untracked folder (`bulk/` from Git) shows no `±` or `?` in All, its
+     files no `?`, and Changed draws it as a file row (`· bulk  ?`).
+     Walkthrough 9.4 and 9.7 note it.
+  2. Add workspace…'s Name field: erasing a name that follows the route
+     fills it in again, so typing appends (`127.0.0.1beta`); a followed name
+     cannot be replaced (`workspaces.rs`, `follow`). 13.5 notes it.
+  3. Add workspace…: when a reason wraps over two or more rows (a long pin
+     field), it draws over the buttons row.
+  4. Ending an agent or shell on purpose (End agent or shell…, or Remove
+     project… › End them) shows `✗ error` on the row, `✗ 1` on the project
+     and an Attention error.
+  5. The `ascii` set still draws `▸`/`▾` (`navigator.rs`, `marker`) and the
+     `›` selection mark, East Asian ambiguous-width characters that set
+     exists to avoid.
+  6. In Focus mode, ← on the active project selects its band rather than
+     collapsing it; 6.4 no longer asks for it. The spec does not say.
+  7. 2.2's override `ΔΔ` fell back to `±` as written, but no notice was
+     seen: a later status (`No such session`) replaced it.
+- **Test count.** 914 before, 914 after; no test added or changed.
+- **Checks.** All nine pass: fmt, clippy, test (914 passed), both wasm
+  builds, Windows clippy and build, `cargo audit` (warnings only),
+  `cargo deny check licenses`.
+- **Deviations.** 13.5's SSH success path against a real host and the
+  Podman and Docker logins were not run (no container runtime or reachable
+  host here); the failure paths were. The PowerShell sandbox (`-Empty`)
+  was not run on Windows.
+- **Drafts used.** Questions 03, 3 (`~`), 4 (Edit workspace settings…
+  unavailable) and 5 (a first folder is required; empty state 3 is a
+  project without sessions).
+- **Developer observations.** None added; Phase 12 already covers SSH to a
+  real host, real terminals' mouse and the captures against the mockup.
 
 ## Phase 12 - Developer testing
 

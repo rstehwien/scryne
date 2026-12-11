@@ -12,11 +12,11 @@
 //! | --- | --- | --- |
 //! | `mod` (here) | Settings, profiles and dialers; the terminal; the event loop; `--snapshot` | 01 |
 //! | [`link`] | One connection worker per profile: connect, sync, follow, reconnect | 01 |
-//! | [`model`] | Per-workspace state: link, daemon, last rows, changed files | 01 |
+//! | [`model`] | Per-workspace state: link, daemon, last rows, changed files, projects' folders and sessions | 01, 018/01, 018/05, 018/07 |
 //! | [`summary`] | Counts and adaptive summary layout | 01 |
 //! | [`glyphs`] | The glyph table (status marks and chrome icons), sets, overrides, widths | 01, 017/06 |
 //! | [`config`] | `tui.toml`: the glyph set and overrides, the theme and role overrides, documents, the keyboard; saves change only their own key | 01, 017/05, 017/16 |
-//! | [`navigator`] | The Projects navigator: disclosure, Focus mode, selection, drawing | 01 |
+//! | [`navigator`] | The Projects navigator: bands, project rows, the Agents and Shells groups, Files with its filter bar, empty states; disclosure, Focus mode, selection, drawing | 01, 018/01, 018/05, 018/06, 018/09 |
 //! | [`attention`] | The global attention panel | 01 |
 //! | [`about`] | About and the event loop's measurements | 01 |
 //! | [`app`] | The model: focus, keys, mouse, opening, moving and splitting panels | 01, 02 |
@@ -26,7 +26,7 @@
 //! | [`commands`] | The command registry: IDs, labels, keys, bindings, targets | 02 |
 //! | [`actions`] | Target capture and revalidation, breadcrumbs, command handlers, pickers | 02 |
 //! | [`palette`], [`menus`] | Fuzzy pickers; the Ctrl+K menu and context menus | 02 |
-//! | [`persist`] | Client state in `tui-state.toml` | 02 |
+//! | [`persist`] | Client state in `tui-state.toml`, with removed workspaces, expansion, filters and Show hidden files | 02, 018/04, 018/05, 018/06 |
 //! | [`terminal`], [`attachments`] | Terminal panels from screen rows; a worker's attachments, input and control | 03 |
 //! | [`host`], [`places`] | The opener and clipboard boundary; files and folders, relative paths, profiles | 03 |
 //! | [`document`], [`docview`] | Documents: identity, refresh timing, source mapping; opening, Temporary tabs, views | 04 |
@@ -35,7 +35,7 @@
 //! | [`buffer`], [`editing`] | The shared edit buffer and undo; Source and Preview edits, comments, Review, close guards | 05 |
 //! | [`save`] | A worker's light saves, the pending-operation store, lookups after reconnecting | 05 |
 //! | [`scripted`] | Labeled scripted dialogs for what the prototype does not do; never any effect | 05 |
-//! | [`browse`] | Folder listings for the navigator's Files; Find file's name matches | 07 |
+//! | [`browse`] | Folder listings for the navigator's Files, Git status and the more-entries row; the Changed and name filters; Find file's name matches | 07, 018/05, 018/06 |
 //! | [`newfile`] | New file here: the name prompt, the folder check, the new file's draft | 07 |
 //! | [`jobs`], [`location`], [`entries`] | File operations off the connection workers; the location browser; the file commands' dialogs and news | 016/04 |
 //! | [`recovery`] | The recovery store of drafts: records, checkpoints, restore, the lock | 016/05 |

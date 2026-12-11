@@ -7,8 +7,10 @@ workspaces. Phase 08 of the plan lists the observations to record and points
 back to these scenario numbers. Scenarios 9 and 10 cover spec 016's file and
 folder operations and draft recovery
 ([spec](../specs/016-file-operations-spec.md), [plan](../specs/016-file-operations-plan.md)),
-and Scenarios 11 and 12 spec 017's themes and chrome
-([spec](../specs/017-visual-design-spec.md), [plan](../specs/017-visual-design-plan.md)).
+Scenarios 11 and 12 spec 017's themes and chrome
+([spec](../specs/017-visual-design-spec.md), [plan](../specs/017-visual-design-plan.md)),
+and Scenario 13 spec 018's navigator
+([spec](../specs/018-navigator-spec.md), [plan](../specs/018-navigator-plan.md)).
 Terms follow [the TUI design](tui-design.md).
 
 Every scenario starts from `--reset`, so it begins with known fixtures. A part
@@ -66,6 +68,7 @@ powershell -ExecutionPolicy Bypass -File scripts\tui-sandbox.ps1 -Reset
 | `tui-sandbox.sh` | `tui-sandbox.ps1` | Effect |
 | --- | --- | --- |
 | `--reset` | `-Reset` | Stop the daemons and rebuild the sandbox from the fixtures |
+| `--empty` | `-Empty` | The daemons, their launch profiles and the fixture folders, but no connection profiles, projects or roots (Scenarios 13.4 and 13.5); a sandbox of the other kind is rebuilt |
 | `--no-tui` | `-NoTui` | Start the daemons and print the command that runs `scry tui` against them; leave them running |
 | `--keep` | `-Keep` | Leave the daemons (and their agents and shells) running after the TUI exits |
 | `--stop [alpha\|beta]` | `-Stop [-Only alpha\|beta]` | Stop both daemons, or one; works from another terminal while the TUI runs |
@@ -111,9 +114,14 @@ terminal). If you used `--keep` or `--no-tui`, run `scripts/tui-sandbox.sh --sto
   - `docs/design.md` with two Mermaid diagrams, a Decision and tasks;
   - an unpushed commit (`CHANGELOG.md`), a staged change (`docs/design.md`),
     an unstaged change (`README.md`) and an untracked `TODO.md`.
-- Both daemons offer two launch profiles: **Shell**, and **Fixture agent**. The
-  fixture agent prints, asks `Continue? [y/n]`, waits for an answer and then
-  finishes, reporting each state as an agent's hooks would.
+- Both daemons offer two launch profiles: **Shell**, and **Fixture agent**,
+  marked as an agent. The fixture agent prints, asks `Continue? [y/n]`, waits
+  for an answer and then finishes, reporting each state as an agent's hooks
+  would; answered `n`, it reports an error and waits until ended. Resumed, its
+  resume rule answers `resumed`.
+- With `--empty`, the same daemons and `work/` folders, but `scry tui` starts
+  with no workspaces: Scenario 13.4 adds them from the navigator's empty
+  states.
 
 ## 1. Sandbox
 
@@ -127,10 +135,13 @@ Spec area: Sandbox; Acceptance 1.
 5. Run `scripts/tui-sandbox.sh --reset --no-tui`, then `scripts/tui-sandbox.sh --stop`.
 
 **Expected:**
-- Step 3: `atlas` and `beacon` show `3 files · 1 review`. `atlas` shows Agents
-  and shells (No agents or shells), Changes (`atlas on main  1 ahead`, `README.md`,
-  `TODO.md  untracked`, `docs/design.md`) and Files (the project root, which
-  → expands to browse its folders).
+- Step 3: `alpha` and `beta` are bands, with their route (`local`, `wss`)
+  and a connected mark at the right. `atlas` and `beacon` show their branch,
+  `main`, one commit ahead, and 3 changed files. Expanded, `atlas` offers New
+  agent here and New shell here, then `FILES` with its filter bar and its
+  folder's entries: folders first (`docs`, holding a change, `images`, `src`,
+  `tools`), then `CHANGELOG.md`, `README.md  M` and `TODO.md  ?`. Scenario 13
+  covers the navigator.
 - Step 4: the TUI exits cleanly and the terminal is restored.
 - Step 5: prints the ready message and the `scry tui` command; `--stop` stops both.
 - Your own `scry` connection profiles and daemon are untouched (`scry` outside
@@ -154,8 +165,9 @@ Spec area: Layout and discovery 2 and 6.
 **Expected:**
 - Every mark occupies exactly one cell in each set your terminal and font can
   draw. `nerd` needs a Nerd Font Mono font. `ascii` uses words.
-- Once several kinds of state compete for the row, `atlas`'s summary switches
-  from words to glyphs with counts, such as `󰭙1 󰷈3 󰜘1` in nerd.
+- Once the agent asks, `atlas`'s row counts it beside its changed files: `󰭙 1
+  󰷈 3` in nerd, `? 1 ± 3` in unicode, and in words in ascii, `input 1 files
+  3`, where the branch drops first to make room.
 - The choice is saved in `app/target/tui-sandbox/client/tui.toml` and the check
   does not return on the next start without `--reset`.
 
@@ -172,9 +184,10 @@ Spec area: Layout and discovery 2 and 6.
 3. Make the window narrow (about 60 columns), then wide again.
 
 **Expected:**
-- Summaries draw `Δ` for changed files.
-- When narrow, summaries fall back from words to glyphs and then wrap.
-  Selection stays put, and inactive projects stay collapsed.
+- Project rows draw `Δ` for changed files (`Δ 3`).
+- At about 60 columns Projects hides (`Compact: navigation hidden`) and
+  comes back as the window widens, its selection where it was and inactive
+  projects still collapsed.
 - An override that does not fit the set (for example two cells wide) is
   refused with a notice. The set's own glyph is used instead.
 
@@ -185,16 +198,20 @@ Spec area: Layout and discovery 1–5.
 ### 3.1 Navigator and Focus mode
 
 1. `scripts/tui-sandbox.sh --reset`.
-2. Expand `atlas` and open `README.md` from its Changes (select it and press Enter).
+2. Select `atlas` and expand it (→). Select `README.md` in its Files and
+   press Enter.
 3. Select `beacon` and activate it: right-click › Activate project (Ctrl+K p a).
-4. Toggle Focus mode (Ctrl+K p f), then toggle it again.
+4. Toggle Focus mode (Ctrl+K p f, or click `Focus mode` in the Projects
+   title), then toggle it again.
 
 **Expected:**
-- Focus mode is on at start: the Projects title shows `Focus mode`.
+- Focus mode is on at start: the Projects title shows `Focus mode ◉`.
+- Step 2: atlas's agents and shells (none yet: New agent here and New shell
+  here), `FILES` and its tree show under it. README opens in Documents.
 - Step 3: the README tab is hidden and `atlas` collapses. Only `beacon`'s
   work shows.
-- Step 4: with Focus mode off, the README tab returns. With it back on, it
-  hides again.
+- Step 4: with Focus mode off (`Focus mode ○`), the README tab returns. With
+  it back on, it hides again.
 - The focused group's edges are heavy (`┃` `━`) and in the accent colour,
   and the status line names it after `Input →`. The command target appears
   as `Target: …` in every palette and menu.
@@ -205,7 +222,8 @@ Spec area: Layout and discovery 1–5.
 2. Click **Ctrl+P Palette**, type `layout`, and look at the list. Press Esc.
 3. Click **Ctrl+K Commands**, browse with ↑↓ and Enter into a category, then
    Esc. Press Ctrl+K and wait: the hints appear after about 300 ms. Press `w`.
-4. Right-click `atlas`, then right-click `README.md` in its Changes.
+4. Expand `atlas` (→). Right-click `atlas`, then right-click `README.md` in
+   its Files.
 5. Open Help › Keyboard shortcuts (Ctrl+K ? k) and scroll it.
 6. Press Ctrl+K then `z` (a key with no command).
 
@@ -216,17 +234,17 @@ Spec area: Layout and discovery 1–5.
 - The menu shows **Command palette** (`/`), then categories `f e s p a g w i ?`. Ctrl+K w shows the Views and
   layout commands with their letters.
 - Right-click selects the row first. Context menus offer the item's own
-  commands. For `README.md` these are Open,
-  Copy path, Copy relative path, Open in default app, Show in file manager,
-  New shell here and New agent here.
+  commands. For `README.md` these are Open, Rename, Move to…, Copy to…,
+  Duplicate, Move to Trash, Copy path, Copy relative path, Open in default
+  app, Show in file manager, New shell here and New agent here.
 - Step 6 reports `Ctrl+K z is not a command` and nothing else happens.
 
 ### 3.3 Named layouts and routing
 
 1. `scripts/tui-sandbox.sh --reset`.
-2. Open `README.md` from `atlas` › Changes, and start a shell: select `atlas`,
-   Agents › New shell here (Ctrl+K a t). The sandbox has one shell profile, so
-   the shell starts without a picker.
+2. Expand `atlas` and open `README.md` from its Files, and start a shell:
+   select `atlas`, Agents › New shell here (Ctrl+K a t). The sandbox has one
+   shell profile, so the shell starts without a picker.
 3. Views › Switch layout (Ctrl+K w l): choose **Agents centered**, then
    **Shared work tabs**, then **Documents centered**.
 
@@ -237,7 +255,7 @@ Spec area: Layout and discovery 1–5.
 - Shared work tabs: Agents and **Work** groups. Documents and terminals route
   to Work as tabs.
 - Each switch moves whole tabs to the new layout's groups. No agent or shell
-  is started or ended: the Agents and shells list in Projects stays the same.
+  is started or ended: atlas's shell row in Projects stays the same.
 - The shell's tab is titled `Shell · atlas`: its profile and last folder,
   never a whole path.
 
@@ -290,8 +308,8 @@ Spec area: Terminals and file actions 1–4.
 ### 4.1 Agent attention, from request to dismissal
 
 1. `scripts/tui-sandbox.sh --reset`.
-2. Select `atlas`; Agents › New agent here (Ctrl+K a n). With one agent
-   profile, **Fixture agent** starts without a picker.
+2. Select `atlas`; Agents › New agent here (Ctrl+K a n). The picker lists
+   **Fixture agent** and, last, how to add an agent profile; press Enter.
 3. Wait about 2 seconds. Then Attention › Next item needing input (Ctrl+K i n),
    or click the item in the Attention panel.
 4. Type `y` and Enter in the agent's panel.
@@ -299,11 +317,13 @@ Spec area: Terminals and file actions 1–4.
    click), and Attention › Dismiss attention (Ctrl+K i d).
 
 **Expected:**
-- Step 2: the agent's panel opens in Agents, showing
+- Step 2: the agent's row appears under `atlas`, and its panel opens in
+  Agents, showing
   `fixture agent: reading the fixtures...`. Its footer reads
   `control free · W×H · Ctrl+K commands`.
 - Step 3: Attention shows 1 with the input glyph and `alpha · atlas · Fixture
-  agent`. `atlas`'s summary counts it.
+  agent`. `atlas`'s row counts it, and the agent's row ends in its input
+  mark.
 - Step 4: the request clears, then a completion appears (`done*`).
 - Step 5: Attention returns to `Nothing needs you`.
 
@@ -348,8 +368,8 @@ Spec area: Terminals and file actions 1–4.
    Enter), and, with the shell focused, run Agents › Fit terminal to panel
    (Ctrl+K a f).
 4. In a second terminal, run `scripts/tui-sandbox.sh --no-tui` and the command
-   it prints, at a different window size. Open the same shell from `atlas` ›
-   Agents and shells.
+   it prints, at a different window size. Open the same shell from its row
+   under `atlas` (select it and press Enter).
 5. In the second TUI, type into the shell, then take control (Ctrl+K a c).
    Then Fit (Ctrl+K a f) in the first TUI.
 
@@ -366,11 +386,11 @@ Spec area: Terminals and file actions 1–4.
 ### 4.4 File and folder actions
 
 1. `scripts/tui-sandbox.sh --reset`.
-2. Right-click `alpha` › `atlas` › Changes › `README.md` and run, in turn: Copy
+2. Expand `atlas`. Right-click `README.md` in its Files and run, in turn: Copy
    path, Copy relative path, Open in default app, Show in file manager (the
    label is Show in Finder on macOS, Show in Explorer on Windows).
-3. Right-click the `atlas` root under Files, and New shell here.
-4. Right-click `beta` › `beacon` › Changes › `README.md`.
+3. Right-click `FILES` under `atlas`, and New shell here.
+4. Expand `beacon` and right-click `README.md` in its Files.
 5. Repeat Copy path in a session without a system clipboard, such as SSH, tmux
    without `set-clipboard on`, GNU screen or the Linux console.
 
@@ -393,7 +413,8 @@ Spec area: Documents and visual rendering 1–4.
 ### 5.1 Preview, Source and Diff
 
 1. `scripts/tui-sandbox.sh --reset`.
-2. Open `atlas` › Changes › `README.md` (select and press Enter).
+2. Expand `atlas` and open `README.md` from its Files (select it and press
+   Enter).
 3. Scroll down with PageDown or the wheel to the diagram, then back up.
 4. Switch with the presentation row's `Source │ Preview │ Diff` control (point
    at a segment, then click), or Edit › Source (Ctrl+K e s), Edit › Preview
@@ -428,7 +449,8 @@ Spec area: Documents and visual rendering 1–4.
 ### 5.2 Temporary and Kept tabs
 
 1. `scripts/tui-sandbox.sh --reset`.
-2. Open `README.md`, then `TODO.md`, from `atlas` › Changes with Enter.
+2. Expand `atlas`. Open `README.md`, then `TODO.md`, from its Files with
+   Enter.
 3. Files › Keep open (Ctrl+K f k). Open `docs/design.md`.
 4. Double-click `README.md` in the navigator.
 
@@ -439,7 +461,8 @@ Spec area: Documents and visual rendering 1–4.
 
 ### 5.3 Following file refresh
 
-1. `scripts/tui-sandbox.sh --reset`. Open `atlas` › Changes › `README.md`.
+1. `scripts/tui-sandbox.sh --reset`. Expand `atlas` and open `README.md`
+   from its Files.
 2. Start a shell in `atlas` and focus it. Run
    `printf '\nAppended line.\n' >> README.md`.
 3. Watch the README header, then run the command again several times within a
@@ -455,18 +478,19 @@ Spec area: Documents and visual rendering 1–4.
 
 ### 5.4 An image file
 
-1. `scripts/tui-sandbox.sh --reset`. Expand `atlas`, then its root under
-   Files (select it and press →), then `images`.
+1. `scripts/tui-sandbox.sh --reset`. Expand `atlas`, then `images` in its
+   Files (select it and press →).
 2. Select `checker.png` and press Enter. Switch to Source.
 
 **Expected:** Preview shows the picture. Source says the file is binary. The
-file is unchanged, so it is not in Changes: Files and Find file open any file.
+file is unchanged, so it has no status letter: Files and Find file open any
+file.
 
 ### 5.5 Highlighted code
 
 1. `scripts/tui-sandbox.sh --reset`. Activate `atlas`.
 2. Find file (Ctrl+P, Backspace), type `routes`, and open `src/routes.rs`.
-3. Open `tools/tasks.py` the same way, or from Files under the `atlas` root.
+3. Open `tools/tasks.py` the same way, or from `tools` in atlas's Files.
 4. Point at Preview in each header.
 
 **Expected:** each opens in Source with numbered lines and Rust or Python
@@ -480,7 +504,8 @@ Spec area: Editing and saving 1–3.
 
 ### 6.1 Preview edits, Source edits and shared undo
 
-1. `scripts/tui-sandbox.sh --reset`. Open `atlas` › Changes › `README.md`.
+1. `scripts/tui-sandbox.sh --reset`. Expand `atlas` and open `README.md`
+   from its Files.
 2. In Preview, select the task `Open this file in Preview` (↑↓ or click) and
    press Space (or Edit › Toggle checkbox, Ctrl+K e x). Then right-click the
    task `Toggle this checkbox from Preview` › Toggle checkbox.
@@ -541,7 +566,7 @@ Spec area: Editing and saving 1–3.
    Reconnect workspace on `alpha` (Ctrl+K p r), and Save again.
 4. For an unknown outcome, make the save slow. In a shell in `atlas`, run
    `yes 'A line of text for a large file.' | head -c 12000000 > big.md`. Open
-   `big.md` from Changes, switch to Source, type a character, and Save. Immediately run `scripts/tui-sandbox.sh --stop alpha`.
+   `big.md` from atlas's Files (`?`, untracked), switch to Source, type a character, and Save. Immediately run `scripts/tui-sandbox.sh --stop alpha`.
    Then restart alpha and reconnect as in step 3.
 5. Afterwards, run `scripts/tui-sandbox.sh --stop`.
 
@@ -567,29 +592,29 @@ Spec area: Layout and discovery 2; Editing and saving 1 and 3. This is the
 draft-a-spec-then-hand-it-to-an-agent flow, with no outside editor.
 
 1. `scripts/tui-sandbox.sh --reset`.
-2. Select `notes` and activate it (Ctrl+K p a). Under its Files, select the
-   root and press → (or Enter, or double-click). Select `ideas.md` and press
-   Enter. Press ← on the root to collapse it, and → to expand it again.
+2. Select `notes` and expand it (→): it has one folder, so its Files lists
+   that folder's entries. Select `ideas.md` and press Enter.
 3. Activate `atlas`. Find file (Ctrl+P then Backspace, or Ctrl+K f o): look at the list, then
    type `check`. Clear the query with Backspace, type `changelog`, and open
    `CHANGELOG.md` with Enter.
-4. Right-click the `atlas` root under Files › New file here (or select it and
-   press Ctrl+K f h). Type `drafts/spec.md` and press Enter. Then try `../x.md`
-   and an empty name.
+4. Right-click `FILES` under `atlas` › New file here (or click the `+` at the
+   right of `FILES`). Type `drafts/spec.md` and press Enter. Then try
+   `../x.md` and an empty name.
 5. Change the name to `docs/spec.md` and press Enter. Type a few lines, such as
    `# Spec` and a sentence, and Save (Ctrl+S). Type another line and Save again.
-6. Expand `docs` under the `atlas` root. Right-click `docs` › New agent here
-   (Ctrl+K a n); answer `y` when it asks. Then
+6. Expand `docs` in atlas's Files. Right-click `docs` › New agent here
+   (Ctrl+K a n), press Enter in the picker, and answer `y` when it asks. Then
    right-click `docs` › New shell here (Ctrl+K a t) and run `pwd; ls`.
-7. Focus the `docs/spec.md` tab and Close view (Ctrl+W). Run New file here on
-   the `atlas` root again with `docs/spec.md`, type a different line, and Save.
+7. Focus the `docs/spec.md` tab and Close view (Ctrl+W). Run New file here
+   from `FILES` under `atlas` again with `docs/spec.md`, type a different
+   line, and Save.
 8. Files › Review changes (Ctrl+K f v), then Esc. Close view (Ctrl+W) and
    choose Discard and close. In a shell in `atlas`, run `cat docs/spec.md`.
 
 **Expected:**
-- Step 2: the root shows `Listing…` briefly, then folders first and then
-  files, with `.git` left out. `ideas.md` opens in a Temporary tab with
-  `Following file`. Expanding again lists the folder afresh.
+- Step 2: the folder's entries show folders first and then files, with
+  `.git` left out. `ideas.md` opens in a Temporary tab with `Following
+  file`, and `notes` becomes the active project.
 - Step 3: before typing, Find file lists `atlas`'s changes and roots. Typing
   adds matching file names from the daemon, such as `images/checker.png`, after
   a moment (`searching names…` shows meanwhile). A changed file is listed once,
@@ -600,12 +625,11 @@ draft-a-spec-then-hand-it-to-an-agent flow, with no outside editor.
   refused with the reason before anything is sent.
 - Step 5: a Kept tab opens in Source with `Editing draft · new file` and an
   empty text. Nothing is on disk until the first Save, which says `Created
-  docs/spec.md`. The header returns to `Following file`, and `spec.md` appears
-  under `docs` in Files and as untracked in Changes. The second Save replaces
-  the file.
-- Step 6: the agent starts in the `atlas` project (its Agents and shells list
-  shows it),
-  in the `docs` folder. The shell's `pwd` ends in `atlas/docs`, and `ls` lists
+  spec.md`. The header returns to `Following file`, and `spec.md` appears
+  under `docs` in Files with `?`, untracked. The second Save replaces the
+  file.
+- Step 6: the agent starts in the `atlas` project (its row shows under
+  `atlas`), in the `docs` folder. The shell's `pwd` ends in `atlas/docs`, and `ls` lists
   `spec.md` beside `design.md`: the spec is there for an agent to read.
 - Step 7: the draft opens with a notice that `docs/spec.md` already exists and
   that saving conflicts. Save says it already exists, nothing was written and
@@ -640,8 +664,8 @@ that writes nothing.
 Spec area: Scope (connection loss, reconnect and refusals), Layout and
 discovery 2.
 
-1. `scripts/tui-sandbox.sh --reset`. Open `beacon` › Changes › `README.md` and
-   expand `atlas`.
+1. `scripts/tui-sandbox.sh --reset`. Expand `beacon` and open `README.md`
+   from its Files.
 2. In another terminal: `scripts/tui-sandbox.sh --stop beta` (Windows:
    `-Stop -Only beta`).
 3. Look at Projects, the README tab and Help › About (Ctrl+K ? a).
@@ -650,12 +674,15 @@ discovery 2.
    workspaces (Ctrl+K p c).
 
 **Expected:**
-- Step 3: `beta` shows `Disconnected  unknown`, the error and a retry
-  countdown. Its counts show as unknown or stale, never zero. Its document is
-  marked stale. `alpha` stays live and usable. About lists beta as `remote
-  route · disconnected`.
-- Step 4: beta reconnects on its own or on Reconnect. Its rows and the
-  document recheck after the resync, and focus does not move.
+- Step 3: `beta`'s band shows its route and connection mark as stale or
+  unreachable (`wss ◌ stale ⊘` in unicode), and under it the error
+  (`cannot reach wss://…: Connection refused`) and a retry countdown.
+  `beacon` keeps its last counts, marked stale (`◌`), never zero. Its
+  document is marked stale. `alpha` stays live and usable. About lists beta
+  as `(stale)` and `remote route · disconnected`.
+- Step 4: beta reconnects on its own or on Reconnect, its band back to
+  `wss ●`. Its rows and the document recheck after the resync, and focus
+  does not move.
 
 ## 9. File and folder operations
 
@@ -663,9 +690,10 @@ Spec area: 016 TUI 1–6, Between workspaces, CLI.
 
 The commands are in Files: New folder (Ctrl+K f w), Rename (f e), Move to…
 (f x), Copy to… (f y), Duplicate (f d), Move to Trash (f t) and File
-operations in progress (f j). A file's or folder's context menu, in Changes or
-Files, offers the same; a root offers New file here and New folder. New file
-here with new folders in its name is Scenario 6.4, steps 4 and 5.
+operations in progress (f j). A file's or folder's context menu in Files, in
+either filter, offers the same; `FILES` and the filter bar offer New file here
+and New folder in the project's first folder. New file here with new folders
+in its name is Scenario 6.4, steps 4 and 5.
 
 Dialogs and notices show whole host paths. Below, `…/atlas` stands for
 `app/target/tui-sandbox/work/alpha/atlas` and `…/beacon` for
@@ -676,26 +704,26 @@ long path.
 ### 9.1 New folder
 
 1. `scripts/tui-sandbox.sh --reset`. Expand `atlas`.
-2. Right-click the `atlas` root under Files › New folder (or select it and
-   press Ctrl+K f w). Type `drafts/june` and press Enter.
-3. Select the root and press → to expand it, then expand `drafts`.
-4. New folder on the root again with `drafts/june`. Then once more with
+2. Right-click `FILES` under `atlas` › New folder (or select it and press
+   Ctrl+K f w). Type `drafts/june` and press Enter.
+3. Select `drafts` in atlas's Files and press → to expand it.
+4. New folder on `FILES` again with `drafts/june`. Then once more with
    `README.md`, and press Esc.
 
 **Expected:**
 - Step 2: the dialog reads `In …/atlas · alpha › atlas` and `Name:
   drafts/june`, and says that missing folders are made. The status line says
   `Made folder …/atlas/drafts/june`.
-- Step 3: `drafts` is listed under the root, with `june` inside it.
+- Step 3: `drafts` is listed among atlas's folders, with `june` inside it.
 - Step 4: `…/atlas/drafts/june is a folder already`. With `README.md` the
   dialog stays open with `Not done: a file is in the way at
   …/atlas/README.md; type another name`, and nothing is made.
 
 ### 9.2 Rename, with an open document following it
 
-1. `scripts/tui-sandbox.sh --reset`. Open `atlas` › Changes › `README.md`
-   (select it and press Enter).
-2. Right-click `README.md` in Changes › Rename (Ctrl+K f e). Erase the name
+1. `scripts/tui-sandbox.sh --reset`. Expand `atlas` and open `README.md`
+   from its Files (select it and press Enter).
+2. Right-click `README.md` in Files › Rename (Ctrl+K f e). Erase the name
    with Backspace, type `docs` and press Enter.
 3. Press `n` (Another name). Erase `docs`, type `GUIDE.md` and press Enter.
 4. Rename the document again (focus its tab, then Ctrl+K f e) to
@@ -709,20 +737,19 @@ long path.
 - Step 3: the name dialog returns with `Not done: …/atlas/docs is taken; type
   another name`. Then `Renamed README.md to GUIDE.md`. The tab is now
   `GUIDE.md` (italic: still Temporary), still `Following file` with the same
-  text, and Changes lists `GUIDE.md  untracked`.
+  text, and Files lists `GUIDE.md  ?` (untracked).
 - Step 4: refused with `Not done: a name only, no folders; Move to… moves it to
   another folder`.
 
 ### 9.3 Copy to…, Move to… and Replace
 
-1. `scripts/tui-sandbox.sh --reset`. Expand `atlas`, then its root under Files
-   (select it and press →).
-2. Right-click `CHANGELOG.md` under the root › Copy to… (Ctrl+K f y). The
+1. `scripts/tui-sandbox.sh --reset`. Expand `atlas` (select it and press →).
+2. Right-click `CHANGELOG.md` in its Files › Copy to… (Ctrl+K f y). The
    location browser opens at the file's folder with `✓ Copy here: …/atlas`
    selected. Press ↓ to `▸ docs` and → (or Enter) to open it. `✓ Copy here:
    …/atlas/docs` is selected: press Enter.
-3. Open the root's `CHANGELOG.md` (select it and press Enter). Right-click it
-   under the root › Move to… (Ctrl+K f x), and choose `docs` as in step 2.
+3. Open `CHANGELOG.md` (select it and press Enter). Right-click it in Files ›
+   Move to… (Ctrl+K f x), and choose `docs` as in step 2.
 4. Press `r` (Replace). Then, in another terminal, run
    `printf 'Moved line.\n' >> app/target/tui-sandbox/work/alpha/atlas/docs/CHANGELOG.md`.
 5. Right-click `README.md` › Move to…, press ← three times, then Esc.
@@ -732,14 +759,14 @@ long path.
   `To: alpha › atlas › …/atlas/docs` above the folder rows, `Name:
   CHANGELOG.md`, and `↑↓ select · → or Enter opens · ← up · Enter on ✓
   chooses`. Then `Copied CHANGELOG.md to …/atlas/docs/CHANGELOG.md`, and
-  Changes lists `docs/CHANGELOG.md`.
+  `docs` lists `CHANGELOG.md  ?`.
 - Step 3: **Name in use** says `A file is already at
   …/atlas/docs/CHANGELOG.md.` and `Replace sends that file to Trash first,
   then moves this here; or type another name.`
 - Step 4: `Moved CHANGELOG.md to …/atlas/docs/CHANGELOG.md; what was there went
   to Trash`. The copy from step 2 is now
   `app/target/tui-sandbox/alpha/trash/CHANGELOG.md`, and `CHANGELOG.md` is gone
-  from the root. The open `CHANGELOG.md` tab followed the move: the line
+  from atlas's top level. The open `CHANGELOG.md` tab followed the move: the line
   appended to `docs/CHANGELOG.md` appears in it within a few seconds.
 - Step 5: ← steps up to `To: alpha › atlas › choose a folder` (the project's
   roots), then `To: alpha › choose a project`, then `To: choose a workspace`,
@@ -747,23 +774,25 @@ long path.
 
 ### 9.4 Duplicate
 
-1. `scripts/tui-sandbox.sh --reset`. Expand `atlas`, then its root under Files.
-2. Right-click `docs` under the root › Duplicate (Ctrl+K f d), and press Enter.
-3. Right-click `README.md` under the root › Duplicate, and press Enter. Do it
+1. `scripts/tui-sandbox.sh --reset`. Expand `atlas`.
+2. Right-click `docs` in its Files › Duplicate (Ctrl+K f d), and press Enter.
+3. Right-click `README.md` in its Files › Duplicate, and press Enter. Do it
    once more, then press Esc.
 
 **Expected:**
 - Step 2: the dialog reads `Duplicate …/atlas/docs · alpha › atlas`, `Name:
   docs copy` and `The copy goes beside it.` Then `Duplicated docs as
-  …/atlas/docs copy`: `docs copy`, holding `design.md`, is listed under the
-  root and as untracked in Changes.
+  …/atlas/docs copy`: `docs copy`, holding `design.md`, is listed in atlas's
+  Files. (An untracked folder shows no `?` in All, and Changed lists it as a
+  file: finding 1 in the plan's Phase 11 Evidence.)
 - Step 3: the name offered is `README copy.md`. The second time, **Name in
   use** names `…/atlas/README copy.md`.
 
 ### 9.5 Move to Trash, Deleted on host and restore
 
-1. `scripts/tui-sandbox.sh --reset`. Open `atlas` › Changes › `TODO.md`.
-2. Right-click `TODO.md` in Changes › Move to Trash. Read the question, then
+1. `scripts/tui-sandbox.sh --reset`. Expand `atlas` and open `TODO.md` from
+   its Files.
+2. Right-click `TODO.md` in Files › Move to Trash. Read the question, then
    press Esc.
 3. Run Move to Trash again (Ctrl+K f t, with `TODO.md` still selected) and
    press Enter.
@@ -791,9 +820,9 @@ long path.
    mkdir bulk && for i in $(seq 1 500); do head -c 1000000 /dev/urandom > bulk/f$i.bin; done
    ```
    (PowerShell: `mkdir bulk; 1..500 | % { [IO.File]::WriteAllBytes("$PWD\bulk\f$_.bin", [byte[]]::new(1000000)) }`.)
-2. Expand `atlas`, then its root under Files. Right-click `bulk` › Copy to….
+2. Expand `atlas`. Right-click `bulk` in its Files › Copy to….
    Press ← three times to `To: choose a workspace`, ↓ to `beta`, then Enter
-   three times (beta, `beacon`, its root), and Enter on `✓ Copy here:
+   three times (beta, `beacon`, its folder), and Enter on `✓ Copy here:
    …/beacon`.
 3. While it runs, press Esc. Then Files › File operations in progress
    (Ctrl+K f j), and press `c` (Cancel).
@@ -814,10 +843,10 @@ long path.
 
 ### 9.7 Moving a folder to another workspace
 
-1. `scripts/tui-sandbox.sh --reset`. Open `atlas` › Changes ›
-   `docs/design.md`, then expand atlas's root under Files.
-2. Right-click `docs` under the root › Move to…. Press ← three times, ↓ to
-   `beta` and Enter, Enter on `beacon`, Enter on its root, then Enter on
+1. `scripts/tui-sandbox.sh --reset`. Expand `atlas`, then `docs` in its
+   Files, and open `design.md`.
+2. Right-click `docs` in atlas's Files › Move to…. Press ← three times, ↓ to
+   `beta` and Enter, Enter on `beacon`, Enter on its folder, then Enter on
    `✓ Move here: …/beacon`.
 3. Press `n` (Another name). Erase `docs`, type `atlas-docs` and press Enter.
 4. In another terminal, run
@@ -827,8 +856,8 @@ long path.
 
 **Expected:**
 - Step 2: the browser reads `To: choose a workspace`, then `To: beta ›
-  choose a project`, `To: beta › beacon › choose a folder`, and the root's
-  folders. beacon has a `docs` folder, so **Name in use** says `A folder is
+  choose a project`, `To: beta › beacon › choose a folder`, and then
+  beacon's folders under `‹ The project's folders`. beacon has a `docs` folder, so **Name in use** says `A folder is
   already at …/beacon/docs.` Nothing has changed.
 - Step 3: `Moved docs to …/beacon/atlas-docs`. Scry read each file from alpha,
   created it in beta and checked its SHA-256, and only then deleted atlas's
@@ -836,7 +865,8 @@ long path.
   `docs` is gone from atlas's Files.
 - Step 4: the `design.md` tab followed the file to beta: the appended line
   is at its end, after `A staged task`.
-- Step 5: beacon's Changes lists `atlas-docs  untracked`. In Focus mode the
+- Step 5: beacon's Files lists `atlas-docs` (an untracked folder, so no `?`:
+  finding 1 in the plan's Phase 11 Evidence). In Focus mode the
   `design.md` tab stays with atlas, the project it was opened from, so it is
   hidden while beacon is active (finding 3 in Phase 06 of the 016 plan).
 - Replace instead of Another name would first send beacon's `docs` to
@@ -919,8 +949,8 @@ Spec area: 016 Draft recovery 1–6; Acceptance 4.
 
 ### 10.1 A crash mid-edit, and a second instance
 
-1. `scripts/tui-sandbox.sh --reset`. Open `atlas` › Changes › `README.md`,
-   switch to Source (Ctrl+K e s) and type `Kept across a crash. `. Wait two
+1. `scripts/tui-sandbox.sh --reset`. Expand `atlas`, open `README.md` from
+   its Files, switch to Source (Ctrl+K e s) and type `Kept across a crash. `. Wait two
    seconds.
 2. In another terminal, run `scripts/tui-sandbox.sh --no-tui` and the
    `scry tui` command it prints. Look at README.md there, then quit that TUI.
@@ -1033,8 +1063,8 @@ the screen. The built-in themes are `terminal`, `tokyo-night`,
    "tab.active" = { fg = "#1a1b26", bg = "#9ece6a", bold = true }
    TOML
    ```
-   Run `scripts/tui-sandbox.sh -- --glyphs unicode`, and open
-   `atlas` › Changes › `README.md`.
+   Run `scripts/tui-sandbox.sh -- --glyphs unicode`, expand `atlas`, and
+   open `README.md` from its Files.
 5. Open Theme…, choose `tokyo-night` with Enter, quit, and run
    `cat app/target/tui-sandbox/client/tui.toml`.
 6. Change the override's colour to one that does not exist:
@@ -1198,8 +1228,8 @@ rows for 12.2 and 12.3; any size does elsewhere.
 
 ### 12.4 Scrollbars and sideways scrolling
 
-1. `scripts/tui-sandbox.sh --reset -- --glyphs unicode`. Open `atlas` ›
-   Changes › `README.md` and switch to Source (Ctrl+K e s).
+1. `scripts/tui-sandbox.sh --reset -- --glyphs unicode`. Expand `atlas`,
+   open `README.md` from its Files and switch to Source (Ctrl+K e s).
 2. Point at the bar in Documents' last column, below its thumb, and click
    there. Then drag the thumb back to the top.
 3. A line is wider than the view, so the bottom row holds a bar too. Drag its
@@ -1261,8 +1291,8 @@ rows for 12.2 and 12.3; any size does elsewhere.
    printf '# Target\n' > app/target/tui-sandbox/work/alpha/notes/a-folder-whose-name-runs-far-past-the-projects-navigator/second-level/third-level-of-nesting/a-target-file.md
    ```
 2. `scripts/tui-sandbox.sh -- --glyphs unicode`, as wide as your screen
-   allows. Select `notes` and expand it (→); under its Files, select the
-   root and press →. Point at the long folder's row.
+   allows. Select `notes` and expand it (→). Point at the long folder's row
+   in its Files.
 3. Find file (Ctrl+P, Backspace), type `a-target-file`, and point at the row.
    Then widen the window as far as it goes and point at the row again.
 
@@ -1282,7 +1312,7 @@ Needs a Nerd Font Mono font, such as `JetBrainsMono Nerd Font Mono`.
 
 1. `scripts/tui-sandbox.sh --reset`. Glyph check opens.
 2. Press `1` and Enter (nerd).
-3. Expand `atlas`, then its root under Files. Open `README.md` from Changes.
+3. Expand `atlas` and open `README.md` from its Files.
 4. Find file (Ctrl+P, Backspace) and type `routes`.
 5. Help › Glyph check (Ctrl+K ? g), choose `unicode`, and look again.
 
@@ -1293,13 +1323,321 @@ Needs a Nerd Font Mono font, such as `JetBrainsMono Nerd Font Mono`.
   and plus (`|▣|▣|▣|◇|⎇|▾|≡|◉|±|×|●|⌕|⌕|↺|+|` in unicode, `# # # * @ v {} o
   +- x + = / << +` in ascii). Below, `File types in nerd` shows three rows of file-type
   icons. Every icon fills one cell and the bars line up.
-- Step 3: in nerd, Changes and Files rows carry their file type's icon (the
-  Markdown mark on `README.md`), folders a folder and the expanded root an
-  open folder; the tab carries its icon and a nerd close mark, and the
+- Step 3: in nerd, Files rows carry their file type's icon (the Markdown
+  mark on `README.md`), folders a folder and an expanded folder an open
+  folder; the band its route's icon, `atlas` the project icon and its branch
+  the branch icon; the tab carries its icon and a nerd close mark, and the
   presentation row its segments' icons.
 - Step 4: Find file's rows carry the same icons.
 - Step 5: in unicode every file carries the generic mark `·`, as in
   `· README.md`.
+
+## 13. Navigator: workspaces, projects, agents, shells and files
+
+Spec area: 018 Structure, Files tree, Management, Empty states; Acceptance
+1–5 ([spec](../specs/018-navigator-spec.md), [plan](../specs/018-navigator-plan.md)).
+
+The navigator is an accordion: a workspace is a band, a project a
+sub-header, and under a project its Agents, Shells and Files groups. Only
+Files is an indented tree. Each scenario starts past the Glyph check with
+`-- --glyphs unicode`, so the marks below are the `unicode` set's. Rows name
+files, folders and sessions, never paths; the status line names the
+selected or pointed-at row's whole path, cut at its start while it does not
+fit.
+
+### 13.1 Bands, projects and groups
+
+1. `scripts/tui-sandbox.sh --reset -- --glyphs unicode`.
+2. Select `atlas` and expand it (→).
+3. Select `+ New agent here` and press Enter. Press Enter again.
+4. Click `atlas`'s row, then Agents › New shell here (Ctrl+K a t).
+5. Click `atlas`'s row, then New agent here (Ctrl+K a n) and Enter. Click
+   `atlas`'s row again and New shell here (Ctrl+K a t).
+6. Click the `+` at the right end of the `SHELLS` row.
+7. Click a `❯ Shell` row.
+8. Click `Focus mode ◉`, then select `beacon` and expand it (→). Click
+   `Focus mode ○`.
+
+**Expected:**
+- Step 1: the title row reads `Projects` with `Focus mode ◉` at its right.
+  Each workspace is a band across the panel: `▣ alpha` with `local ●` at its
+  right, and `▣ beta` with `wss ●` (the route, then `●` connected). Under
+  each, its projects are sub-headers, collapsed: `▸ ◇ atlas  main ↑1` with
+  `± 3` at the right (the branch, one commit ahead, and three changed
+  files), `▸ ◇ notes` (a folder with no repository, so no branch), and
+  `▸ ◇ beacon  main ↑1  ± 3`.
+- Step 2: `atlas` shows `▾`. It has no agents or shells yet, so it offers
+  `+ New agent here` and `+ New shell here`. Then `FILES` with a `+` at its
+  right, the filter bar `All │ Changed   ⌕ filter`, atlas's folder's
+  entries (Scenario 13.2) and `+ Add folder…` last.
+- Step 3: the picker lists `Fixture agent` and, last, `Add an agent  add a
+  launch profile with "agent": true to scryned's settings file on alpha's
+  host` (cut at the picker's edge). Enter starts the fixture agent: its row,
+  `◆ Fixture agent  atlas  ↻`, stands where the `AGENTS` label would, one
+  step under the project, with no label above it: it is the group's only
+  row. The two offers are gone. Soon the row ends in `? input`, and `atlas`
+  counts it: `? 1 ± 3`.
+- Step 4: the shell starts without a picker (the sandbox has one shell
+  profile) and its row, `❯ Shell  atlas  ↻`, likewise stands in the
+  `SHELLS` label's place, below the agent's.
+- Step 5: with two rows each, the groups draw their labels, `AGENTS` and
+  `SHELLS`, each with a `+` at its right, and the rows indent one step
+  under them. Each row shows the last folder it runs in, `atlas`, after
+  its name when it fits.
+- Step 6: pointing at the `+` says `Click: New shell here in atlas` in the
+  status line; the click starts a third shell.
+- Step 7: the status line names where the selected shell runs, its whole
+  path cut at its start (`…/work/alpha/atlas`).
+- Step 8: the toggle reads `Focus mode ○` and the status line `Focus mode
+  off`; `beacon` expands while `atlas` stays expanded. Turned on again
+  (`Focus mode ◉`), only the active project, `beacon`, stays expanded, and
+  atlas's agent and shell tabs hide.
+
+### 13.2 The Files tree
+
+1. `scripts/tui-sandbox.sh --reset --no-tui`. Add a hidden file, an ignored
+   file, a deleted file and a folder of 2005 files to atlas:
+   ```
+   cd app/target/tui-sandbox/work/alpha/atlas
+   printf 'KEY=1\n' > .env && printf '*.log\n' > .gitignore && printf 'built\n' > build.log
+   rm tools/tasks.py
+   mkdir many && for i in $(seq -w 1 2005); do : > many/f$i.md; done
+   git add many && git commit -q -m 'Many files' -- many
+   cd -
+   ```
+2. `scripts/tui-sandbox.sh -- --glyphs unicode`. Select `atlas` and activate
+   it (Ctrl+K p a).
+3. Select `docs` and expand it (→). Open `design.md` (Enter), then
+   `CHANGELOG.md`.
+4. Select `many` and expand it (→). Press End.
+5. Quit (Ctrl+Q). Run `scripts/tui-sandbox.sh -- --glyphs unicode` (no
+   reset).
+6. Find file (Ctrl+P, Backspace), type `f2005` and press Enter.
+
+**Expected:**
+- Step 2: atlas's one folder lists its entries at the top of Files, with no
+  row of its own: folders first, then files, each by name ignoring case:
+  `▸ docs  ±`, `▸ images`, `▸ many`, `▸ src`, `▸ tools  ±`, then
+  `· .env  ?`, `· .gitignore  ?`, `· build.log  !`, `· CHANGELOG.md`,
+  `· README.md  M`, `· TODO.md  ?`. A folder holding a change shows `±`;
+  `tools` holds the deleted `tasks.py`, which only Changed lists (13.3).
+  `.env` and `.gitignore` are hidden, drawn in muted text, and `build.log`
+  is ignored, its name in the ignored colour with `!` at the right.
+  `atlas` reads `main ↑2` and `± 6`.
+- Step 3: `▾ docs` lists `· design.md  M`. Both files open, changed or not.
+- Step 4: `many` lists `f0001.md` to `f2000.md`, then `5 more entries; Find
+  file reaches them` (cut at the navigator's edge; pointing at it names it
+  whole).
+- Step 5: `atlas` is expanded, with `docs` and `many` still expanded.
+- Step 6: `many/f2005.md` opens.
+
+### 13.3 The filter bar
+
+1. Do 13.2 steps 1 and 2.
+2. Click `Changed` in the filter bar.
+3. Select `tasks.py` and press Enter.
+4. Click `All`. Click `⌕ filter` and type `route`.
+5. Press Esc. Files › Show hidden files (Ctrl+K f i), then look at the
+   files.
+6. Select `beacon` and Git › Show changes (Ctrl+K g c).
+7. Activate `atlas` (Ctrl+K p a), click `⌕ filter` and type `read`. Quit
+   (Ctrl+Q) and run `scripts/tui-sandbox.sh -- --glyphs unicode` (no
+   reset). Click `⌕ read` and press Esc.
+
+**Expected:**
+- Step 2: Changed shows only changed files and the folders above them,
+  expanded: `▾ docs` with `design.md  M`, `▾ tools` with `tasks.py  D`,
+  then `.env`, `.gitignore`, `README.md` and `TODO.md`. The `Changed`
+  segment is the active one.
+- Step 3: the deleted file opens in Diff, as its last committed text
+  removed (`deleted file mode 100644`).
+- Step 4: All lists the tree again. The name filter shows the files whose
+  name holds `route`, and the folders above them, expanded: `▾ images` with
+  `routes.svg` and `▾ src` with `routes.rs`.
+- Step 5: Esc clears the filter. Show hidden files is on by default; turned
+  off, the status line says `Hidden files not shown in atlas's Files` and
+  `.env` and `.gitignore` are no longer drawn. The filter bar's right-click
+  menu holds the same toggle beside Show all files, Show changes, New file
+  here and New folder.
+- Step 6: beacon activates and expands, its filter bar selected on
+  Changed: `▾ docs` with `design.md  M`, `README.md  M` and `TODO.md  ?`.
+- Step 7: after the restart, atlas's filter bar still reads `⌕ read` with
+  only `README.md  M` under it. Esc clears it, and `.env` and `.gitignore`
+  stay hidden.
+
+### 13.4 From an empty sandbox to a running shell
+
+1. `scripts/tui-sandbox.sh --reset --empty -- --glyphs unicode`.
+2. Click `Connect to this machine`.
+3. Click `+ New project…`. Type `atlas`, press Tab, and type the full path
+   of the sandbox's `work/alpha/atlas` (from the repository root,
+   `$PWD/app/target/tui-sandbox/work/alpha/atlas`). Press Enter.
+4. Click `+ New shell here`, and in the shell run `pwd`.
+
+**Expected:**
+- Step 1: the Glyph check is skipped and Projects reads `No workspaces.`,
+  explains that a workspace is a `scryned` daemon on this machine, in a
+  container or on a remote host, and offers `+ Add workspace…` and, since
+  the sandbox's alpha daemon answers, `+ Connect to this machine`.
+- Step 2: asks nothing: `Added workspace local`. Its band, `▣ local` with
+  `local ●`, shows `No projects` and `+ New project…`.
+- Step 3: the dialog says `In workspace local, for every client`, and the
+  folder field `a folder on local's host; ~ is its home`. Enter registers
+  the folder and makes the project (`Created project atlas in local with
+  …`): `▾ ◇ atlas  main ↑1` with `+ New agent here`, `+ New shell here` and
+  its Files.
+- Step 4: the shell starts in atlas's folder: `pwd` prints it. The offers
+  give way to the shell's row.
+
+### 13.5 Add workspace… on each route
+
+1. `scripts/tui-sandbox.sh --reset --empty --no-tui`. Besides the `scry
+   tui` command it prints beta's URL, workspace ID and pin, and the command
+   that mints beta's token. Run that command and keep the secret it prints.
+2. `scripts/tui-sandbox.sh --empty -- --glyphs unicode` (no reset). Click
+   `+ Add workspace…`.
+3. Press → to step through the routes: SSH host, Podman, Docker, WSS URL.
+   On WSS URL press Tab and type the URL, Tab and the workspace ID, Tab and
+   the pin (with its `sha256:`), Tab and `wrong` as the token secret. Press
+   Enter.
+4. The token secret keeps the focus: erase `wrong` with Backspace, type or
+   paste the secret from step 1, and press Enter.
+5. Add workspace… (Ctrl+K p n). Press → to SSH host, then Tab, type
+   `nobody@nosuch.invalid` and press Enter. Press Esc.
+6. Add workspace… (Ctrl+K p n) again, stay on This machine, and press Enter.
+
+**Expected:**
+- Step 2: the dialog opens on `This machine`, its name `local`, saying it
+  `Starts this machine's daemon if none runs and mints a token for it; asks
+  nothing.`
+- Step 3: each route shows its own fields: SSH host a destination
+  (`user@host`), the remote `scry` and a name; Podman and Docker the
+  container's name, the remote `scry` and a name; WSS URL the URL, workspace
+  ID, `Pin or CA`, a masked `Token secret` and a name, which follows the
+  URL's host (`127.0.0.1`) until one is typed. (Erasing that name fills it
+  in again, so typing appends to it: finding 2 in the plan's Phase 11
+  Evidence.) The wrong secret returns to
+  the dialog with `Not added: Authentication failed`, every field kept.
+- Step 4: `▣ 127.0.0.1` appears with `wss ●`, `No projects` and `+ New
+  project…`; the status line says `Added workspace 127.0.0.1`.
+- Step 5: `ssh` runs in BatchMode first. The host does not resolve, which
+  no answer would fix, so `scry tui` keeps the terminal: the dialog says
+  `Not added: ssh could not read the daemon's descriptor (exit status:
+  255); no token was received:` and `ssh`'s own message, `Could not resolve
+  hostname nosuch.invalid`, and keeps the destination. When `ssh` needs a
+  password, a passphrase or a new host key answered, `scry tui` instead
+  hands it the terminal until it exits; Phase 12 of the plan observes that
+  on a real host.
+- Step 6: this machine asks nothing: `▣ local` with `local ●` joins, with
+  `No projects` and `+ New project…`.
+
+### 13.6 Workspace commands
+
+1. `scripts/tui-sandbox.sh --reset -- --glyphs unicode`.
+2. Right-click `beta`'s band, and point at Edit workspace settings….
+3. Press Esc. With `beta` selected, Rename workspace… (Ctrl+K p m): type
+   `-2` and press Enter.
+4. Select `atlas` and click `+ New shell here`. Select `alpha`'s band and
+   Remove workspace… (Ctrl+K p x). Read the question and press `r`.
+5. Connect to this machine (Ctrl+K p l).
+6. Select `beta-2`, Forget and revoke… (Ctrl+K p v), and press `f`. Then run
+   `cat app/target/tui-sandbox/client/profiles.json`.
+7. Quit and run `scripts/tui-sandbox.sh -- --glyphs unicode` (no reset).
+
+**Expected:**
+- Step 2: the band's menu, titled `beta`, lists Add workspace…, Rename
+  workspace…, Remove workspace…, Forget and revoke…, Reconnect workspace,
+  Reconnect all workspaces, Edit workspace settings… and New project….
+  Edit workspace settings… is greyed and says why: it `opens the daemon's
+  settings file once protocol 0.3 (021) serves it`.
+- Step 3: the prompt reads `Name: beta` and says it renames the connection
+  profile on this machine, which `scry --connection` takes; the daemon and
+  other clients are unchanged. The band reads `▣ beta-2`.
+- Step 4: `Remove workspace alpha?` says alpha leaves this navigator and
+  its views here close; its daemon, projects, agents and shells are
+  untouched and keep running, and its connection profile and token stay on
+  this machine. `r` removes the band, and the status line says its daemon
+  and sessions run on.
+- Step 5: asks nothing and mints no token: `alpha is shown again with its
+  stored token; no login was needed`, and atlas's shell is still running.
+- Step 6: `Forget and revoke beta-2?` says it revokes this connection's
+  token (its credential ID) on beta-2's daemon, then deletes the profile
+  and token here, and that adding it again needs a new login. `f` removes
+  the band, and `profiles.json` names only `alpha`.
+- Step 7: alpha comes back as it was, atlas expanded; its shell shows `○
+  lost`, since the sandbox stopped alpha's daemon when the TUI quit.
+  `beta-2` stays gone.
+
+### 13.7 Projects and folders
+
+1. `scripts/tui-sandbox.sh --reset -- --glyphs unicode`.
+2. Select `atlas`, then Add folder… (Ctrl+K p d). Type `/` and press Tab,
+   then type `n` and press Tab again. Press Enter. Expand `atlas` (→).
+3. Right-click the `notes` folder row under atlas's Files › Remove from
+   project. Then, with `atlas` selected, open the Projects menu (Ctrl+K p)
+   and read Remove from project.
+4. Press Esc twice. Rename project… (Ctrl+K p e): type `-2` and press Enter.
+5. Select `notes` and expand it (→). Click `+ New shell here`, then
+   right-click `notes` › Remove project…. Press Enter (Keep running).
+6. Select the shell under `No project` and Move to project… (Ctrl+K a m);
+   press Enter on `atlas-2`.
+7. New project… (Ctrl+K p p): type `drafts`, press Tab, then complete the
+   notes folder's path as in step 2 and press Enter. Click `+ New shell
+   here`. Then right-click `drafts` › Remove project… and press `e` (End
+   them).
+
+**Expected:**
+- Step 2: the dialog reads `Project atlas in workspace alpha`. `/` lists the
+  registered folders, atlas's and notes's, under the field; Tab completes
+  what they share (`…/work/alpha/`), and `n` then Tab completes notes's
+  (`…/work/alpha/notes/`). Enter says `Added …/notes to atlas`. atlas's
+  sub-header loses its branch, and its Files lists a row per folder: `▸
+  atlas` with `main ↑1` at its right, and `▸ notes`.
+- Step 3: Remove from project asks nothing, since it deletes nothing:
+  `Removed …/notes from atlas`, and atlas lists its one folder's entries
+  again. Remove from project is then greyed for atlas's last folder:
+  `…/atlas is atlas's last folder, …`.
+- Step 4: the dialog reads `Name  atlas` and `Enter renames it for every
+  client`; the sub-header reads `◇ atlas-2  main ↑1`.
+- Step 5: `Remove project notes?` says notes leaves every client of alpha,
+  no file is deleted and its folders stay registered, lists `Shell
+  (running)`, and offers Keep running, End them and Cancel. Keep running
+  moves the shell under `No project`, still running (`↻`).
+- Step 6: the picker reads `Projects of alpha · Shell is in No project` and
+  lists `atlas-2`. `Moved Shell to atlas-2`, and `No project` goes.
+- Step 7: `drafts` appears with notes's folder. After End them the status
+  line says `Removed project drafts for every client; its agents and
+  shells were ended`; the ended shell stays under `No project`, exited,
+  until Remove agent or shell clears it. It shows `✗ error`, as an ended
+  session does (finding 4 in the plan's Phase 11 Evidence).
+
+### 13.8 Agents and shells
+
+1. `scripts/tui-sandbox.sh --reset -- --glyphs unicode`.
+2. Select `atlas` and expand it (→). New agent here (Ctrl+K a n) and Enter.
+   Click the agent's row, then Rename agent or shell… (Ctrl+K a r): erase
+   the name with Backspace, type `reviewer` and press Enter.
+3. Agents › End agent or shell… (Ctrl+K a e), and press `e`.
+4. Resume agent or shell (Ctrl+K a u).
+5. Select the first `reviewer` row, the ended one, and Remove agent or
+   shell (Ctrl+K a x).
+
+**Expected:**
+- Step 2: the prompt reads `Name: Fixture agent` and says rows and tabs in
+  every client of the workspace show the name, and that an empty name
+  restores the automatic one. `Renamed Fixture agent to reviewer`: the row
+  reads `◆ reviewer  atlas` and the tab `◆ reviewer · atlas`.
+- Step 3: `End reviewer?` says its process in alpha is ended, its last
+  screen stays, and Resume or Remove follow; `e` ends it: `Ended reviewer;
+  Resume agent or shell starts it again`. Its footer reads `exited`, and
+  its row shows `✗ error` (finding 4).
+- Step 4: `Resumed reviewer`: a new session of the fixture agent starts in
+  atlas with the profile's resume rule, which answers its question with
+  `resumed`; it then reports done. With two rows, `AGENTS` draws its label.
+- Step 5: `Removed reviewer and its kept screen`: the ended row goes, and
+  the resumed one takes the label's place again. While a session runs, the
+  Agents menu (Ctrl+K a) shows Resume and Remove greyed with `it is still
+  running; End agent or shell… first`.
 
 ## Checking without an interactive terminal
 

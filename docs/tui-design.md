@@ -152,9 +152,9 @@ Each workspace header shows its label, connection state, and aggregated attentio
 
 Decision: multiple workspaces may be expanded simultaneously, but only one project is expanded in Focus mode across the client window. Workspace disclosure is a browsing operation; expanding one workspace does not collapse another or switch the active project. Activating a project collapses the previously active project, including across workspaces. Browsing or selecting a row must not silently activate another project; Enter or an explicit open activates it when needed. Collapsing a workspace or collection hides navigator contents without changing the active project or its panels. Preserve disclosure state across restarts; background events never expand it. With Focus mode off, multiple projects may be expanded.
 
-Decision: Add workspace initially connects to existing daemons; daemon installation and startup are deferred to a later explicit setup workflow. Provide Add workspace in the panel header, empty state, workspace picker, and command palette. Choose a known connection or enter a route, supply a display name and authentication reference as needed, connect and verify workspace identity, then show existing projects with New project available. Recognize the same workspace reached through another route rather than duplicating it. Allow saving an unavailable connection marked disconnected. Offer discovered local workspaces without requiring manual connection details. When no daemon is available, show actionable setup/start instructions. Creating a project does not require a folder; starting a session can establish a session-only project.
+Decision: Add workspace… asks in one dialog for a route (this machine, an SSH host, a Podman or Docker container, or a WSS URL) and a name, and logs in from inside `scry tui`. This machine starts the local daemon when none runs and mints a token, asking nothing; Connect to this machine does the same, and the empty navigator offers it. Podman and Docker mint the token in the background. WSS asks for the URL, workspace ID, certificate pin or CA, and the token secret in a masked field. SSH runs `ssh` in batch mode first, and only when it needs a password, passphrase or host-key answer suspends `scry tui`, reruns it in the same terminal and returns. A failed login shows its message and keeps the dialog's values. Installing a daemon on another host stays a later setup workflow. Add workspace… naming a removed workspace's route shows it again with its stored token, without a login. New project… asks for a name and a first folder, typed as a path on the workspace's host with `~` for its home; Add folder… adds another. The navigator never shows roots or asks about them.
 
-Workspace commands include Connect/Reconnect, Disconnect client, Rename connection, Move to collection, New project, Edit workspace settings…, and Forget connection. Disconnect and Forget do not stop the daemon or its sessions. Stop daemon is a separately named operation with affected work shown.
+Workspace commands are Add workspace…, Rename workspace…, Remove workspace… (hides it from this client; its profile, token, daemon, projects and sessions stay), Forget and revoke… (revokes the connection's token on the daemon, then deletes the profile and token here), Reconnect workspace, Reconnect all workspaces and Edit workspace settings…, which is listed unavailable until protocol 0.3 (021) serves the daemon's settings file. None of them stops the daemon or its sessions. Stop daemon, Disconnect client and collections stay later work.
 
 ## Adaptive summaries
 
@@ -179,7 +179,7 @@ Collapsed workspace:
 
 Summaries use the configured [glyph set](#glyph-sets) and fall back from words to glyphs as width shrinks: the widest form spells each category out, narrower forms keep the count beside its glyph. Use measured terminal cell widths, not character counts. Status updates must preserve the selected item and scroll anchor even if wrapping changes row height.
 
-Decision: indicators count distinct resources within each category. Needs input counts sessions currently waiting for permission, authentication, or an answer; Errors counts sessions with unresolved failures; Finished counts sessions with retained completion observations; Changed files counts unique files with staged, unstaged, or untracked Git changes, excluding ignored files; Review counts repositories containing commits awaiting review. Finished remains visible after viewing and clears when dismissed or when the session resumes work. Distinguish unread completions visually without treating viewing as dismissal. Hide zero counts, prioritize input and errors when space is tight, and show running-session counts in the expanded Sessions section. Unknown, incomplete, or disconnected state is explicitly stale/unknown, never a clean zero.
+Decision: indicators count distinct resources within each category. Needs input counts sessions currently waiting for permission, authentication, or an answer; Errors counts sessions with unresolved failures; Finished counts sessions with retained completion observations; Changed files counts unique files with staged, unstaged, or untracked Git changes, excluding ignored files; Review counts repositories containing commits awaiting review. Finished remains visible after viewing and clears when dismissed or when the session resumes work. Distinguish unread completions visually without treating viewing as dismissal. Hide zero counts, prioritize input and errors when space is tight, and show each running agent or shell as its own row in the expanded project. Unknown, incomplete, or disconnected state is explicitly stale/unknown, never a clean zero.
 
 Workspace and collection aggregate counts deduplicate resources shared by overlapping projects and include collapsed projects. A file changed in both the index and working tree counts once; a session with multiple pending requests counts once within Needs input. A shared resource may appear in each relevant project summary but counts once in its workspace aggregate. Separate workspace identities remain distinct even when paths or repository names match. Categories are separate and need not sum to a unique total. Changed files does not mean unreviewed files; commit review is separate, since a clean checkout can still need review. Individual commits appear in the detailed review view.
 
@@ -264,11 +264,12 @@ A pinned foreign-project panel targets its actual project, not the active projec
 
 | Selected item | Examples |
 | --- | --- |
-| Workspace | Connect, disconnect, new project, rename connection, forget connection |
-| Project | Activate, add folder/file, new agent/terminal/scratch, close project |
-| Agent | Open, rename, move to project, close view, end session |
-| Terminal | Open, rename, attach to composite, close view, end session |
-| File | Open, presentation, open additional view, reveal, copy path, copy relative path, open in default app, show in file manager, new shell here, new agent here, remove membership |
+| Workspace band | Add workspace…, rename, remove, forget and revoke…, reconnect, reconnect all, edit workspace settings…, new project… |
+| Project, or its `FILES` label | Activate, show changes, new file/folder here, new agent/shell here, add folder…, rename, remove project… |
+| Project folder | New file/folder here, copy path, open in default app, show in file manager, new shell/agent here, remove from project |
+| Filter bar | Show all files, show changes, show hidden files, new file/folder here |
+| Agent, shell | Open, take control, fit terminal to panel, scroll history, dismiss attention, rename, move to project…, end, resume, remove, then its panel's placement commands |
+| File, folder | Open (files), new file/folder here (folders), rename, move to…, copy to…, duplicate, move to Trash, copy path, copy relative path, open in default app, show in file manager, new shell here, new agent here |
 | Repository/change | Open review, compare, stage/unstage selected content |
 
 Right-click and keyboard Context actions open the same menu. Right-click captures a target without destroying editor selection; the menu explicitly identifies it. Never use a generic Delete label where Remove membership, Delete file, Close view, or End session have different consequences. Decision: defer general multi-selection in the Projects navigator; initial context commands target one resource. Allow explicit aggregate commands such as Close other tabs and repository-scoped Git actions, with their scope clearly stated. They retain normal draft protection, process-lifetime rules, and per-target failure reporting. Future general batch actions must name counts and targets, expose only applicable operations, avoid silently skipping incompatible resources, and report partial failures.
@@ -540,7 +541,8 @@ silently overwritten. Reset only the selected preferences, keybindings or layout
 preserve connections, credentials, drafts, scratches, Trash, projects and sessions.
 
 Decision: a workspace daemon's own settings are not client configuration. Edit
-workspace settings…, on the workspace band's context menu and in the palette,
+workspace settings…, on the workspace band's context menu and in the palette
+(listed unavailable in 018 until protocol 0.3 serves the file),
 opens that daemon's `settings.toml` through `daemon.settingsFile` as a Source
 document of that workspace with the normal draft protection. Save sends `daemon.saveSettings`, which validates before
 writing; an invalid save keeps the draft and shows the error's line and column.
@@ -585,7 +587,7 @@ Every interactive or stateful element, the states it draws, and the reference to
 | Drop zone | tab drag | edge (split), centre (move), tab strip (insert) | Fresh `app/tab_drag.rs`: bordered box and background wash; edge bands 25%; 3-cell drag threshold |
 | Scrollbar | documents, tree, lists, terminal history, a live terminal screen larger than its view | track, thumb, thumb hover, dragging | Fresh: background colours only (glyphs leave gaps between rows), click jumps, thumb drags; shown on overflow, vertical and horizontal; on a live terminal drawn over its last column or row, never changing the size Fit asks for. The tree, menus, palette and pickers never scroll sideways: a row that does not fit ends in `…`, a path keeps its end (`…/src/tui/view.rs`), and hover names the whole row in the status line |
 | Tree | Projects panel | workspace, project, folder, file, session rows; hover, selected, expanded; Git status; filtered | one Files tree with status and filters (Phase 08 finding) |
-| Filter bar | top of the tree | off, Changed only, text filter | replaces the separate Changes section |
+| Filter bar | under `FILES` | All, Changed, name filter; Show hidden files in its menu | replaces the separate Changes section |
 | Text view | Source, Diff, terminal history | cursor, selection, search match, gutter, current line | selection by drag, double and triple click, Shift+click |
 | Diff view | Diff | added, removed, changed-word, hunk header | background tints, not only foreground colour |
 | Preview | Markdown, images, diagrams; later media (below) | loading, fallback reason | |
@@ -629,7 +631,7 @@ Syntax colours come from the highlighter's theme, paired with each Scry theme (V
 
 ## Icons
 
-Chrome uses icons in the `nerd` set from the [glyph table](#glyph-sets): workspaces by route, project, branch, expanded folder, the presentation segments, close, modified, filter, search and history, each with `unicode` and `ascii` forms. Today the tree draws `folder-open`, tabs `close` and `modified`, and the presentation row its segments; the workspace, project, branch, filter, search and history icons wait for the navigator accordion and filter bar (018).
+Chrome uses icons in the `nerd` set from the [glyph table](#glyph-sets): workspaces by route, project, branch, expanded folder, the presentation segments, close, modified, filter, search and history, each with `unicode` and `ascii` forms. The navigator (018) draws the route, project, branch, folder and filter icons, tabs `close` and `modified`, and the presentation row its segments; search and history icons wait for their views.
 
 File types: about 60 extensions and names (languages, data, documents, images, archives, configuration) map to Devicons and Seti classes, adapted from Fresh's `view/file_icons.rs` (`tui/icons.rs`). The tree, tabs and Find file draw them in `nerd`; any other file, and every file in `unicode` and `ascii`, takes the `file` glyph.
 
@@ -650,11 +652,11 @@ Video, PDF and audio need tools (`ffmpeg`/`ffprobe`, `pdftoppm`) where the file 
 
 From an empty start (no connection profiles), each level explains itself and offers its next action:
 
-1. No workspaces: what a workspace is (a `scryned` daemon on this machine, in a container or on a remote host), with Add workspace… and, when one is found locally, Connect.
-2. A workspace with no projects: New project… and Open folder as project….
-3. A project with no folders or sessions: Add folder…, New agent here, New terminal here.
+1. No workspaces: what a workspace is (a `scryned` daemon on this machine, in a container or on a remote host), with Add workspace… and, when a local daemon answers, Connect to this machine.
+2. A workspace with no projects: New project…, which asks for a name and a first folder.
+3. A project without agents or shells: New agent here and New shell here, each starting in its first folder. A project always has a folder, so every new project reaches this state.
 
-Every empty panel says what goes there and offers its action as a button. The sandbox gains an empty mode so this can be walked from ground zero (V9).
+Every empty panel says what goes there and offers its action as a button. `scripts/tui-sandbox.sh --empty` starts with no connection profiles, so this can be walked from ground zero (V9; walkthrough Scenario 13.4).
 
 ## Decisions
 
