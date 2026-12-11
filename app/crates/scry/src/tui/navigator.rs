@@ -41,6 +41,7 @@ use super::scratch::{Listed, Scratches};
 use super::scrollbar::Extent;
 use super::style::{Role, Styles};
 use super::summary::{self, Need, need};
+use crate::native::incompatible;
 
 /// A labelled group under a project.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -776,6 +777,7 @@ impl Navigator {
         let note = match &workspace.link {
             Link::Connected | Link::Connecting => None,
             Link::Refused(reason) => Some(format!("Refused: {reason}")),
+            Link::Incompatible { client, server } => Some(incompatible(*client, *server)),
             Link::Disconnected { reason, .. } => {
                 let retry = workspace.retry_at.map(|at| at.saturating_duration_since(look.now).as_secs());
                 Some(match retry {
@@ -1697,13 +1699,13 @@ fn connection(workspace: &Workspace, glyphs: &Glyphs, styles: &Styles) -> Vec<Sp
             spans.push(Span::styled(connected, styles.of(Role::WorkspaceConnected)));
         }
         Link::Connecting => spans.push(stale("")),
-        Link::Refused(_) | Link::Disconnected { .. } => {
+        Link::Refused(_) | Link::Incompatible { .. } | Link::Disconnected { .. } => {
             if workspace.known() {
                 spans.push(stale("stale"));
                 spans.push(Span::raw(" "));
             }
             let (glyph, role) = match workspace.link {
-                Link::Refused(_) => (Glyph::Error, Role::AttentionError),
+                Link::Refused(_) | Link::Incompatible { .. } => (Glyph::Error, Role::AttentionError),
                 _ => (Glyph::Disconnected, Role::WorkspaceDisconnected),
             };
             spans.push(Span::styled(glyphs.get(glyph).to_string(), styles.of(role)));
@@ -2448,6 +2450,31 @@ mod tests {
                 "  the connection was lost · retry in 4 s",
                 "▸ ◇ beacon                            ◌"
             ]
+        );
+    }
+
+    #[test]
+    fn a_daemon_of_another_protocol_version_names_both_on_its_band_and_leaves_the_other_alone() {
+        let mut workspaces = workspaces();
+        let glyphs = glyphs();
+        let now = Instant::now();
+        let server = scryne_protocol::types::Version { major: 0, minor: 4 };
+        let client = scryne_protocol::types::VERSION;
+        workspaces[1].apply(Update::Link(Link::Incompatible { client, server }), now);
+        let nav = Navigator::default();
+        let shown = texts(&nav.entries(
+            &workspaces,
+            Look { glyphs: &glyphs, styles: &Styles::terminal(false), now, focused: false },
+            60,
+        ));
+        assert!(shown[0].ends_with("local ●"), "{shown:?}");
+        assert!(shown[4].starts_with("▣ beta") && shown[4].ends_with("◌ stale ✗"), "{shown:?}");
+        let note =
+            shown[5..].iter().take_while(|line| line.starts_with("  ")).map(|line| line.trim()).collect::<Vec<_>>();
+        assert_eq!(
+            note.join(" "),
+            "this scry speaks protocol 0.3 and the daemon protocol 0.4: install a scry and scryned that speak the \
+             same protocol version"
         );
     }
 

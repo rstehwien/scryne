@@ -120,8 +120,6 @@ pub extern "C" fn scryne_start(len: u32) -> u32 {
                     profile: ClientProfile::Light,
                 },
                 secret: start.secret,
-                required_capabilities: Vec::new(),
-                optional_capabilities: Vec::new(),
             };
             CLIENT.with_borrow_mut(|client| *client = Some(LightClient::new(config)));
             Vec::new()

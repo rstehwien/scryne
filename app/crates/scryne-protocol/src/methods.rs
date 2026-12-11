@@ -1,4 +1,4 @@
-//! Every core 0.2 method: its parameters, its result and how it is
+//! Every core 0.3 method: its parameters, its result and how it is
 //! admitted. Requests reject unknown fields; results ignore them.
 
 use serde::de::DeserializeOwned;
@@ -134,9 +134,9 @@ impl std::fmt::Debug for Auth {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct InitializeParams {
-    pub versions: Vec<Version>,
-    pub required_capabilities: Vec<String>,
-    pub optional_capabilities: Vec<String>,
+    /// The one protocol version the client speaks; the daemon's must match
+    /// it exactly.
+    pub version: Version,
     pub workspace_id: Id,
     pub client: ClientInfo,
     pub auth: Auth,
@@ -144,19 +144,6 @@ pub struct InitializeParams {
 
 impl Params for InitializeParams {
     fn check(&self) -> Result<(), String> {
-        if !(1..=8).contains(&self.versions.len()) {
-            return Err("versions must hold 1 to 8 entries".into());
-        }
-        let capabilities: Vec<&String> = self.required_capabilities.iter().chain(&self.optional_capabilities).collect();
-        if capabilities.len() > 64 {
-            return Err("at most 64 capabilities".into());
-        }
-        let mut seen = std::collections::HashSet::new();
-        for capability in capabilities {
-            if capability.len() > 128 || !seen.insert(capability) {
-                return Err(format!("capability {capability:?} is too long or repeated"));
-            }
-        }
         if self.client.name.len() > 128 || self.client.version.len() > 128 {
             return Err("client name and version are at most 128 bytes".into());
         }
@@ -175,7 +162,6 @@ pub enum DaemonState {
 #[serde(rename_all = "camelCase")]
 pub struct InitializeResult {
     pub version: Version,
-    pub capabilities: Vec<String>,
     pub workspace_id: Id,
     pub incarnation: Id,
     pub connection_id: Id,
@@ -633,8 +619,6 @@ pub struct TerminalCreate {
     pub command: Option<Option<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "optional")]
     pub watch: Option<Vec<WatchRule>>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "optional")]
-    pub agent: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "optional")]
     pub monitor: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "optional_nullable")]
@@ -1795,7 +1779,6 @@ methods! {
     "terminal.create" => TerminalCreate(TerminalCreate) -> SessionCreated, Mutation;
     "terminal.resume" => TerminalResume(TerminalResume) -> SessionCreated, Mutation;
     "terminal.rename" => TerminalRename(TerminalRename) -> RowResult, Mutation;
-    "terminal.startAgent" => TerminalStartAgent(SessionAt) -> RowResult, Mutation;
     "terminal.clear" => TerminalClear(SessionAt) -> Cleared, Mutation;
     "attention.markRead" => AttentionMarkRead(SessionAt) -> RowResult, Mutation;
     "attention.dismiss" => AttentionDismiss(SessionAt) -> RowResult, Mutation;
@@ -1964,7 +1947,7 @@ mod tests {
 
     #[test]
     fn every_method_has_a_class() {
-        assert_eq!(METHODS.len(), 72);
+        assert_eq!(METHODS.len(), 71);
         assert!(METHODS.iter().all(|method| class(method).is_some()));
     }
 }

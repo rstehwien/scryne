@@ -61,29 +61,29 @@ each phase's end; Phase 16 is the developer's.
 Goal: `scryned` and every client speak 0.3, refuse any other version with both versions shown, and mark a session as an agent only by its profile.
 
 ### Tasks
-- [ ] `scryne-protocol`: `VERSION` 0.3 (`types.rs`), and
+- [x] `scryne-protocol`: `VERSION` 0.3 (`types.rs`), and
       `Version::compatible` requires an exact major and minor.
       `Descriptor.version` replaces `versions`. `InitializeParams.version`
       replaces `versions` and both capability lists, and
       `InitializeResult` drops `capabilities`.
-- [ ] `TerminalCreate` loses `agent`, and `terminal.startAgent` leaves
+- [x] `TerminalCreate` loses `agent`, and `terminal.startAgent` leaves
       the method table. `scryned` `terminals/calls.rs` takes `agent` from
       the profile alone. `scryne-status` drops `start_agent` and its test.
-- [ ] `scryned` `server/dispatch.rs`: authenticate, then compare
+- [x] `scryned` `server/dispatch.rs`: authenticate, then compare
       `version` before decoding the rest strictly. A mismatch is `-32002`
       with `clientVersion` and `serverVersion`, then close 1008 (questions
       04, 1). `SCRYNED_TEST_PROTOCOL_VERSION` makes a test daemon claim
       another version, as `SCRYNED_TEST_TRASH_DIR` gives it a Trash.
-- [ ] `scryne-client` `connection.rs`: `Config` loses its capability
+- [x] `scryne-client` `connection.rs`: `Config` loses its capability
       lists, and a new `Lost::Incompatible { client, server }`. A
       descriptor with `versions`, or a `-32602` to initialize, reads as
       0.2 (questions 04, 1).
-- [ ] `scry` (`native.rs` `describe`) prints both versions and says to
+- [x] `scry` (`native.rs` `describe`) prints both versions and says to
       install a `scry` and `scryned` that speak the same protocol version.
       `scry tui` (`link.rs`, `model.rs` `Link`) shows the same on the band.
-- [ ] Node `light-client/scryne.ts`, `a04.ts`, `wasm-host.mjs` and
+- [x] Node `light-client/scryne.ts`, `a04.ts`, `wasm-host.mjs` and
       `scryne-client` `wasm.rs`: the 0.3 initialize.
-- [ ] Docs: `docs/scryned-protocol.md` Status, Types and evolution, the
+- [x] Docs: `docs/scryned-protocol.md` Status, Types and evolution, the
       descriptor, initialize, the error table and the initialize
       exchanges; `scryned-protocol-next.md` loses Exact-version
       initialization and Agent sessions.
@@ -112,6 +112,96 @@ Goal: `scryned` and every client speak 0.3, refuse any other version with both v
 
 ### Notes
 - 0.3 ships whole with Phase 14; there are no intermediate releases.
+
+### Evidence
+
+Modules changed:
+- `scryne-protocol`: `types.rs` (`VERSION` 0.3, exact `compatible`,
+  `Display` for `Version`), `descriptor.rs` (`version`), `methods.rs`
+  (`InitializeParams.version`, no capabilities in params or result,
+  `TerminalCreate` without `agent`, no `terminal.startAgent`), module docs
+  `lib.rs`, `rows.rs`.
+- `scryned`: `server/dispatch.rs` (authenticate, compare `version`, then
+  decode strictly; `-32002` with `clientVersion`/`serverVersion`; a
+  `versions` initialize reads as client 0.2), `server/mod.rs`
+  (`Adapters.version`, `Shared.version`), `paths.rs`
+  (`SCRYNED_TEST_PROTOCOL_VERSION` as `Paths.test_version`), `daemon.rs`
+  (claimed version in the descriptor and initialize),
+  `terminals/calls.rs` (agent from the profile alone).
+- `scryne-status`: `start_agent` and its test removed.
+- `scryne-client`: `connection.rs` (`Config` without capability lists,
+  `Lost::Incompatible { client, server }`, `descriptor_version`, `LEGACY`;
+  `-32602` or `-32002` to initialize and a mismatched result read as
+  incompatible), `light.rs`, `pool.rs`, `wasm.rs`.
+- `scry`: `native.rs` (`incompatible` message, `describe`), `run.rs`
+  (`local_daemon`; a descriptor of another version, `versions` included,
+  refused with both versions), `route.rs` (a host's 0.2 bootstrap reads as
+  0.2), `tui/model.rs` (`Link::Incompatible`), `tui/attachments.rs`
+  (`Ended::Incompatible`), `tui/link.rs`, `tui/navigator.rs` (band note),
+  `tui/about.rs` (`incompatible`), `tui/jobs.rs`, `tui/mod.rs`.
+- Node: `light-client/scryne.ts` (`PROTOCOL` 0.3 initialize), `a04.ts`,
+  `wasm-host.mjs` (a non-retryable loss ends the run with its reason).
+- `integration-tests`: `sandbox.rs` (`Sandbox::with_beta_speaking`),
+  `world.rs`, `inprocess.rs`, `terminal.rs`; new `tests/protocol.rs`.
+- Docs: `scryned-protocol.md` (Status, Types and evolution, descriptor,
+  initialize, error table, `terminal.create` and agent rule, initialize
+  exchanges, 0.3 in the Git and clipboard notes);
+  `scryned-protocol-next.md` loses Exact-version initialization, Agent
+  sessions and their two acceptance bullets, and its intro names 0.3.
+
+Tests added:
+- `scryne-client` `connection::tests::a_mismatch_names_both_versions_and_needs_intervention`,
+  `connection::tests::a_descriptor_declares_its_version_and_one_listing_versions_is_0_2`.
+- `scryned/tests/connection.rs` `a_version_mismatch_names_both_versions_after_authentication`.
+- `scryned/tests/terminals.rs` `a_session_is_an_agent_only_by_its_profile`.
+- `scry` `tui::navigator::tests::a_daemon_of_another_protocol_version_names_both_on_its_band_and_leaves_the_other_alone`.
+- `tests/protocol.rs` `a_cli_command_against_a_daemon_of_another_version_prints_both_versions`,
+  `a_mismatched_workspace_shows_both_versions_on_its_band_while_another_works`.
+- `tests/conformance.rs` unchanged; its Node and WebAssembly cases pass
+  against 0.3.
+
+Test count: 1086 before, 1092 after (`cargo test --workspace`, Linux).
+
+Expected text changed, each because the behaviour changed:
+- `scryne-protocol` `every_method_has_a_class`: 72 methods to 71
+  (`terminal.startAgent` gone); `versions_are_compatible_by_level` became
+  `versions_are_compatible_only_when_exactly_equal`.
+- `scryned/tests/connection.rs` `initialize_reports_identity_and_every_limit`:
+  version 0.3 and no `capabilities`;
+  `unauthenticated_connections_may_only_initialize` lost its 0.1
+  `versions` case, now in the new mismatch test.
+- Initialize fixtures in `scryned/tests` (`attention`, `availability`,
+  `files`, `git`, `shared_state`, `terminals`) and `scryne-client` unit
+  tests send or answer the 0.3 shape.
+- `tests/cli.rs`: `scry version` prints `protocol 0.3`; the fake daemon's
+  descriptor and initialize use the 0.3 shape.
+- `scryne-status` `a_line_that_starts_an_agent_makes_the_next_command_its_own`
+  removed with `start_agent`.
+
+Checks: `cargo fmt --check` pass; `cargo clippy` (pedantic, `-D warnings`)
+pass; `cargo test --workspace` pass (1092); wasm32 `scryne-protocol` pass;
+wasm32 `scryne-client` pass; Windows clippy pass; Windows build pass;
+`cargo audit` pass (11 allowed warnings); `cargo deny check licenses` pass.
+
+Drafts used: questions 04, 1 (version read before strict decoding; a
+`versions` descriptor or a `-32602` initialize reads as 0.2).
+
+Deviations:
+- The daemon also reads a 0.2-shaped initialize (`versions`) as client 0.2
+  and answers `-32002` with both versions, the mirror of the client rule,
+  so a 0.2 `scry` sees both versions in the error's message.
+- The test seam makes the daemon claim the version in its descriptor as
+  well as at initialize, so the local route refuses from the descriptor
+  and a pinned WSS route from `-32002`; `tests/protocol.rs` covers both.
+- `Link::Incompatible` and `Ended::Incompatible` are new states rather
+  than `Refused` text; About names the state `incompatible`.
+- Left for Phase 14: `docs/scryned-design.html` still lists
+  `terminal.startAgent`, and `scryned-protocol.md`'s consistency note
+  still speaks of a negotiated snapshot capability (the next document's
+  Deferred features section, not this phase's).
+
+Developer observations added to Phase 16: none.
+
 
 ## Phase 02 - Daemon settings in TOML
 

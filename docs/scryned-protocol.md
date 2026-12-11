@@ -9,7 +9,7 @@
 This is the target contract for [spec 012](../specs/012-scryned-design-spec.md)
 and the [daemon architecture](daemon-architecture.md), revised for the
 [second opinion](../specs/012-scryned-design-second-opinion.md). It specifies
-application protocol **0.2**, which `scryned` serves. All clients, including
+application protocol **0.3**, which `scryned` serves. All clients, including
 `scry`, use these semantics. No Rust
 types, serialization layouts or UI framework behavior are part of this contract.
 Client-side editing, recovery and preview policy is in
@@ -69,11 +69,10 @@ method with a full-authority token.
 Notation `field: Type` means required; `field?: Type` means optional and absent
 unless stated. `T|null` allows explicit null; optional does not imply nullable.
 Arrays are ordered. Unknown request fields are rejected with `-32602` to catch
-misspelled preconditions. Unknown response/event fields are ignored; a client
-gates every field added by a later minor on the negotiated version. Unknown
+misspelled preconditions. Unknown response/event fields are ignored. Unknown
 required enum values or event kinds invalidate that resource's synchronization;
-they MUST NOT be treated as a default value. Optional extensions use negotiated
-capabilities. All strings are valid Unicode scalar sequences without unpaired
+they MUST NOT be treated as a default value. Extensions arrive in a later
+protocol version, never as negotiated options. All strings are valid Unicode scalar sequences without unpaired
 surrogates. Bounds count UTF-8 bytes unless a different unit is stated.
 
 | Type | Encoding and meaning |
@@ -129,26 +128,31 @@ for routing and preservation, not authority over content.
 | Subscription / stream / attachment / scope | Daemon-assigned connection-local handles, never reused within that connection |
 | Terminal checkpoint / output sequence | Daemon checkpoint ID and monotonically increasing U64 within a session incarnation |
 
-The subprotocol is `scryne.rpc`; application versions are negotiated separately.
-Clients send supported versions in preference order. The daemon chooses the
-highest common minor at a compatible level: at major zero only identical minors
-are compatible; at major ≥ 1 majors must match. This reference offers only 0.2.
-No overlap returns `incompatible`; neither side silently replaces a daemon.
-Stable-major minors only add opt-in methods/fields/capabilities. Breaking semantics
-require a new level. Capability names are versioned strings; required unsupported
-capabilities refuse initialization, optional ones use their intersection. Core
-0.2 includes operations, synchronization, workspace services (projects, roots,
-profiles, attention, Git reads, search), files, scopes and `terminal.screen-v1`.
-Optional `file.snapshot-v1` promises stronger coherent reads; `git.write-v1` and
-`terminal.clipboard-v1` are named extensions below. Vendor methods use
-`x.<vendor>.<method>` and need a negotiated versioned capability; no `rpc.*` use.
+The subprotocol is `scryne.rpc`. Client and daemon each implement one
+application protocol version, and both its major and minor must match exactly,
+including after major zero; this reference defines 0.3. There is no
+supported-version list, highest-common-version selection, capability list or
+vendor-extension negotiation. The programs' own build versions are not compared
+and may differ while the protocol version matches. Changing the contract changes
+the protocol version, and `scry`, the Scryne UI and `scryned` update together. A
+mismatch returns `incompatible` with both protocol versions; clients show both
+and an update instruction, and neither side downgrades or silently replaces a
+daemon. Client-local configuration, scratches and recovery stay usable while a
+workspace cannot connect. The 0.3 baseline includes operations, synchronization,
+workspace services (projects, roots, profiles, attention, Git reads, search),
+files, scopes and the `terminal.screen-v1` encoding, which is an encoding name,
+not a capability. `file.snapshot-v1`, `git.write-v1` and `terminal.clipboard-v1`
+below name features deferred to a later protocol version. No `rpc.*` method
+exists.
 
 ## Discovery, transport and authentication
 
 ### Routes and trust
 
 The protected endpoint descriptor is JSON with `workspaceId`, `incarnation`,
-`versions: [Version]`, `url` (WSS URL ending `/rpc`) and
+`version: Version` (the one protocol version the daemon speaks; a client reads
+it before the other fields, and a descriptor listing `versions` is protocol
+0.2's), `url` (WSS URL ending `/rpc`) and
 `spkiSha256: Digest` (hash of TLS public-key SubjectPublicKeyInfo DER). Default
 paths keep daemon-owned files under `scryned`, separate from the Scryne
 client's `scryne` directories. The document name `scryned-protocol.md` identifies
@@ -261,17 +265,23 @@ bytes and the daemon bounds inflation before allocation.
 
 | Field | Type / rule |
 | --- | --- |
-| `versions` | 1..8 Version entries |
-| `requiredCapabilities`, `optionalCapabilities` | Arrays of unique strings, combined ≤ 64, each ≤ 128 bytes |
+| `version` | The one Version the client speaks |
 | `workspaceId` | Expected workspace Id |
 | `client` | `{installationId: Id, instanceId: Id, name: string, version: string, kind: "native"\|"browser"\|"cli", profile: "light"\|"editor"\|"preview"}`, name/version ≤ 128 bytes |
 | `auth` | `{kind: "token", secret: string}`; 32 random bytes as 43-character unpadded base64url |
 
-Result: `{version: Version, capabilities: [string], workspaceId: Id,
+Result: `{version: Version, workspaceId: Id,
 incarnation: Id, connectionId: Id, credentialId: Id,
 daemonVersion: string, platform: "linux"|"macos"|"windows",
 state: "running"|"draining", limits: object}`. `limits` has every key in the
-daemon limit table below. Authentication failure reveals no workspace inventory.
+daemon limit table below. The daemon authenticates first, then compares
+`version`, then decodes the rest strictly, so a client of any later shape still
+learns both versions. Authentication failure reveals no workspace inventory and
+no version. An authenticated initialize whose `version` differs gets
+`incompatible` with `clientVersion` and `serverVersion` in `details`, then close
+1008; one that lists `versions` (protocol 0.2's shape) reads as client 0.2. A
+client that sends 0.3's shape to a 0.2 daemon gets `-32602` before anything is
+compared, and reads that, like a descriptor listing `versions`, as daemon 0.2.
 An authenticated initialize naming another `workspaceId` gets `notFound` with
 the daemon's `workspaceId` in `details`, then close 1008.
 No request except initialize can appear before its successful response. A second
@@ -385,7 +395,7 @@ never parsed for policy. Application errors always supply `data`.
 | --- | --- | --- |
 | -32700 / -32600 / -32601 / -32602 / -32603 | None; standard errors carry no `data` | Parse / request / method / params / internal error; no automatic mutation retry on internal error |
 | -32001 | `unauthenticated` | No authority; reconnect after credential repair |
-| -32002 | `incompatible` | Version/capability refusal; details has supported versions and missing capabilities |
+| -32002 | `incompatible` | Protocol version mismatch; details `{clientVersion, serverVersion}`; never retried, both programs need the same protocol version |
 | -32003 | `invalidState` | Wrong lifecycle/attachment state; reconcile |
 | -32004 | `notFound` | No resource; file deletion is only established by confirmed absent location |
 | -32005 | `conflict` | Revision/control precondition failed; details gives current revision/holder when permitted |
@@ -395,7 +405,7 @@ never parsed for policy. Application errors always supply `data`.
 | -32009 | `unknownOutcome` | Missing/uncertain durable evidence; reconcile, no blind mutation replay |
 | -32010 | `unstable` | Detected filesystem mutation during observation; bounded fresh retry |
 | -32011 | `historyLost` | Event/output/scrollback cursor unavailable; new snapshot/checkpoint |
-| -32012 | `unsupported` | Known operation unavailable on adapter or capability; explicit fallback |
+| -32012 | `unsupported` | Known operation unavailable on the platform or adapter; explicit fallback |
 | -32013 | `permissionDenied` | Filesystem or read-scope denial; never interpret as deletion |
 | -32014 | `io` | Native I/O failure; details includes portable reason and optional native diagnostic |
 | -32015 | `draining` | Daemon rejects new work; reconnect after explicit replacement |
@@ -679,11 +689,15 @@ daemon therefore still gives agents `PATH`, `SSH_AUTH_SOCK` and locale.
 | --- | --- | --- |
 | `profile.list` (V) | Page fields | `profile` rows |
 | `profile.probe` | `{}` | `{available: [string]}`; runs the daemon-environment login-shell `command -v` probe for each profile's program |
-| `terminal.create` (V) | Mutation fields; `projectId: Id\|null, cwd: Location, size: Size, meta: Meta`, exactly one of `profileId: Id` or `argv: [string]`; optional `env: object` (additions), `command: string\|null`, `watch: [WatchRule]`, `agent: boolean`, `monitor: boolean`, `label: string\|null` | `{sessionId: Id}` after successful process launch; accepted/running while launching; failed/unknown if spawn cannot be proved; deduplicates by operation ID |
+| `terminal.create` (V) | Mutation fields; `projectId: Id\|null, cwd: Location, size: Size, meta: Meta`, exactly one of `profileId: Id` or `argv: [string]`; optional `env: object` (additions), `command: string\|null`, `watch: [WatchRule]`, `monitor: boolean`, `label: string\|null` | `{sessionId: Id}` after successful process launch; accepted/running while launching; failed/unknown if spawn cannot be proved; deduplicates by operation ID |
 | `terminal.resume` | Mutation fields; `sessionId` (exited or lost), `mode: "resume"\|"restart"\|"shell"\|"auto"`, `projectId?: Id` | `{sessionId: Id}` of a new session; `auto` applies the profile's `restore`/`resume*` rules with the recorded `agentConversationId`; result details say which command line was typed; never reuses the old session ID |
 | `terminal.rename` (V) | Mutation fields; `sessionId, expectedRevision, label: string\|null` | `{row: Row}`; null restores the automatic label |
-| `terminal.startAgent` (V) | Mutation fields; `sessionId, expectedRevision` | `{row: Row}`; marks the session as an agent awaiting its command, so the status model treats the next launch as an agent |
 | `terminal.clear` (V) | Mutation fields; `sessionId, expectedRevision` | `{cleared: true}`; resets the emulator and scrollback and issues a replacement checkpoint to every attachment |
+
+A session is an agent exactly when its launch profile is marked as one (`agent`
+true, or kind `agent`); a launch by `argv` is a shell. There is no agent flag on
+`terminal.create` and no method that makes a running session an agent: an agent
+starts from an agent profile through `terminal.create` or `terminal.resume`.
 
 When `profileId` is given the daemon resolves shell, program and command to argv
 in its environment, generates `agentConversationId` when the template uses
@@ -731,7 +745,7 @@ exit-history rule and are removed with `terminal.remove`.
 
 ### Git
 
-0.2 Git is read-only. Writes (stage, unstage, revert, commit, worktree add and
+0.3 Git is read-only. Writes (stage, unstage, revert, commit, worktree add and
 remove, fetch and push behind an allowlist) are the `git.write-v1` extension:
 each method defined later follows the operation contract with `expectedRevision`
 of the repository row, streamed command output, explicit `confirm: true` on
@@ -802,8 +816,8 @@ index is walked again.
 holder is a connectionId and remaining time is an observation, never permission
 to bypass a server check. Exit is `{code: integer|null, signal: string|null,
 endedAt: Time, reason: string}`. Lost means process continuity cannot be proved;
-a new process never reuses a session identity. Creation, resume, rename, clear
-and start-agent are under [launch profiles](#launch-profiles-and-sessions).
+a new process never reuses a session identity. Creation, resume, rename and clear
+are under [launch profiles](#launch-profiles-and-sessions).
 
 | Method | Parameters beyond common fields | Result / transition |
 | --- | --- | --- |
@@ -967,7 +981,7 @@ Baseline features are `cells`, `scrollback`, `alternate-screen`, `cursor`,
 The daemon answers OSC 4/10/11 colour queries from its palette and CSI 14/16/18 t
 size queries from the holder's last `pixels` report (zero when unknown), so TUIs
 pick themes without a client round trip. OSC 52 clipboard is a limitation in
-0.2; `terminal.clipboard-v1` would deliver clipboard writes to the holder as an
+0.3; `terminal.clipboard-v1` would deliver clipboard writes to the holder as an
 event and never read. Images/sixel, kitty graphics/keyboard, arbitrary OSC
 effects and terminal-engine internal state are not promised. Limitations
 identifies these plus observed unsupported sequences; unsafe OSC commands never
@@ -1240,7 +1254,7 @@ Retired daemon exits only after sessions/accepted operations drain, then closes
 viewers. Empty ordinary daemon never exits merely because it is idle.
 
 Only one daemon holds the workspace writer lock. Replacement waits for retirement
-or explicit stop; incompatible clients report the running version. Because the
+or explicit stop; incompatible clients report both protocol versions. Because the
 retired process drains until its sessions end, upgrading the daemon ends every
 live agent session; the replacement reattaches nothing. Descriptor handoff
 (`SCM_RIGHTS` on Unix) is a possible future extension and is not available on
@@ -1346,16 +1360,16 @@ exchanges are explicitly described; examples do not introduce optional fields.
 Client over verified WSS sends (example secret is a placeholder, not usable):
 
 ```json
-{"jsonrpc":"2.0","id":"r1","method":"connection.initialize","params":{"versions":[{"major":0,"minor":2}],"requiredCapabilities":[],"optionalCapabilities":["file.snapshot-v1"],"workspaceId":"w1","client":{"installationId":"installA","instanceId":"runA","name":"scry","version":"0.2","kind":"cli","profile":"light"},"auth":{"kind":"token","secret":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}}}
+{"jsonrpc":"2.0","id":"r1","method":"connection.initialize","params":{"version":{"major":0,"minor":3},"workspaceId":"w1","client":{"installationId":"installA","instanceId":"runA","name":"scry","version":"0.3","kind":"cli","profile":"light"},"auth":{"kind":"token","secret":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}}}
 ```
 
-Daemon returns the initialize schema, all effective limit keys and selected
-capabilities; client checks workspace/incarnation and syncs core rows. A
-version-only 0.1 client receives this response then close 1008; an authenticated
-ready connection can also receive these errors:
+Daemon returns the initialize schema and all effective limit keys; client checks
+workspace/incarnation and syncs core rows. An authenticated client of protocol
+0.4 receives this response then close 1008; an authenticated ready connection
+can also receive these errors:
 
 ```json
-{"jsonrpc":"2.0","id":"r1","error":{"code":-32002,"message":"No compatible level","data":{"kind":"incompatible","retry":"never","details":{"versions":[{"major":0,"minor":2}],"missingCapabilities":[]}}}}
+{"jsonrpc":"2.0","id":"r1","error":{"code":-32002,"message":"This daemon speaks protocol 0.3; the client speaks 0.4","data":{"kind":"incompatible","retry":"never","details":{"clientVersion":{"major":0,"minor":4},"serverVersion":{"major":0,"minor":3}}}}}
 {"jsonrpc":"2.0","id":"r2","method":"terminal.frobnicate","params":{}}
 {"jsonrpc":"2.0","id":"r2","error":{"code":-32601,"message":"Method not found"}}
 {"jsonrpc":"2.0","id":"r3","method":"file.read","params":{"expectedRevision":7}}

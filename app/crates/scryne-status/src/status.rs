@@ -587,16 +587,6 @@ impl Model {
         self.unread = false;
     }
 
-    /// A line that starts an agent was typed (the relaunch banner's button):
-    /// the session is an agent, and the next command it runs is the agent's.
-    pub fn start_agent(&mut self) {
-        if !self.exited {
-            self.agent = true;
-            self.agent_command = None;
-            self.awaiting_command = true;
-        }
-    }
-
     /// Whether the session has keyboard focus in the active window.
     pub fn set_focused(&mut self, focused: bool, now: Instant) {
         if focused && !self.focused {
@@ -1011,24 +1001,6 @@ mod tests {
         assert_eq!(t.status(), Status::Working);
         t.report(IDLE).enter();
         assert_eq!(t.status(), Status::Idle, "Enter no longer has a pattern to end");
-    }
-
-    #[test]
-    fn a_line_that_starts_an_agent_makes_the_next_command_its_own() {
-        let mut t = T::new();
-        t.m.start_agent();
-        assert!(t.m.is_agent());
-        t.m.command_start("resumed", t.now);
-        t.report(IDLE);
-        t.m.command_start("other", t.now);
-        t.m.command_end("other", Some(0), t.now);
-        assert!(t.m.is_agent());
-        t.m.command_end("resumed", Some(0), t.now);
-        assert!(!t.m.is_agent());
-        // Not once it has exited.
-        t.m.exited(Some(0), None, t.now);
-        t.m.start_agent();
-        assert!(!t.m.is_agent());
     }
 
     #[test]

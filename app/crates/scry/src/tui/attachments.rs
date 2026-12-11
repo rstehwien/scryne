@@ -18,7 +18,7 @@ use scryne_protocol::events::DaemonEvent;
 use scryne_protocol::frame::Frame;
 use scryne_protocol::methods::{Accepted, Attachment, ScrollbackRows};
 use scryne_protocol::rpc::{ErrorKind, RpcError};
-use scryne_protocol::types::{Id, Location, Operation, OperationState, Size, U64};
+use scryne_protocol::types::{Id, Location, Operation, OperationState, Size, U64, Version};
 use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -31,6 +31,11 @@ pub enum Ended {
     /// The TUI went away.
     Quit,
     Refused(String),
+    /// The daemon speaks another protocol version.
+    Incompatible {
+        client: Version,
+        server: Version,
+    },
     Lost(String),
 }
 

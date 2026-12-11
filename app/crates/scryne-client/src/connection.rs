@@ -6,8 +6,10 @@ use std::collections::{HashMap, VecDeque};
 
 use scryne_protocol::events::DaemonEvent;
 use scryne_protocol::methods::{Auth, AuthKind, ClientInfo, DaemonState, InitializeParams, InitializeResult};
-use scryne_protocol::rpc::{Close, CloseCode, Outbound, Request, Response, RpcError, WireBounds, decode_outbound};
-use scryne_protocol::types::{Id, Object, VERSION};
+use scryne_protocol::rpc::{
+    Close, CloseCode, ErrorKind, INVALID_PARAMS, Outbound, Request, Response, RpcError, WireBounds, decode_outbound,
+};
+use scryne_protocol::types::{Id, Object, VERSION, Version};
 use serde_json::{Value, json};
 
 /// How long opening a connection may take.
@@ -34,8 +36,6 @@ pub struct Config {
     pub workspace_id: Id,
     pub client: ClientInfo,
     pub secret: String,
-    pub required_capabilities: Vec<String>,
-    pub optional_capabilities: Vec<String>,
 }
 
 /// Leaves the secret out of logs and panics.
@@ -53,8 +53,11 @@ impl std::fmt::Debug for Config {
 pub enum Lost {
     /// A bound passed: opening, initialize or a ping reply.
     Timeout(&'static str),
-    /// Initialize was refused; trust, token or version needs attention.
+    /// Initialize was refused; trust or token needs attention.
     Refused(RpcError),
+    /// The daemon speaks another protocol version: `scry` and `scryned`
+    /// need updating to speak the same one.
+    Incompatible { client: Version, server: Version },
     /// The daemon serves another workspace than the profile expects.
     WrongWorkspace(Id),
     /// The transport closed, with its close code when there was one.
@@ -174,9 +177,7 @@ impl Connection {
         self.state = State::Unauthenticated;
         self.deadline = Some(now + INITIALIZE_MS);
         let params = InitializeParams {
-            versions: vec![VERSION],
-            required_capabilities: self.config.required_capabilities.clone(),
-            optional_capabilities: self.config.optional_capabilities.clone(),
+            version: VERSION,
             workspace_id: self.config.workspace_id.clone(),
             client: self.config.client.clone(),
             auth: Auth { kind: AuthKind::Token, secret: self.config.secret.clone() },
@@ -298,7 +299,13 @@ impl Connection {
 
     fn initialized(&mut self, outcome: Result<Value, RpcError>, now: u64) {
         let result = match outcome {
-            Err(error) => return self.close(CloseCode::Normal, Lost::Refused(error)),
+            Err(error) => {
+                let lost = match refused_version(&error) {
+                    Some(server) => Lost::Incompatible { client: VERSION, server },
+                    None => Lost::Refused(error),
+                };
+                return self.close(CloseCode::Normal, lost);
+            }
             Ok(result) => match serde_json::from_value::<InitializeResult>(result) {
                 Ok(result) => result,
                 Err(error) => return self.close(CloseCode::Protocol, Lost::Protocol(error.to_string())),
@@ -308,7 +315,7 @@ impl Connection {
             return self.close(CloseCode::Policy, Lost::WrongWorkspace(result.workspace_id));
         }
         if !result.version.compatible(VERSION) {
-            return self.close(CloseCode::Policy, Lost::Protocol("the daemon chose an unknown version".into()));
+            return self.close(CloseCode::Policy, Lost::Incompatible { client: VERSION, server: result.version });
         }
         self.deadline = None;
         self.last_ping = now;
@@ -319,6 +326,31 @@ impl Connection {
         self.result = Some(result.clone());
         self.outputs.push_back(Output::Ready(Box::new(result)));
     }
+}
+
+/// The protocol version 0.2, the last that listed `versions`: a daemon
+/// still speaking it has no other way to say so.
+pub const LEGACY: Version = Version { major: 0, minor: 2 };
+
+/// The protocol version an endpoint descriptor declares, read before its
+/// other fields so that any later shape still reports its version. A
+/// descriptor listing `versions` is protocol 0.2's.
+pub fn descriptor_version(descriptor: &Value) -> Option<Version> {
+    match descriptor.get("version") {
+        Some(version) => serde_json::from_value(version.clone()).ok(),
+        None => descriptor.get("versions").map(|_| LEGACY),
+    }
+}
+
+/// The daemon's protocol version when initialize was refused for want of
+/// a match: `-32002` with its `serverVersion`, or `-32602`, which is how a
+/// 0.2 daemon refuses a 0.3 initialize before comparing anything.
+fn refused_version(error: &RpcError) -> Option<Version> {
+    if error.code == INVALID_PARAMS {
+        return Some(LEGACY);
+    }
+    let data = error.data.as_ref().filter(|data| data.kind == ErrorKind::Incompatible)?;
+    serde_json::from_value(data.details.as_ref()?.get("serverVersion")?.clone()).ok()
 }
 
 #[cfg(test)]
@@ -339,8 +371,6 @@ mod tests {
                 profile: ClientProfile::Light,
             },
             secret: "s".into(),
-            required_capabilities: Vec::new(),
-            optional_capabilities: Vec::new(),
         }
     }
 
@@ -360,7 +390,7 @@ mod tests {
 
     fn result(workspace: &str) -> Value {
         let limits = serde_json::to_value(scryne_protocol::Limits::default()).unwrap();
-        json!({"version":{"major":0,"minor":2},"capabilities":[],"workspaceId":workspace,"incarnation":"inc",
+        json!({"version":VERSION,"workspaceId":workspace,"incarnation":"inc",
             "connectionId":"c1","credentialId":"cr","daemonVersion":"0","platform":"linux","state":"running",
             "limits":limits})
     }
@@ -442,5 +472,56 @@ mod tests {
         let init = sent(&drain(&mut connection)).remove(0);
         connection.received(&json!({"jsonrpc":"2.0","id":init["id"],"result":result("w2")}).to_string(), 1);
         assert!(matches!(drain(&mut connection).pop(), Some(Output::Lost(Lost::WrongWorkspace(_)))));
+    }
+
+    /// The initialize a fresh connection sends, and its refusal by `error`.
+    fn refused_with(error: &Value) -> Lost {
+        let mut connection = Connection::new(config());
+        connection.connect(0);
+        connection.opened(0);
+        let init = sent(&drain(&mut connection)).remove(0);
+        assert_eq!(init["params"]["version"], json!(VERSION));
+        assert!(init["params"].get("versions").is_none() && init["params"].get("requiredCapabilities").is_none());
+        connection.received(&json!({"jsonrpc":"2.0","id":init["id"],"error":error}).to_string(), 1);
+        match drain(&mut connection).pop() {
+            Some(Output::Lost(lost)) => lost,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_mismatch_names_both_versions_and_needs_intervention() {
+        let v = |major, minor| Version { major, minor };
+        let mismatch = json!({"code":-32002,"message":"Incompatible protocol version","data":{"kind":"incompatible",
+            "retry":"never","details":{"clientVersion":VERSION,"serverVersion":{"major":0,"minor":4}}}});
+        let lost = refused_with(&mismatch);
+        assert_eq!(lost, Lost::Incompatible { client: VERSION, server: v(0, 4) });
+        assert!(!lost.retryable());
+        // A 0.2 daemon refuses the 0.3 shape before comparing anything.
+        let older = json!({"code":-32602,"message":"missing field `versions`"});
+        assert_eq!(refused_with(&older), Lost::Incompatible { client: VERSION, server: LEGACY });
+        // A daemon that answers with another version is refused here.
+        let mut connection = Connection::new(config());
+        connection.connect(0);
+        connection.opened(0);
+        let init = sent(&drain(&mut connection)).remove(0);
+        let mut answer = result("w1");
+        answer["version"] = json!({"major":1,"minor":0});
+        connection.received(&json!({"jsonrpc":"2.0","id":init["id"],"result":answer}).to_string(), 1);
+        assert_eq!(
+            drain(&mut connection).pop(),
+            Some(Output::Lost(Lost::Incompatible { client: VERSION, server: v(1, 0) }))
+        );
+    }
+
+    #[test]
+    fn a_descriptor_declares_its_version_and_one_listing_versions_is_0_2() {
+        let current = json!({"workspaceId":"w1","incarnation":"i","version":VERSION,"url":"wss://x/rpc"});
+        assert_eq!(descriptor_version(&current), Some(VERSION));
+        let older = json!({"workspaceId":"w1","incarnation":"i","versions":[{"major":0,"minor":2}],"url":"u"});
+        assert_eq!(descriptor_version(&older), Some(LEGACY));
+        let later = json!({"version":{"major":0,"minor":9},"whatever":"else"});
+        assert_eq!(descriptor_version(&later), Some(Version { major: 0, minor: 9 }));
+        assert_eq!(descriptor_version(&json!({"url":"u"})), None);
     }
 }

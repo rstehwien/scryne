@@ -41,7 +41,7 @@ use super::render::Cancel;
 use super::save::Store;
 use crate::files::{display, stat_of};
 use crate::git::SEARCH_DEADLINE_MS;
-use crate::native::{Session, describe};
+use crate::native::{Session, describe, incompatible};
 use crate::run;
 use crate::transfer::{self, End, Report, Request, Step, Stop, Watch, entry, kind_of};
 
@@ -289,6 +289,9 @@ impl Jobs {
         config.client.instance_id = scryned::server::new_id();
         let endpoint = link::endpoint(dialer).await.map_err(|ended| match ended {
             Ended::Refused(reason) | Ended::Lost(reason) => format!("{} could not be reached: {reason}", dialer.name),
+            Ended::Incompatible { client, server } => {
+                format!("{} could not be reached: {}", dialer.name, incompatible(client, server))
+            }
             Ended::Quit => "the TUI is quitting".into(),
         })?;
         let session = Session::open(&endpoint, config)

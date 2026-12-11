@@ -1076,8 +1076,6 @@ mod tests {
                 profile: ClientProfile::Light,
             },
             secret: "s".into(),
-            required_capabilities: Vec::new(),
-            optional_capabilities: Vec::new(),
         }
     }
 
@@ -1135,7 +1133,7 @@ mod tests {
         let mut fake = Fake { client: LightClient::new(config()), sent: Vec::new(), effects: Vec::new() };
         fake.event(Event::Connect { now: 0 });
         fake.event(Event::Opened { now: 0 });
-        let result = json!({"version": {"major": 0, "minor": 2}, "capabilities": [], "workspaceId": "w1",
+        let result = json!({"version": scryne_protocol::types::VERSION, "workspaceId": "w1",
             "incarnation": "inc", "connectionId": "c1", "credentialId": "k1", "daemonVersion": "0",
             "platform": "linux", "state": "running", "limits": Limits::default()});
         fake.answer("connection.initialize", &result);

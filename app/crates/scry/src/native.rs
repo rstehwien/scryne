@@ -22,7 +22,7 @@ use scryne_protocol::descriptor;
 use scryne_protocol::events::DaemonEvent;
 use scryne_protocol::methods::InitializeResult;
 use scryne_protocol::rpc::RpcError;
-use scryne_protocol::types::Digest;
+use scryne_protocol::types::{Digest, Version};
 use scryne_protocol::{PATH, SUBPROTOCOL};
 use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
@@ -184,10 +184,20 @@ impl std::fmt::Display for OpenError {
     }
 }
 
+/// What to say when this client and a daemon speak different protocol
+/// versions: both versions, and what to install.
+pub fn incompatible(client: Version, server: Version) -> String {
+    format!(
+        "this scry speaks protocol {client} and the daemon protocol {server}: install a scry and scryned that speak \
+         the same protocol version"
+    )
+}
+
 /// A user-facing account of a lost connection.
 pub fn describe(lost: &Lost) -> String {
     match lost {
         Lost::Timeout(what) => (*what).to_string(),
+        Lost::Incompatible { client, server } => incompatible(*client, *server),
         Lost::Refused(error) => {
             // An authenticated initialize for another workspace names the
             // daemon's in its details.

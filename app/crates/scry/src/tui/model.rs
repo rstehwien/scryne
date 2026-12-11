@@ -24,6 +24,11 @@ pub enum Link {
     Connected,
     /// The daemon, the route or the profile refused; retried only when asked.
     Refused(String),
+    /// The daemon speaks another protocol version; retried only when asked.
+    Incompatible {
+        client: Version,
+        server: Version,
+    },
     /// Unreachable or lost; retried after `retry`.
     Disconnected {
         reason: String,

@@ -9,7 +9,13 @@ fn paths(name: &str) -> Paths {
     let root = std::env::temp_dir().join(format!("scryned-daemon-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let state = root.join("state");
-    Paths { settings: root.join("settings.jsonc"), runtime: state.join("run"), state, test_trash: None }
+    Paths {
+        settings: root.join("settings.jsonc"),
+        runtime: state.join("run"),
+        state,
+        test_trash: None,
+        test_version: None,
+    }
 }
 
 #[tokio::test]

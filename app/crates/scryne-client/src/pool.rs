@@ -104,8 +104,6 @@ mod tests {
                 profile: ClientProfile::Light,
             },
             secret: "s".into(),
-            required_capabilities: Vec::new(),
-            optional_capabilities: Vec::new(),
         }
     }
 

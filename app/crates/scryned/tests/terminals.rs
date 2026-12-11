@@ -17,7 +17,7 @@ use futures_util::{SinkExt, StreamExt};
 use scryne_client::terminal::{Output, Replica};
 use scryne_protocol::frame::Frame;
 use scryne_protocol::methods::CredentialSource;
-use scryne_protocol::types::{Digest, Id, Time};
+use scryne_protocol::types::{Digest, Id, Time, VERSION};
 use scryned::credentials::Store;
 use scryned::journal::{Bounds, Journal};
 use scryned::ops::Operations;
@@ -242,7 +242,7 @@ fn daemon_at(dir: PathBuf, settings: &str, native: bool) -> Daemon {
     let spawner: Arc<dyn Terminals> =
         if native { Arc::new(scryned::platform::NativeTerminals) } else { Arc::clone(&fakes) as Arc<dyn Terminals> };
     let disk = Arc::new(CountingDisk::default());
-    let adapters = Adapters { spawner, disk: Arc::clone(&disk) as Arc<dyn scryned::platform::Disk> };
+    let adapters = Adapters { spawner, disk: Arc::clone(&disk) as Arc<dyn scryned::platform::Disk>, version: VERSION };
     let shared = Shared::with_adapters(id, limits, Vec::new(), store, ops, opened, adapters);
     let root = std::fs::canonicalize(dir.join("work")).unwrap();
     Daemon { shared, secret, dir, root, fakes, disk }
@@ -292,8 +292,8 @@ async fn connect(daemon: &Daemon) -> Client {
         announced: HashSet::new(),
     };
     let init = client
-        .call("connection.initialize", json!({"versions":[{"major":0,"minor":2}],"requiredCapabilities":[],
-            "optionalCapabilities":[],"workspaceId":"w1","client":{"installationId":"i1","instanceId":"r1",
+        .call("connection.initialize", json!({"version":{"major":0,"minor":3},
+            "workspaceId":"w1","client":{"installationId":"i1","instanceId":"r1",
             "name":"test","version":"0","kind":"cli","profile":"light"},"auth":{"kind":"token","secret":daemon.secret}}))
         .await;
     assert!(init.get("result").is_some(), "{init}");
@@ -466,6 +466,14 @@ impl Client {
         value["sessionId"].as_str().unwrap().to_string()
     }
 
+    /// A fresh snapshot's attention row for `session`, or null.
+    async fn attention(&mut self, session: &str) -> Value {
+        let subscribed = self.result("state.subscribe", json!({"kinds": ["attention"]})).await;
+        let page = self.result("state.page", json!({"snapshotId": subscribed["snapshotId"]})).await;
+        self.result("state.close", json!({"subscriptionId": subscribed["subscriptionId"]})).await;
+        page["rows"].as_array().unwrap().iter().find(|row| row["id"] == session).cloned().unwrap_or(Value::Null)
+    }
+
     /// Attaches, reads and verifies the checkpoint, finishes it, says
     /// ready and grants output credit.
     async fn attach(&mut self, session: &str) -> Attached {
@@ -571,6 +579,35 @@ async fn until_row(client: &mut Client, session: &str, done: impl Fn(&Value) -> 
 }
 
 // ----- tests ---------------------------------------------------------------
+
+/// Protocol 0.3: a session is an agent exactly when its launch profile is
+/// marked as one, and a launch by `argv` is a shell. `terminal.create`
+/// takes no `agent` flag, and `terminal.startAgent` is gone.
+#[tokio::test]
+async fn a_session_is_an_agent_only_by_its_profile() {
+    let settings = r#"{"profiles": {"helper": {"name": "Helper", "kind": "program", "program": ["fake-agent"],
+        "agent": true}}}"#;
+    let daemon = daemon_at(fresh_dir(), settings, false);
+    let mut client = connect(&daemon).await;
+    let cwd = client.location(&daemon).await;
+    let params = |launch: Value| {
+        let mut params = json!({"operationId": new_id(), "deadlineMs": 10_000, "projectId": null, "cwd": cwd,
+            "size": {"cols": 40, "rows": 6}, "meta": {}});
+        for (key, value) in launch.as_object().unwrap() {
+            params[key] = value.clone();
+        }
+        params
+    };
+    let flagged = client.call("terminal.create", params(json!({"argv": ["fake-agent"], "agent": true}))).await;
+    assert_eq!(flagged["error"]["code"], -32602, "an agent flag is an unknown field: {flagged}");
+    let shell = client.create(&cwd, &["fake-agent"]).await;
+    let started = client.call("terminal.startAgent", json!({"sessionId": shell, "expectedRevision": "r"})).await;
+    assert_eq!(started["error"]["code"], -32601, "{started}");
+    let agent = client.mutate("terminal.create", params(json!({"profileId": "helper"}))).await;
+    let agent = agent["sessionId"].as_str().unwrap().to_string();
+    assert_eq!(client.attention(&agent).await["value"]["isAgent"], true, "the agent profile makes an agent");
+    assert_eq!(client.attention(&shell).await["value"]["isAgent"], false, "an argv launch is a shell");
+}
 
 #[tokio::test]
 async fn create_attach_type_and_see_it_through_updates() {

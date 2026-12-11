@@ -180,15 +180,18 @@ async function main() {
   // A refused upgrade, such as the daemon's HTTP 429 when this machine has
   // used up its authentication attempts, reaches a WebSocket host only as a
   // close: retry with the protocol's backoff while the core says it may help.
+  // A refusal it cannot help, such as a daemon of another protocol version
+  // (the core speaks exactly one), ends the run with its reason.
   let connected = null;
   for (const delay of [1, 2, 4, 8, 16]) {
-    const outcome = host.until("connected", (e) => e.type === "connected" || (e.type === "lost" && e.retryable), 20000);
+    const outcome = host.until("connected", (e) => e.type === "connected" || e.type === "lost", 20000);
     host.send({ type: "connect", now: now() });
     const seen = await outcome;
     if (seen.type === "connected") {
       connected = seen;
       break;
     }
+    if (!seen.retryable) throw new Error(`could not connect: ${seen.reason}`);
     await new Promise((resolve) => setTimeout(resolve, delay * (500 + Math.random() * 1000)));
   }
   if (!connected) throw new Error("could not connect");

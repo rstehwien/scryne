@@ -17,7 +17,7 @@ use futures_util::{SinkExt, StreamExt};
 use scryne_client::terminal::{Output, Replica};
 use scryne_protocol::frame::Frame;
 use scryne_protocol::methods::CredentialSource;
-use scryne_protocol::types::{Digest, Id, Time};
+use scryne_protocol::types::{Digest, Id, Time, VERSION};
 use scryned::credentials::Store;
 use scryned::journal::{Bounds, Journal};
 use scryned::ops::Operations;
@@ -232,8 +232,11 @@ fn daemon_with(settings: &str) -> Daemon {
     let opened = Workspace::open(id.clone(), &dir, &settings).unwrap();
     let fakes = Arc::new(FakeTerminals::default());
     let gate = Arc::new(Gate::default());
-    let adapters =
-        Adapters { spawner: Arc::clone(&fakes) as Arc<dyn Terminals>, disk: Arc::new(GatedDisk(Arc::clone(&gate))) };
+    let adapters = Adapters {
+        spawner: Arc::clone(&fakes) as Arc<dyn Terminals>,
+        disk: Arc::new(GatedDisk(Arc::clone(&gate))),
+        version: VERSION,
+    };
     let shared = Shared::with_adapters(id, limits, Vec::new(), store, ops, opened, adapters);
     let root = std::fs::canonicalize(dir.join("work")).unwrap();
     Daemon { shared, secret, dir, root, fakes, gate }
@@ -269,8 +272,8 @@ struct Attached {
 const WAIT: Duration = Duration::from_secs(10);
 
 fn initialize(secret: &str) -> Value {
-    json!({"versions":[{"major":0,"minor":2}],"requiredCapabilities":[],
-        "optionalCapabilities":[],"workspaceId":"w1","client":{"installationId":"i1","instanceId":"r1",
+    json!({"version":{"major":0,"minor":3},
+        "workspaceId":"w1","client":{"installationId":"i1","instanceId":"r1",
         "name":"test","version":"0","kind":"cli","profile":"light"},"auth":{"kind":"token","secret":secret}})
 }
 
@@ -783,6 +786,7 @@ async fn an_idle_daemon_never_exits() {
         runtime: state.join("run"),
         state,
         test_trash: None,
+        test_version: None,
     };
     scryned::platform::private_dir(&paths.state).unwrap();
     let mut store = Store::open(&paths.state, 64).unwrap();

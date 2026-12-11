@@ -9,6 +9,8 @@ import { createHash, randomBytes } from "node:crypto";
 export type Obj = Record<string, unknown>;
 
 export const U64_MAX = 18446744073709551615n;
+/** The one protocol version this client speaks; the daemon's must match exactly. */
+export const PROTOCOL = { major: 0, minor: 3 } as const;
 const U64_RE = /^(0|[1-9][0-9]*)$/;
 
 export class ProtocolViolation extends Error {}
@@ -200,7 +202,6 @@ interface Pending {
 
 export interface InitResult {
   version: { major: number; minor: number };
-  capabilities: string[];
   workspaceId: string;
   incarnation: string;
   connectionId: string;
@@ -472,9 +473,7 @@ export class Connection {
     const r = (await this.request(
       "connection.initialize",
       {
-        versions: [{ major: 0, minor: 2 }],
-        requiredCapabilities: [],
-        optionalCapabilities: [],
+        version: PROTOCOL,
         workspaceId,
         client: { ...client, profile: "light" },
         auth: { kind: "token", secret },
@@ -482,7 +481,9 @@ export class Connection {
       10000,
     )) as unknown as InitResult;
     if (r.workspaceId !== workspaceId) throw new Error(`initialize returned workspace ${r.workspaceId}, expected ${workspaceId}`);
-    if (r.version?.major !== 0 || r.version?.minor !== 2) throw new Error(`negotiated ${JSON.stringify(r.version)}`);
+    if (r.version?.major !== PROTOCOL.major || r.version?.minor !== PROTOCOL.minor) {
+      throw new Error(`the daemon speaks protocol ${JSON.stringify(r.version)}, this client ${JSON.stringify(PROTOCOL)}`);
+    }
     this.init = r;
     this.limits = r.limits ?? {};
     if (opts.heartbeat !== false) this.startHeartbeat();

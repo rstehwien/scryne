@@ -319,13 +319,19 @@ pub struct Version {
 }
 
 /// The one version this reference defines.
-pub const VERSION: Version = Version { major: 0, minor: 2 };
+pub const VERSION: Version = Version { major: 0, minor: 3 };
 
 impl Version {
-    /// Whether a daemon at `self` and a client at `other` can talk: at
-    /// major zero only identical minors, otherwise equal majors.
+    /// Whether a daemon at `self` and a client at `other` can talk: only
+    /// when both major and minor match exactly.
     pub fn compatible(self, other: Self) -> bool {
-        if self.major == 0 { self == other } else { self.major == other.major }
+        self == other
+    }
+}
+
+impl fmt::Display for Version {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}.{}", self.major, self.minor)
     }
 }
 
@@ -662,12 +668,13 @@ mod tests {
     }
 
     #[test]
-    fn versions_are_compatible_by_level() {
+    fn versions_are_compatible_only_when_exactly_equal() {
         let v = |major, minor| Version { major, minor };
-        assert!(v(0, 2).compatible(v(0, 2)));
-        assert!(!v(0, 2).compatible(v(0, 1)));
-        assert!(v(1, 2).compatible(v(1, 0)));
+        assert!(v(0, 3).compatible(v(0, 3)));
+        assert!(!v(0, 3).compatible(v(0, 2)));
+        assert!(!v(1, 2).compatible(v(1, 0)), "minors must match after major zero too");
         assert!(!v(1, 0).compatible(v(2, 0)));
+        assert_eq!(v(0, 3).to_string(), "0.3");
     }
 
     #[test]

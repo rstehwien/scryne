@@ -15,7 +15,7 @@ use std::time::Duration;
 use futures_util::{SinkExt, StreamExt};
 use scryne_protocol::frame::Frame;
 use scryne_protocol::methods::{CredentialSource, RootAdd};
-use scryne_protocol::types::{Digest, Id, Location, Name, Time};
+use scryne_protocol::types::{Digest, Id, Location, Name, Time, VERSION};
 use scryned::credentials::Store;
 use scryned::files::read_whole;
 use scryned::journal::{Bounds, Journal};
@@ -263,7 +263,8 @@ fn daemon_at(dir: PathBuf, settings: &str) -> Daemon {
     let hooks = Arc::new(Hooks::default());
     std::fs::create_dir_all(dir.join("Trash")).unwrap();
     hooks.trash.lock().unwrap().1 = dir.join("Trash");
-    let adapters = Adapters { spawner: Arc::new(NativeTerminals), disk: Arc::new(TestDisk(Arc::clone(&hooks))) };
+    let adapters =
+        Adapters { spawner: Arc::new(NativeTerminals), disk: Arc::new(TestDisk(Arc::clone(&hooks))), version: VERSION };
     let shared = Shared::with_adapters(id, limits, Vec::new(), store, ops, workspace, adapters);
     let work = std::fs::canonicalize(dir.join("work")).unwrap();
     Daemon { shared, secret, dir, work, hooks }
@@ -302,8 +303,8 @@ async fn connect(daemon: &Daemon) -> Client {
         announced: HashSet::new(),
     };
     let init = client
-        .call("connection.initialize", json!({"versions":[{"major":0,"minor":2}],"requiredCapabilities":[],
-            "optionalCapabilities":[],"workspaceId":"w1","client":{"installationId":"i1","instanceId":"r1",
+        .call("connection.initialize", json!({"version":{"major":0,"minor":3},
+            "workspaceId":"w1","client":{"installationId":"i1","instanceId":"r1",
             "name":"test","version":"0","kind":"cli","profile":"light"},"auth":{"kind":"token","secret":daemon.secret}}))
         .await;
     assert!(init.get("result").is_some(), "{init}");

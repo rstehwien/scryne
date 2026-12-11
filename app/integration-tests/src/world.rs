@@ -51,6 +51,7 @@ impl World {
             runtime: state.join("run"),
             state,
             test_trash: Some(root.join("trash")),
+            test_version: None,
         };
         Self { client: root.join("client"), root, paths, work, env: Vec::new() }
     }

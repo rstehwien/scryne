@@ -17,7 +17,7 @@ use scryne_client::sync::{Applied, View};
 use scryne_protocol::events::DaemonEvent;
 use scryne_protocol::methods::{GitStatusItem, Ready, RowsPage, Subscribed};
 use scryne_protocol::rows::KINDS;
-use scryne_protocol::types::{Id, Page, Row};
+use scryne_protocol::types::{Id, Page, Row, VERSION};
 use scryned::paths::Paths;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -98,6 +98,10 @@ async fn work(mut worker: Worker) {
                 worker.send(Update::Link(Link::Refused(reason)));
                 None
             }
+            Ended::Incompatible { client, server } => {
+                worker.send(Update::Link(Link::Incompatible { client, server }));
+                None
+            }
             Ended::Lost(reason) => {
                 view.resync();
                 let delay = Duration::from_millis(backoff.failed(elapsed(), random()));
@@ -136,10 +140,11 @@ pub(super) async fn endpoint(dialer: &Dialer) -> Result<Endpoint, Ended> {
             .map_err(|error| Ended::Refused(reason(error)));
     }
     let paths = dialer.daemon.clone();
-    let descriptor = tokio::task::spawn_blocking(move || run::local(&paths, false))
+    let descriptor = tokio::task::spawn_blocking(move || run::local_daemon(&paths, false))
         .await
         .map_err(|error| Ended::Lost(error.to_string()))?
-        .map_err(|error| Ended::Lost(reason(error)))?;
+        .map_err(|error| Ended::Lost(reason(error)))?
+        .map_err(|server| Ended::Incompatible { client: VERSION, server })?;
     if descriptor.workspace_id != profile.workspace_id {
         return Err(Ended::Refused(format!(
             "the local daemon serves workspace {}, not {}; nothing was sent",
@@ -161,6 +166,7 @@ async fn attempt(worker: &mut Worker, view: &mut View, backoff: &mut Backoff, el
     };
     let mut session = match Session::open(&endpoint, config).await {
         Ok(session) => session,
+        Err(OpenError::Lost(Lost::Incompatible { client, server })) => return Ended::Incompatible { client, server },
         Err(OpenError::Lost(lost @ (Lost::Refused(_) | Lost::WrongWorkspace(_) | Lost::Protocol(_)))) => {
             return Ended::Refused(describe(&lost));
         }

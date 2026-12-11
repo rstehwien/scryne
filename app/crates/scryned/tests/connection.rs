@@ -83,7 +83,7 @@ async fn open(daemon: &Daemon) -> Ws {
 
 fn initialize(id: &str, secret: &str) -> Value {
     json!({"jsonrpc":"2.0","id":id,"method":"connection.initialize","params":{
-        "versions":[{"major":0,"minor":2}],"requiredCapabilities":[],"optionalCapabilities":[],
+        "version":{"major":0,"minor":3},
         "workspaceId":"w1","client":{"installationId":"i1","instanceId":"r1","name":"test","version":"0",
         "kind":"cli","profile":"light"},"auth":{"kind":"token","secret":secret}}})
 }
@@ -133,7 +133,8 @@ async fn initialize_reports_identity_and_every_limit() {
     let result = next(&mut ws).await.unwrap()["result"].clone();
     assert_eq!(result["workspaceId"], "w1");
     assert_eq!(result["credentialId"], "cRoot");
-    assert_eq!(result["version"], json!({"major":0,"minor":2}));
+    assert_eq!(result["version"], json!({"major":0,"minor":3}));
+    assert!(result.get("capabilities").is_none(), "0.3 negotiates no capabilities");
     assert_eq!(result["limits"].as_object().unwrap().len(), scryne_protocol::limits::KEYS.len());
     assert_eq!(result["limits"]["streamsPerConnection"], 128);
     let again = call(&mut ws, "r2", "connection.initialize", initialize("x", &daemon.secret)["params"].clone()).await;
@@ -155,20 +156,68 @@ async fn unauthenticated_connections_may_only_initialize() {
         }
         assert_eq!(next(&mut ws).await, Err(Some(1008)), "{message}");
     }
-    let mut old = initialize("r1", &daemon.secret);
-    old["params"]["versions"] = json!([{"major":0,"minor":1}]);
-    let mut ws = open(&daemon).await;
-    send(&mut ws, &old).await;
-    let reply = next(&mut ws).await.unwrap();
-    assert_eq!(code(&reply), -32002);
-    assert_eq!(reply["error"]["data"]["details"]["versions"], json!([{"major":0,"minor":2}]));
-    assert_eq!(next(&mut ws).await, Err(Some(1008)));
     let mut elsewhere = initialize("r1", &daemon.secret);
     elsewhere["params"]["workspaceId"] = json!("w2");
     let mut ws = open(&daemon).await;
     send(&mut ws, &elsewhere).await;
     assert_eq!(code(&next(&mut ws).await.unwrap()), -32004);
     assert_eq!(next(&mut ws).await, Err(Some(1008)));
+}
+
+/// Protocol 0.3: one exact version. A mismatch names both versions, then
+/// closes 1008, whatever else the initialize holds, so a client of a later
+/// shape still learns them; an unauthenticated one learns nothing.
+#[tokio::test]
+async fn a_version_mismatch_names_both_versions_after_authentication() {
+    let daemon = daemon();
+    let ours = json!({"major":0,"minor":3});
+    let mut later = initialize("r1", &daemon.secret);
+    later["params"]["version"] = json!({"major":0,"minor":4});
+    later["params"]["somethingNew"] = json!(true);
+    let mut ws = open(&daemon).await;
+    send(&mut ws, &later).await;
+    let reply = next(&mut ws).await.unwrap();
+    assert_eq!(code(&reply), -32002, "{reply}");
+    assert_eq!(reply["error"]["data"]["kind"], "incompatible");
+    let details = &reply["error"]["data"]["details"];
+    assert_eq!((&details["clientVersion"], &details["serverVersion"]), (&json!({"major":0,"minor":4}), &ours));
+    assert_eq!(next(&mut ws).await, Err(Some(1008)));
+    // A 0.2 client's shape reads as 0.2.
+    let mut older = initialize("r1", &daemon.secret);
+    let params = older["params"].as_object_mut().unwrap();
+    params.remove("version");
+    params.insert("versions".into(), json!([{"major":0,"minor":2}]));
+    params.insert("requiredCapabilities".into(), json!([]));
+    let mut ws = open(&daemon).await;
+    send(&mut ws, &older).await;
+    let reply = next(&mut ws).await.unwrap();
+    assert_eq!(code(&reply), -32002, "{reply}");
+    assert_eq!(reply["error"]["data"]["details"]["clientVersion"], json!({"major":0,"minor":2}));
+    assert_eq!(next(&mut ws).await, Err(Some(1008)));
+    // A bad token is refused before any version is compared or shown.
+    let mut stranger = later.clone();
+    stranger["params"]["auth"]["secret"] = json!("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
+    let mut ws = open(&daemon).await;
+    send(&mut ws, &stranger).await;
+    let reply = next(&mut ws).await.unwrap();
+    assert_eq!(code(&reply), -32001, "{reply}");
+    assert!(!reply.to_string().contains("Version"), "no version revealed: {reply}");
+    assert_eq!(next(&mut ws).await, Err(Some(1008)));
+    // A matching version with a field 0.3 does not know is still refused.
+    let mut unknown = initialize("r1", &daemon.secret);
+    unknown["params"]["somethingNew"] = json!(true);
+    let mut ws = open(&daemon).await;
+    send(&mut ws, &unknown).await;
+    assert_eq!(code(&next(&mut ws).await.unwrap()), -32602);
+    assert_eq!(next(&mut ws).await, Err(Some(1008)));
+    // So are the 0.2 fields it removed.
+    for removed in ["requiredCapabilities", "optionalCapabilities", "versions"] {
+        let mut old = initialize("r1", &daemon.secret);
+        old["params"][removed] = json!([]);
+        let mut ws = open(&daemon).await;
+        send(&mut ws, &old).await;
+        assert_eq!(code(&next(&mut ws).await.unwrap()), -32602, "{removed}");
+    }
 }
 
 #[tokio::test]

@@ -151,8 +151,8 @@ async fn connect(daemon: &Daemon) -> Client {
         announced: HashSet::new(),
     };
     let init = client
-        .call("connection.initialize", json!({"versions":[{"major":0,"minor":2}],"requiredCapabilities":[],
-            "optionalCapabilities":[],"workspaceId":"w1","client":{"installationId":"i1","instanceId":"r1",
+        .call("connection.initialize", json!({"version":{"major":0,"minor":3},
+            "workspaceId":"w1","client":{"installationId":"i1","instanceId":"r1",
             "name":"test","version":"0","kind":"cli","profile":"light"},"auth":{"kind":"token","secret":daemon.secret}}))
         .await;
     assert!(init.get("result").is_some(), "{init}");

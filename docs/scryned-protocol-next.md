@@ -3,45 +3,11 @@
 This document records accepted target changes beyond the implemented 013 runtime.
 The [implemented protocol reference](scryned-protocol.md) remains the source of
 executable examples for current testing. All unmodified service, trust, recovery,
-revision, stream and operation rules continue to apply. These changes require a
-new exact protocol version in a later implementation cycle; none is assigned here.
+revision, stream and operation rules continue to apply. Protocol 0.3
+(spec 021) implements these changes; each section leaves this document once the
+implemented reference holds it.
 The Scry TUI prototype runs against the implemented protocol and does not
 implement or deploy this contract.
-
-## Exact-version initialization
-
-The WebSocket subprotocol is `scryne.rpc`. Client and daemon each implement one
-application protocol version; both major and minor must match exactly, including
-after major zero. The next version is assigned when this contract is implemented. There is no supported-version
-list, highest-common-version selection, capability list or vendor-extension
-negotiation. Product build versions may differ if the protocol version matches.
-Change the protocol version when changing its contract and update `scry`, the
-Scryne UI and `scryned` together. A mismatch returns `incompatible`; show both
-protocol versions and an update instruction, with no automatic downgrade or
-daemon replacement. Client-local configuration, scratches and recovery remain
-accessible while a workspace cannot connect.
-
-The baseline includes operations, synchronization, workspace services (projects,
-roots, profiles, attention, Git reads, search), files, scopes and the
-`terminal.screen-v1` encoding. Git writes, stronger snapshot reads and terminal
-clipboard operations are deferred to future coordinated protocol revisions,
-not optional negotiated extensions. Platform and terminal-emulator limitations
-still need explicit handling; they are not application feature negotiation.
-
-
-The endpoint descriptor replaces `versions: [Version]` with `version: Version`.
-`connection.initialize` replaces the version list with a single `version: Version`
-and removes `requiredCapabilities` and `optionalCapabilities`. Its result retains
-`version` and removes `capabilities`; all other authentication, identity, platform,
-state and limit fields remain. Both protocol major and minor must match exactly.
-An authenticated mismatch returns `-32002 incompatible`, with `clientVersion`
-and `serverVersion` in details, followed by close 1008. Authentication failures
-still reveal no workspace inventory.
-
-Unknown fields do not create a compatibility promise; existing strict request
-validation and synchronization invalidation for unknown required enums remain.
-Client profiles describe implementation responsibilities, not negotiated features.
-The `terminal.screen-v1` encoding name is not a capability-list entry.
 
 ## Deferred features and consistency
 
@@ -146,13 +112,6 @@ resolved path, so a user can pin or edit it in the settings file. A wrong
 detection is corrected there: `profileDetection.exclude` removes it, and a
 settings profile with its ID replaces it.
 
-## Agent sessions
-
-A session is an agent exactly when its launch profile is marked as one; a launch
-by `argv` is a shell. `terminal.create` loses its optional `agent: boolean`
-parameter, and `terminal.startAgent` is removed with no replacement: an agent
-starts from an agent profile through `terminal.create` or `terminal.resume`.
-
 ## Git program
 
 | Settings key | Value |
@@ -190,8 +149,6 @@ the request with `allowExecutable: true`. `show` never executes the item.
 
 ## Integration acceptance
 
-- Initialization rejects mismatched versions without downgrading; local recovery
-  and configuration remain usable.
 - A deliberate resize acquires free control after idle expiry and updates both
   size and control atomically; occupied control is untouched by refusal.
 - Old-generation requests after takeover cannot resize the terminal.
@@ -199,8 +156,6 @@ the request with `allowExecutable: true`. `show` never executes the item.
 - An idle client receiving a server-size update never resizes it back.
 - Detection adds a row for each catalog program found, a settings profile with
   the same ID replaces it, and the settings file is unchanged.
-- `terminal.create` with an `agent` field and `terminal.startAgent` are refused
-  as unknown.
 - With `git.path` unset and Git only on the login `PATH`, Git reads succeed and
   `daemon.settings` reports that path and version.
 - `host.open` on an executable without `allowExecutable` opens nothing; without

@@ -7,12 +7,12 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use scryne_protocol::methods::{
-    Accepted, Acknowledged, Call, CancelResult, Class, Closed, CredentialIssue, CredentialRevoke, CredentialSource,
-    DaemonState, InitializeParams, InitializeResult, Inspect, IssuedCredential, Nonce, OperationResult, PageParams,
-    Ready, Retired, Revoked, Settings, Stopped, Subscribe, Variables, class,
+    Accepted, Acknowledged, Auth, Call, CancelResult, Class, Closed, CredentialIssue, CredentialRevoke,
+    CredentialSource, DaemonState, InitializeParams, InitializeResult, Inspect, IssuedCredential, Nonce,
+    OperationResult, PageParams, Ready, Retired, Revoked, Settings, Stopped, Subscribe, Variables, class,
 };
 use scryne_protocol::rpc::{ErrorKind, Request, Response, RpcError};
-use scryne_protocol::types::{Digest, Disposition, Id, Operation, OperationState, Page, Platform, VERSION};
+use scryne_protocol::types::{Digest, Disposition, Id, Operation, OperationState, Page, Platform, Version};
 use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::time::Instant;
@@ -24,9 +24,6 @@ use crate::git::calls as git;
 use crate::ops::{Begun, Failure, Stop};
 use crate::state::Outlet;
 use crate::terminals::{Conn, Msg, calls};
-
-/// The capabilities this daemon supports beyond core 0.2.
-pub const CAPABILITIES: &[&str] = &[];
 
 /// Who a ready connection is, and where its events go.
 #[derive(Clone)]
@@ -52,18 +49,21 @@ fn to_value<T: Serialize>(value: &T) -> Value {
     serde_json::to_value(value).expect("results serialize")
 }
 
-/// Authenticates and negotiates. A refusal says nothing about the
-/// workspace before the token is accepted; the connection then closes.
+/// Authenticates, then compares protocol versions, then reads the rest. A
+/// refusal says nothing about the workspace before the token is accepted;
+/// the connection then closes. The version is read before the rest is
+/// decoded strictly, so a client of any later shape learns both versions.
 pub fn initialize(
     shared: &Shared,
     peer: Option<IpAddr>,
     connection_id: &Id,
     request: Request,
 ) -> Result<(Value, Id), RpcError> {
-    let Call::Initialize(params) = Call::decode(&request.method, request.params)? else {
-        unreachable!("only initialize reaches here");
-    };
-    let InitializeParams { versions, required_capabilities, workspace_id, auth, .. } = params;
+    let params = request.params;
+    let auth: Auth = params
+        .get("auth")
+        .and_then(|auth| serde_json::from_value(auth.clone()).ok())
+        .ok_or_else(|| RpcError::invalid_params("auth is missing or malformed"))?;
     if !shared.auth_attempt(peer) {
         let error = RpcError::app(ErrorKind::Limit, "Too many authentication attempts").with_details(
             json!({"resource": "authAttemptsPerMinute", "limit": shared.limits.auth_attempts_per_minute}),
@@ -79,21 +79,24 @@ pub fn initialize(
             return Err(RpcError::app(ErrorKind::Unauthenticated, "Authentication is unavailable"));
         }
     };
-    let missing: Vec<&String> =
-        required_capabilities.iter().filter(|capability| !CAPABILITIES.contains(&capability.as_str())).collect();
-    if !versions.iter().any(|version| version.compatible(VERSION)) || !missing.is_empty() {
-        let error = RpcError::app(ErrorKind::Incompatible, "No compatible level")
-            .with_details(json!({"versions": [VERSION], "missingCapabilities": missing}));
+    if let Some(client) = client_version(&params)
+        && !client.compatible(shared.version)
+    {
+        let message = format!("This daemon speaks protocol {}; the client speaks {client}", shared.version);
+        let error = RpcError::app(ErrorKind::Incompatible, message)
+            .with_details(json!({"clientVersion": client, "serverVersion": shared.version}));
         return Err(error);
     }
+    let Call::Initialize(InitializeParams { workspace_id, .. }) = Call::decode(&request.method, params)? else {
+        unreachable!("only initialize reaches here");
+    };
     if workspace_id != shared.workspace_id {
         let error = RpcError::app(ErrorKind::NotFound, "This daemon serves another workspace")
             .with_details(json!({"workspaceId": shared.workspace_id}));
         return Err(error);
     }
     let result = InitializeResult {
-        version: VERSION,
-        capabilities: Vec::new(),
+        version: shared.version,
         workspace_id: shared.workspace_id.clone(),
         incarnation: shared.incarnation.clone(),
         connection_id: connection_id.clone(),
@@ -104,6 +107,16 @@ pub fn initialize(
         limits: shared.limits.clone(),
     };
     Ok((to_value(&result), credential_id))
+}
+
+/// The protocol version an initialize names, read on its own: `version`,
+/// or 0.2 for the older shape that listed `versions`. Neither leaves the
+/// strict decoding that follows to refuse it.
+fn client_version(params: &scryne_protocol::types::Object) -> Option<Version> {
+    match params.get("version") {
+        Some(version) => serde_json::from_value(version.clone()).ok(),
+        None => params.get("versions").map(|_| Version { major: 0, minor: 2 }),
+    }
 }
 
 /// Answers one request of a ready connection.

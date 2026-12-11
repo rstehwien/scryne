@@ -1,4 +1,4 @@
-//! scryned application protocol 0.2 (`docs/scryned-protocol.md`): the
+//! scryned application protocol 0.3 (`docs/scryned-protocol.md`): the
 //! JSON-RPC profile, every method's parameters and results, events,
 //! `screen-v1`, binary frames and the limit table. No I/O: it builds for
 //! native targets and `wasm32-unknown-unknown`.

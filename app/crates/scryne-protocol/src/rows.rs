@@ -7,7 +7,7 @@ use crate::types::{Control, Count, Exit, FileRef, Id, Location, Meta, Size, Time
 /// Row kinds a light client must synchronize before shared mutations and
 /// terminal input.
 pub const CORE_KINDS: &[&str] = &["project", "root", "session", "attention"];
-/// Every row kind in core 0.2.
+/// Every row kind in core 0.3.
 pub const KINDS: &[&str] = &["project", "root", "profile", "session", "attention", "repository"];
 
 /// The most bytes of a name in a row.

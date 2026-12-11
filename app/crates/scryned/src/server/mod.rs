@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use scryne_protocol::limits::Limits;
 use scryne_protocol::rpc::{Close, CloseCode};
-use scryne_protocol::types::{Id, Time};
+use scryne_protocol::types::{Id, Time, VERSION, Version};
 use scryne_protocol::{PATH, SUBPROTOCOL};
 use tokio::net::TcpListener;
 use tokio::sync::mpsc;
@@ -44,6 +44,9 @@ pub const HANDSHAKE: Duration = Duration::from_secs(10);
 pub struct Adapters {
     pub spawner: Arc<dyn Spawner>,
     pub disk: Arc<dyn Disk>,
+    /// The protocol version the daemon speaks: [`VERSION`], or another a
+    /// test daemon claims (`SCRYNED_TEST_PROTOCOL_VERSION`).
+    pub version: Version,
 }
 
 /// What a connection task is told from outside.
@@ -68,6 +71,8 @@ struct Registered {
 /// The daemon state every connection shares.
 pub struct Shared {
     pub workspace_id: Id,
+    /// The one protocol version this daemon speaks.
+    pub version: Version,
     pub incarnation: Id,
     pub limits: Limits,
     pub allowed_origins: Vec<String>,
@@ -173,7 +178,7 @@ impl Shared {
         workspace: Workspace,
         spawner: Arc<dyn Spawner>,
     ) -> Arc<Self> {
-        let adapters = Adapters { spawner, disk: Arc::new(NativeDisk) };
+        let adapters = Adapters { spawner, disk: Arc::new(NativeDisk), version: VERSION };
         Self::with_adapters(workspace_id, limits, allowed_origins, credentials, ops, workspace, adapters)
     }
 
@@ -188,7 +193,7 @@ impl Shared {
         workspace: Workspace,
         adapters: Adapters,
     ) -> Arc<Self> {
-        let Adapters { spawner, disk } = adapters;
+        let Adapters { spawner, disk, version } = adapters;
         let incarnation = new_id();
         let files = Files::new(disk, incarnation.clone(), limits.clone(), &workspace.state_dir(), &ops);
         let memory = Memory::daemon(&limits);
@@ -197,6 +202,7 @@ impl Shared {
         let git = crate::git::Git::new(&limits, &workspace.settings);
         let shared = Arc::new(Self {
             workspace_id,
+            version,
             incarnation,
             state,
             workspace,

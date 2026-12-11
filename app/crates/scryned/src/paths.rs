@@ -5,6 +5,8 @@ use std::ffi::OsString;
 use std::io;
 use std::path::PathBuf;
 
+use scryne_protocol::types::Version;
+
 use crate::launch::Dirs;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -16,6 +18,10 @@ pub struct Paths {
     /// of the platform's, from `SCRYNED_TEST_TRASH_DIR`. A daemon a test
     /// starts never reaches the user's Trash.
     pub test_trash: Option<PathBuf>,
+    /// For tests only: another protocol version the daemon claims to speak,
+    /// from `SCRYNED_TEST_PROTOCOL_VERSION` (`MAJOR.MINOR`), so a test sees
+    /// a mismatch without another build.
+    pub test_version: Option<Version>,
 }
 
 impl Paths {
@@ -36,7 +42,8 @@ impl Paths {
         };
         let runtime = overridden(env, "SCRYNED_RUNTIME_DIR")?.unwrap_or_else(|| state.join("run"));
         let test_trash = overridden(env, "SCRYNED_TEST_TRASH_DIR")?;
-        Ok(Self { settings, state, runtime, test_trash })
+        let test_version = claimed(env, "SCRYNED_TEST_PROTOCOL_VERSION")?;
+        Ok(Self { settings, state, runtime, test_trash, test_version })
     }
 
     pub fn descriptor(&self) -> PathBuf {
@@ -56,6 +63,17 @@ fn overridden(env: &dyn Fn(&str) -> Option<OsString>, name: &str) -> io::Result<
             format!("{name} must be an absolute path, not {}", path.display()),
         )),
         other => Ok(other),
+    }
+}
+
+/// A protocol version a test names, `MAJOR.MINOR`: unset or empty is none.
+fn claimed(env: &dyn Fn(&str) -> Option<OsString>, name: &str) -> io::Result<Option<Version>> {
+    let Some(value) = env(name).filter(|value| !value.is_empty()) else { return Ok(None) };
+    let text = value.to_string_lossy();
+    let parsed = text.split_once('.').and_then(|(major, minor)| Some((major.parse().ok()?, minor.parse().ok()?)));
+    match parsed {
+        Some((major, minor)) => Ok(Some(Version { major, minor })),
+        None => Err(io::Error::new(io::ErrorKind::InvalidInput, format!("{name} must be MAJOR.MINOR, not {text}"))),
     }
 }
 
@@ -134,6 +152,10 @@ mod tests {
         let trash = paths(&[("HOME", "/h"), ("SCRYNED_TEST_TRASH_DIR", "/t")]).unwrap().test_trash;
         assert_eq!(trash, Some(PathBuf::from("/t")));
         assert!(paths(&[("HOME", "/h"), ("SCRYNED_TEST_TRASH_DIR", "t")]).is_err());
+        assert_eq!(p.test_version, None, "this build's protocol version unless a test names another");
+        let claimed = paths(&[("HOME", "/h"), ("SCRYNED_TEST_PROTOCOL_VERSION", "0.4")]).unwrap().test_version;
+        assert_eq!(claimed, Some(Version { major: 0, minor: 4 }));
+        assert!(paths(&[("HOME", "/h"), ("SCRYNED_TEST_PROTOCOL_VERSION", "4")]).is_err());
     }
 
     #[cfg(target_os = "linux")]

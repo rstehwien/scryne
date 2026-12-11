@@ -7,13 +7,13 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use scryne_client::connection::Config;
+use scryne_client::connection::{Config, descriptor_version};
 use scryne_client::pending::{Pending, PendingStore, Verdict, may_have_run, reconcile};
 use scryne_protocol::descriptor::Descriptor;
 use scryne_protocol::methods::{
     Accepted, Acknowledged, CancelResult, ClientInfo, ClientKind, ClientProfile, CredentialRow, OperationResult,
 };
-use scryne_protocol::types::{Disposition, Id, Operation, OperationState, Page};
+use scryne_protocol::types::{Disposition, Id, Operation, OperationState, Page, VERSION, Version};
 use scryned::paths::Paths;
 use scryned::{daemon, launch};
 use serde::de::DeserializeOwned;
@@ -125,16 +125,31 @@ pub(crate) fn scryned_exe() -> Result<PathBuf> {
 
 /// The local daemon's descriptor, starting the daemon when none answers.
 /// A descriptor that exists but fails the protection checks fails closed: it
-/// neither connects nor starts a daemon.
+/// neither connects nor starts a daemon. A daemon of another protocol
+/// version is refused with both versions.
 pub(crate) fn local(paths: &Paths, start: bool) -> Result<Descriptor> {
+    local_daemon(paths, start)?.map_err(|server| Error::Failed(native::incompatible(VERSION, server)))
+}
+
+/// [`local`], with a daemon of another protocol version given as the
+/// version it speaks rather than as an error's text.
+pub(crate) fn local_daemon(paths: &Paths, start: bool) -> Result<std::result::Result<Descriptor, Version>> {
     match daemon::read_descriptor(paths) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => {
+            // Another protocol's shape, such as 0.2's `versions`, still says
+            // which version it is.
+            if let Some(server) = declared_version(paths).filter(|server| !server.compatible(VERSION)) {
+                return Ok(Err(server));
+            }
             return Err(failed(format!("the daemon's descriptor is not trusted: {error}")));
         }
         _ => {}
     }
+    let checked = |descriptor: Descriptor| {
+        if descriptor.version.compatible(VERSION) { Ok(descriptor) } else { Err(descriptor.version) }
+    };
     if let Some(descriptor) = daemon::answering(paths) {
-        return Ok(descriptor);
+        return Ok(checked(descriptor));
     }
     if !start {
         return Err(Error::Failed("no local daemon is running".into()));
@@ -142,7 +157,14 @@ pub(crate) fn local(paths: &Paths, start: bool) -> Result<Descriptor> {
     let exe = scryned_exe()?;
     launch::start(&paths.dirs(), &exe, &|| daemon::answering(paths).is_some())
         .map_err(|error| failed(format!("cannot start {}: {error}", exe.display())))?;
-    daemon::read_descriptor(paths).map_err(|error| failed(format!("the daemon's descriptor: {error}")))
+    daemon::read_descriptor(paths).map(checked).map_err(|error| failed(format!("the daemon's descriptor: {error}")))
+}
+
+/// The protocol version the local descriptor declares, read before its
+/// other fields.
+fn declared_version(paths: &Paths) -> Option<Version> {
+    let bytes = scryned::platform::read_private(&paths.descriptor()).ok()?;
+    descriptor_version(&serde_json::from_slice(&bytes).ok()?)
 }
 
 pub(crate) fn config(profiles: &mut Profiles, workspace_id: Id, secret: String) -> Config {
@@ -158,8 +180,6 @@ pub(crate) fn config(profiles: &mut Profiles, workspace_id: Id, secret: String) 
             profile: ClientProfile::Light,
         },
         secret,
-        required_capabilities: Vec::new(),
-        optional_capabilities: Vec::new(),
     }
 }
 

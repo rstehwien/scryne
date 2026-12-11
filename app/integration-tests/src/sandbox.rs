@@ -59,6 +59,24 @@ impl Sandbox {
         Self::build(Profiles::NoShell)
     }
 
+    /// [`Sandbox::new`] whose beta daemon then claims protocol `version`
+    /// (`SCRYNED_TEST_PROTOCOL_VERSION`), as a daemon of another release
+    /// would: it is started again with the claim, and alpha's connection
+    /// profile for beta follows it to its new port.
+    pub fn with_beta_speaking(version: &str) -> Self {
+        let mut sandbox = Self::new();
+        let before = sandbox.beta.descriptor().url;
+        drop(sandbox.daemons.remove(1));
+        sandbox.beta.env.push(("SCRYNED_TEST_PROTOCOL_VERSION".into(), version.into()));
+        sandbox.daemons.insert(1, ChildDaemon::serve(&sandbox.beta));
+        let after = sandbox.beta.descriptor().url;
+        let path = sandbox.alpha.client.join("profiles.json");
+        let profiles = std::fs::read_to_string(&path).unwrap();
+        assert!(profiles.contains(&before), "beta's profile names its URL: {profiles}");
+        std::fs::write(&path, profiles.replace(&before, &after)).unwrap();
+        sandbox
+    }
+
     /// A sandbox with no connection profiles, projects or roots, for the
     /// empty states: beta's and the host's daemons run, alpha's does not.
     /// Alpha's daemon directories and Shell launch profile are ready for

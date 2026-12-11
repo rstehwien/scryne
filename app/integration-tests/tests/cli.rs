@@ -56,7 +56,7 @@ fn login_tokens_and_operations() {
     assert_eq!(code(&version), 0);
     assert!(out(&version).contains("scryned\tunreachable: Authentication failed"), "{}", out(&version));
     let version = world.scry(&["version"], "");
-    assert!(out(&version).contains(&format!("protocol 0.2\tworkspace {}", workspace.as_str())), "{}", out(&version));
+    assert!(out(&version).contains(&format!("protocol 0.3\tworkspace {}", workspace.as_str())), "{}", out(&version));
 
     // Revoking the token a profile connects with succeeds; the connection
     // closes after the reply.
@@ -183,7 +183,7 @@ fn fake(world: &World, root: Option<&Path>) -> std::thread::JoinHandle<()> {
     world.write_descriptor(&Descriptor {
         workspace_id: Id::new("wFake").unwrap(),
         incarnation: Id::new("iFake").unwrap(),
-        versions: vec![VERSION],
+        version: VERSION,
         url: daemon::url(address),
         spki_sha256: identity.pin(),
     });
@@ -202,7 +202,7 @@ fn fake(world: &World, root: Option<&Path>) -> std::thread::JoinHandle<()> {
                 while let Some(Ok(Message::Text(text))) = ws.next().await {
                     let request: Value = serde_json::from_str(text.as_str()).unwrap();
                     let result = match request["method"].as_str().unwrap() {
-                        "connection.initialize" => json!({"version":{"major":0,"minor":2},"capabilities":[],
+                        "connection.initialize" => json!({"version":VERSION,
                             "workspaceId":"wFake","incarnation":"iFake","connectionId":"c1","credentialId":"cr",
                             "daemonVersion":"0","platform":"linux","state":"running",
                             "limits":scryne_protocol::Limits::default()}),

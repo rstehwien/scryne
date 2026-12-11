@@ -288,8 +288,6 @@ fn config(workspace_id: Id, secret: String) -> Config {
             profile: ClientProfile::Light,
         },
         secret,
-        required_capabilities: Vec::new(),
-        optional_capabilities: Vec::new(),
     }
 }
 

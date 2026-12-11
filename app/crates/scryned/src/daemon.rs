@@ -153,6 +153,14 @@ pub async fn start(paths: &Paths, settings: Settings, clock: Clock) -> io::Resul
         }
         None => Arc::new(platform::NativeDisk),
     };
+    // A test's daemon may claim another protocol version.
+    let version = match paths.test_version {
+        Some(version) => {
+            crate::log!("speaking protocol {version} (SCRYNED_TEST_PROTOCOL_VERSION)");
+            version
+        }
+        None => VERSION,
+    };
     let shared = Shared::with_adapters(
         workspace_id.clone(),
         limits,
@@ -160,7 +168,7 @@ pub async fn start(paths: &Paths, settings: Settings, clock: Clock) -> io::Resul
         credentials,
         Operations::new(journal, clock),
         crate::workspace::Workspace::open(workspace_id.clone(), &paths.state, &settings)?,
-        server::Adapters { spawner: Arc::new(platform::NativeTerminals), disk },
+        server::Adapters { spawner: Arc::new(platform::NativeTerminals), disk, version },
     );
     {
         // Once per start, off the async threads: a login shell may be slow.
@@ -201,7 +209,7 @@ pub async fn start(paths: &Paths, settings: Settings, clock: Clock) -> io::Resul
             descriptor = Some(Descriptor {
                 workspace_id: shared.workspace_id.clone(),
                 incarnation: shared.incarnation.clone(),
-                versions: vec![VERSION],
+                version: shared.version,
                 url: url(address),
                 spki_sha256: identity.pin(),
             });

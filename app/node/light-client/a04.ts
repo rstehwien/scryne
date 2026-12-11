@@ -92,7 +92,7 @@ function rowsContaining(t: TerminalView, text: string): number {
 async function connect(): Promise<{ conn: Connection; init: Obj }> {
   const conn = await Connection.open(URL_, log);
   const init = await conn.initialize(WORKSPACE, secret, identity);
-  log(`initialized: connection ${init.connectionId}, daemon ${init.daemonVersion}, capabilities ${JSON.stringify(init.capabilities)}`);
+  log(`initialized: connection ${init.connectionId}, daemon ${init.daemonVersion}, protocol ${JSON.stringify(init.version)}`);
   return { conn, init: init as unknown as Obj };
 }
 

@@ -59,7 +59,6 @@ struct Spec {
     agent_conversation_id: Option<String>,
     /// Rules added to the profile's.
     watch: Vec<WatchRule>,
-    agent: Option<bool>,
     monitor: Option<bool>,
 }
 
@@ -79,7 +78,8 @@ async fn launch(shared: &Arc<Shared>, session_id: &Id, spec: Spec) -> Result<Val
     }
     let profile = spec.profile_id.as_ref().map(|id| profile(shared, id)).transpose()?;
     let rules: Vec<WatchRule> = profile.iter().flat_map(|p| p.watch.iter()).chain(&spec.watch).cloned().collect();
-    let agent = spec.agent.unwrap_or_else(|| profile.as_ref().is_some_and(|p| p.agent || p.kind == ProfileKind::Agent));
+    // An agent exactly when its profile is marked as one; `argv` is a shell.
+    let agent = profile.as_ref().is_some_and(|p| p.agent || p.kind == ProfileKind::Agent);
     let monitor = spec.monitor.unwrap_or_else(|| profile.as_ref().is_some_and(|p| p.monitor));
     attention::compile(&rules).map_err(RpcError::invalid_params)?;
     let planned = {
@@ -163,7 +163,6 @@ pub async fn create(shared: &Arc<Shared>, operation: Operation, params: Terminal
         label: params.label.flatten(),
         agent_conversation_id: None,
         watch: params.watch.unwrap_or_default(),
-        agent: params.agent,
         monitor: params.monitor,
     };
     shared.ops.run(operation, |_| async { launch(shared, &session_id, spec).await.map_err(Failure::Error) }).await
@@ -231,7 +230,6 @@ pub async fn resume(shared: &Arc<Shared>, operation: Operation, params: Terminal
             label: old.label,
             agent_conversation_id: old.agent_conversation_id,
             watch: Vec::new(),
-            agent: None,
             monitor: None,
         };
         let mut value = launch(shared, &session_id, spec).await?;

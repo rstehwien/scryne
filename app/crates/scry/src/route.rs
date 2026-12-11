@@ -15,8 +15,9 @@ use std::net::{Shutdown, TcpStream};
 use std::process::Stdio;
 use std::time::Duration;
 
+use scryne_client::connection::descriptor_version;
 use scryne_protocol::descriptor::Descriptor;
-use scryne_protocol::types::Id;
+use scryne_protocol::types::{Id, VERSION};
 use scryned::daemon;
 use scryned::paths::Paths;
 use serde::{Deserialize, Serialize};
@@ -237,8 +238,18 @@ pub async fn bootstrap(
         let message = format!("{name} could not read the daemon's descriptor ({status}); no token was received{said}");
         return Err(Refused { message, asks });
     }
-    serde_json::from_slice(&printed)
-        .map_err(|error| refused(format!("an unreadable answer from the daemon's host: {error}")))
+    serde_json::from_slice(&printed).map_err(|error| {
+        // A host of another protocol's shape, such as 0.2's `versions`,
+        // still says which version its daemon speaks.
+        let declared = serde_json::from_slice::<serde_json::Value>(&printed)
+            .ok()
+            .and_then(|printed| descriptor_version(printed.get("descriptor")?))
+            .filter(|server| !server.compatible(VERSION));
+        match declared {
+            Some(server) => refused(native::incompatible(VERSION, server)),
+            None => refused(format!("an unreadable answer from the daemon's host: {error}")),
+        }
+    })
 }
 
 /// The engine a `--podman` or `--docker` login names.

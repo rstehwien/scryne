@@ -70,6 +70,7 @@ pub fn lines(workspaces: &[Workspace], glyphs: &Glyphs, stats: &Stats, styles: &
             Link::Connected => "live",
             Link::Connecting => "connecting",
             Link::Refused(_) => "refused",
+            Link::Incompatible { .. } => "incompatible",
             Link::Disconnected { .. } => "disconnected",
         };
         let daemon = match &workspace.daemon {

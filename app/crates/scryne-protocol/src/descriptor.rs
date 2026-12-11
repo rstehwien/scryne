@@ -10,7 +10,8 @@ use crate::types::{Digest, Id, Version};
 pub struct Descriptor {
     pub workspace_id: Id,
     pub incarnation: Id,
-    pub versions: Vec<Version>,
+    /// The one protocol version the daemon speaks.
+    pub version: Version,
     /// The WSS URL, ending `/rpc`.
     pub url: String,
     /// SHA-256 of the TLS certificate's `SubjectPublicKeyInfo` DER.

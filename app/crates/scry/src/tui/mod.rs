@@ -624,7 +624,7 @@ fn settled(app: &App) -> bool {
     app.workspaces().iter().filter(|workspace| !workspace.hidden).all(|workspace| match workspace.link {
         Link::Connecting => false,
         Link::Connected => workspace.live(),
-        Link::Refused(_) | Link::Disconnected { .. } => true,
+        Link::Refused(_) | Link::Incompatible { .. } | Link::Disconnected { .. } => true,
     })
 }
 
