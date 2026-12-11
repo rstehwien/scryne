@@ -3,13 +3,14 @@
 //! registry's.
 //!
 //! New project… and Add folder… take a folder typed on the workspace's
-//! host, `~` for its home. The path field completes it from the roots the
-//! workspace has registered, by prefix, then from the folders inside a
-//! root, listed through `file.list` as the navigator's Files tree lists
-//! them ([`Host::candidates`]); `~` completes only for a workspace on this
-//! machine, whose home the client knows. The daemon expands `~` itself
-//! when the folder is registered (`root.add`), so a `~` path works on
-//! every host. Completion anywhere else on the host waits for 021.
+//! host, `~` for its home. The path field completes it anywhere on that
+//! host: before a separator is typed, from the roots the workspace has
+//! registered, by prefix; after one, from the subfolders of the folder the
+//! path is typed in, which the workspace's daemon lists with
+//! `host.listFolders` ([`Host::candidates`], [`Subfolders`]). The daemon
+//! expands `~` itself, when it lists a folder and when it registers one
+//! (`root.add`), so `~` completes and works on every host. An answer for
+//! a path no longer typed is dropped.
 //!
 //! Each change is a [`Call`] the workspace's connection worker carries
 //! ([`carry`], the only I/O here): `root.add` then `project.put` for a
@@ -27,13 +28,15 @@ use ratatui::text::{Line, Span};
 use scryne_client::pending::may_have_run;
 use scryne_protocol::methods::Accepted;
 use scryne_protocol::rows::NAME_BYTES;
-use scryne_protocol::types::{Id, Object, Operation, OperationState, Revision, Row};
+use scryne_protocol::types::{Id, NameEncoding, Object, Operation, OperationState, Revision, Row};
 use serde_json::{Value, json};
 
 use super::app::{App, Effect, Hit, Overlay};
 use super::attachments::Ended;
+use super::browse::LIST_MOST;
 use super::commands::{Cmd, Item, Target};
 use super::editing::{Answer, Ask, choice_dialog};
+use super::fetch::{FileCommand, Folders};
 use super::glyphs::width;
 use super::link::Command;
 use super::model::{Workspace, field};
@@ -85,6 +88,8 @@ pub struct Dialog {
     pub reason: Option<String>,
     /// The change under way, by request number.
     pub running: Option<u64>,
+    /// What the folder field completes from, as its host listed it.
+    pub subfolders: Subfolders,
 }
 
 impl Dialog {
@@ -98,6 +103,7 @@ impl Dialog {
             focus,
             reason: None,
             running: None,
+            subfolders: Subfolders::default(),
         }
     }
 
@@ -188,13 +194,13 @@ pub fn folder_path(typed: &str, workspace: &str) -> Result<String, String> {
 /// What a typed folder completes from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Completion {
-    /// The registered roots whose path starts with what is typed.
+    /// No folder is typed yet: the registered roots whose path starts
+    /// with what is typed.
     Roots,
-    /// The folders in a root's folder whose names start with `prefix`;
-    /// `base` is the typed text before `prefix`.
-    Inside { root: Id, segments: Vec<String>, prefix: String, base: String },
-    /// The text starts with `~`, and the host's home is not known here.
-    NoHome,
+    /// The subfolders of `folder`, the typed path through its last
+    /// separator (`~` alone stands for `~/`), whose names start with
+    /// `prefix`.
+    In { folder: String, prefix: String },
 }
 
 /// A completion: the text it puts in the field, and how it is listed.
@@ -204,26 +210,85 @@ pub struct Candidate {
     pub shown: String,
 }
 
-/// Where a folder is typed for: the workspace's registered roots, its
-/// home when the client knows it, and its separators.
+/// The subfolders of the folder a path is typed in, as the workspace's
+/// daemon listed them a page at a time, and the page asked for.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Subfolders {
+    /// The page asked for and not yet answered: its request and folder.
+    /// An answer to any other request is for a path no longer typed.
+    pub asked: Option<(u64, String)>,
+    /// The folder the pages so far are of, as typed.
+    pub folder: Option<String>,
+    /// Its subfolders' names, each with whether it is hidden.
+    pub names: Vec<(String, bool)>,
+    /// The cursor of the next page, while there is one.
+    pub next: Option<Id>,
+    /// Why the folder was not listed.
+    pub error: Option<String>,
+}
+
+/// A page of subfolders to ask for.
+enum Wanted {
+    First,
+    After(Id),
+}
+
+impl Subfolders {
+    /// The page of `folder` to ask for now, if any. A request for another
+    /// folder is given up.
+    fn wanted(&mut self, folder: &str) -> Option<Wanted> {
+        if self.asked.as_ref().is_some_and(|(_, asked)| asked == folder) {
+            return None;
+        }
+        self.asked = None;
+        if self.folder.as_deref() != Some(folder) {
+            return Some(Wanted::First);
+        }
+        if self.error.is_some() || self.names.len() >= LIST_MOST {
+            return None;
+        }
+        self.next.clone().map(Wanted::After)
+    }
+
+    /// The answer to request `request`, unless a later path asked again.
+    fn take(&mut self, request: u64, first: bool, outcome: Result<Folders, String>) {
+        let Some((asked, folder)) = self.asked.take() else { return };
+        if asked != request {
+            self.asked = Some((asked, folder));
+            return;
+        }
+        if first || self.folder.as_deref() != Some(folder.as_str()) {
+            *self = Self { folder: Some(folder), ..Self::default() };
+        }
+        match outcome {
+            Ok(page) => {
+                let named = page.folders.into_iter().filter(|found| found.name.encoding == NameEncoding::Utf8);
+                self.names.extend(named.map(|found| (found.name.value, found.hidden)));
+                self.next = page.next;
+            }
+            // A later page lost to a changed folder: the first pages stay.
+            Err(_) if !first => self.next = None,
+            Err(reason) => self.error = Some(reason),
+        }
+    }
+}
+
+/// Where a folder is typed for: the workspace's registered roots and its
+/// host's separators.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Host {
-    roots: Vec<(Id, String)>,
-    home: Option<String>,
+    roots: Vec<String>,
     windows: bool,
 }
 
 impl Host {
-    /// `workspace`'s; `home` is this machine's, which only a workspace on
-    /// this machine shares.
-    pub fn of(workspace: &Workspace, home: Option<&str>) -> Self {
+    /// `workspace`'s.
+    pub fn of(workspace: &Workspace) -> Self {
         let windows = workspace.rows_of("root").any(|root| field(root, "platform") == Some("windows"))
             || workspace.daemon.as_ref().is_some_and(|daemon| daemon.platform.contains("windows"));
-        let roots = workspace
-            .rows_of("root")
-            .filter_map(|root| Some((root.id.clone(), field(root, "displayPath")?.to_string())))
-            .collect();
-        Self { roots, home: home.filter(|_| workspace.local).map(str::to_string), windows }
+        let roots =
+            workspace.rows_of("root").filter_map(|root| Some(field(root, "displayPath")?.to_string())).collect();
+        Self { roots, windows }
     }
 
     fn separators(&self) -> &'static [char] {
@@ -245,71 +310,31 @@ impl Host {
         prefix.chars().all(|p| chars.next().is_some_and(|t| fold(t) == fold(p)))
     }
 
-    /// `typed` with its leading `~` as the home; `None` when it has one and
-    /// the home is not known.
-    fn expanded(&self, typed: &str) -> Option<String> {
-        match typed.strip_prefix('~') {
-            Some(rest) if rest.is_empty() || rest.starts_with(self.separators()) => {
-                Some(format!("{}{rest}", self.home.as_ref()?))
-            }
-            _ => Some(typed.to_string()),
-        }
-    }
-
-    /// A host path as the user would type it: with `~` for the home when
-    /// `tilde`.
-    fn typed_form(&self, path: &str, tilde: bool) -> String {
-        if tilde
-            && let Some(home) = &self.home
-            && self.starts(path, home)
-        {
-            let rest = &path[home.len()..];
-            if rest.is_empty() || rest.starts_with(self.separators()) {
-                return format!("~{rest}");
-            }
-        }
-        path.to_string()
-    }
-
-    /// What `typed` completes from: inside the deepest root it is in, or
-    /// from the roots.
+    /// What `typed` completes from: the folder it is typed in, once it is
+    /// a whole path with a separator, or else the roots.
     pub fn complete(&self, typed: &str) -> Completion {
-        let Some(expanded) = self.expanded(typed) else { return Completion::NoHome };
-        let mut inside: Option<(&Id, usize)> = None;
-        for (id, path) in &self.roots {
-            let base = path.trim_end_matches(self.separators());
-            let within = format!("{base}{}", self.separator());
-            if self.starts(&expanded, &within) && inside.is_none_or(|(_, length)| length < base.len()) {
-                inside = Some((id, base.len()));
-            }
+        if typed == "~" {
+            return Completion::In { folder: format!("~{}", self.separator()), prefix: String::new() };
         }
-        let Some((root, length)) = inside else { return Completion::Roots };
-        // Past the root and its separator.
-        let rest = expanded.get(length + 1..).unwrap_or_default();
-        let mut parts: Vec<&str> = rest.split(self.separators()).collect();
-        let prefix = parts.pop().unwrap_or_default().to_string();
-        let segments = parts.into_iter().filter(|part| !part.is_empty()).map(str::to_string).collect();
-        let base = typed[..typed.len() - prefix.len()].to_string();
-        Completion::Inside { root: root.clone(), segments, prefix, base }
+        let Some(at) = typed.rfind(self.separators()).filter(|_| folder_path(typed, "").is_ok()) else {
+            return Completion::Roots;
+        };
+        let (folder, prefix) = typed.split_at(at + 1);
+        Completion::In { folder: folder.to_string(), prefix: prefix.to_string() }
     }
 
-    /// The completions of `typed`, or why there are none to show yet.
-    pub fn candidates(&self, workspace: &Workspace, typed: &str) -> Result<Vec<Candidate>, String> {
+    /// The completions of `typed` from the subfolders `listed`, or why
+    /// there are none to show yet. A hidden folder is offered once a
+    /// prefix is typed.
+    pub fn candidates(&self, listed: &Subfolders, typed: &str) -> Result<Vec<Candidate>, String> {
         match self.complete(typed) {
-            Completion::NoHome => Err(format!(
-                "~ is {}'s home on its host, which completion knows only on this machine; the daemon still \
-                 expands it",
-                workspace.name
-            )),
             Completion::Roots => {
-                let expanded = self.expanded(typed).unwrap_or_default();
-                let tilde = typed.starts_with('~');
                 let mut found: Vec<Candidate> = self
                     .roots
                     .iter()
-                    .filter(|(_, path)| self.starts(path, &expanded))
-                    .map(|(_, path)| {
-                        let text = self.typed_form(path.trim_end_matches(self.separators()), tilde);
+                    .filter(|path| self.starts(path, typed))
+                    .map(|path| {
+                        let text = path.trim_end_matches(self.separators()).to_string();
                         Candidate { shown: text.clone(), text }
                     })
                     .collect();
@@ -317,19 +342,20 @@ impl Host {
                 found.dedup();
                 Ok(found)
             }
-            Completion::Inside { root, segments, prefix, base } => {
-                let listing = workspace.listings.get(&(root, segments)).filter(|listing| listing.listed);
-                let Some(listing) = listing else { return Err("Listing…".into()) };
-                if let Some(error) = &listing.error {
+            Completion::In { folder, prefix } => {
+                if listed.folder.as_deref() != Some(folder.as_str()) {
+                    return Err("Listing…".into());
+                }
+                if let Some(error) = &listed.error {
                     return Err(format!("not listed: {error}"));
                 }
-                Ok(listing
-                    .entries
+                Ok(listed
+                    .names
                     .iter()
-                    .filter(|entry| entry.folder && self.starts(&entry.name, &prefix))
-                    .map(|entry| Candidate {
-                        text: format!("{base}{}", entry.name),
-                        shown: format!("{}{}", entry.name, self.separator()),
+                    .filter(|(name, hidden)| (!hidden || !prefix.is_empty()) && self.starts(name, &prefix))
+                    .map(|(name, _)| Candidate {
+                        text: format!("{folder}{name}"),
+                        shown: format!("{name}{}", self.separator()),
                     })
                     .collect())
             }
@@ -779,28 +805,67 @@ impl App {
 
     /// The host a dialog's folder is typed for.
     fn host_of(&self, dialog: &Dialog) -> Option<Host> {
-        self.workspace(&dialog.workspace).map(|space| Host::of(space, self.home()))
+        self.workspace(&dialog.workspace).map(Host::of)
     }
 
-    /// The folder listing a dialog's path field completes from, for the
-    /// reconcile to ask for: workspace, root and the names below it.
-    pub(in crate::tui) fn project_listing(&self) -> Option<(String, Id, Vec<String>)> {
-        let Some(Overlay::Project(dialog)) = self.overlay() else { return None };
+    /// Asks the workspace's daemon for the subfolders a project dialog's
+    /// path field completes from, a page at a time, unless they are
+    /// listed or asked for already.
+    pub(in crate::tui) fn reconcile_folders(&mut self, effects: &mut Vec<Effect>) {
+        let Some(Overlay::Project(dialog)) = self.overlay() else { return };
         if !dialog.fields().contains(&Field::Folder) {
-            return None;
+            return;
         }
-        match self.host_of(dialog)?.complete(dialog.folder.trim_start()) {
-            Completion::Inside { root, segments, .. } => Some((dialog.workspace.clone(), root, segments)),
-            _ => None,
+        let Some(Completion::In { folder, .. }) =
+            self.host_of(dialog).map(|host| host.complete(dialog.folder.trim_start()))
+        else {
+            return;
+        };
+        let Some(index) = self.workspace_index(&dialog.workspace) else { return };
+        if !self.workspaces()[index].live() {
+            return;
         }
+        let Some(Overlay::Project(dialog)) = self.overlay_mut() else { return };
+        let cursor = match dialog.subfolders.wanted(&folder) {
+            None => return,
+            Some(Wanted::First) => None,
+            Some(Wanted::After(cursor)) => Some(cursor),
+        };
+        let request = self.new_request();
+        if let Some(Overlay::Project(dialog)) = self.overlay_mut() {
+            dialog.subfolders.asked = Some((request, folder.clone()));
+        }
+        effects.push(Effect::Link(index, Command::Files(FileCommand::Folders { request, folder, cursor })));
+    }
+
+    /// A page of subfolders arrived: an open project dialog takes it if it
+    /// still waits on that request.
+    pub(in crate::tui) fn folders_done(&mut self, request: u64, first: bool, outcome: Result<Folders, String>) {
+        if let Some(Overlay::Project(dialog)) = self.overlay_mut() {
+            dialog.subfolders.take(request, first, outcome);
+        }
+    }
+
+    /// `workspace`'s connection went: a page asked of it never arrives, so
+    /// it is asked again once connected.
+    pub(in crate::tui) fn folders_lost(&mut self, workspace: &str) {
+        if let Some(Overlay::Project(dialog)) = self.overlay_mut()
+            && dialog.workspace == workspace
+        {
+            dialog.subfolders.asked = None;
+        }
+    }
+
+    /// A project dialog waits on its host's subfolders.
+    pub(in crate::tui) fn waiting_on_folders(&self) -> bool {
+        matches!(self.overlay(), Some(Overlay::Project(dialog)) if dialog.subfolders.asked.is_some())
     }
 
     /// Tab in the folder field: completes it, or else moves on.
     fn complete_folder(&self, dialog: &mut Dialog) {
         let typed = dialog.folder.trim_start().to_string();
         let completed = self.host_of(dialog).and_then(|host| {
-            let space = self.workspace(&dialog.workspace)?;
-            let candidates = host.candidates(space, &typed).ok()?;
+            let candidates = host.candidates(&dialog.subfolders, &typed).ok()?;
             host.completed(&typed, &candidates)
         });
         match completed {
@@ -847,8 +912,7 @@ impl App {
 
     fn folder_candidates(&self, dialog: &Dialog) -> Result<Vec<Candidate>, String> {
         let host = self.host_of(dialog).ok_or("the workspace is gone")?;
-        let space = self.workspace(&dialog.workspace).ok_or("the workspace is gone")?;
-        host.candidates(space, dialog.folder.trim_start())
+        host.candidates(&dialog.subfolders, dialog.folder.trim_start())
     }
 
     /// The change the dialog's values ask for, or why they cannot.

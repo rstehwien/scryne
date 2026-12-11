@@ -190,6 +190,13 @@ async fn answer(
                 page["total"] = Value::from(u32::try_from(entries.len()).unwrap_or(u32::MAX));
                 Ok(page)
             }
+            Call::HostListFolders(params) => {
+                let folders = crate::files::folders::list(shared, &params).await?;
+                let mut page = page_of(shared, &folders, &PageParams { cursor: params.cursor, limit: params.limit })?;
+                // As `file.list`'s, every page says how many folders there are.
+                page["total"] = Value::from(u32::try_from(folders.len()).unwrap_or(u32::MAX));
+                Ok(page)
+            }
             Call::FileWatch(params) => files::watch(shared, context, params).await,
             Call::ScopeOpen(params) => files::scope_open(shared, context, params).await,
             Call::ScopeResolve(params) => files::scope_resolve(shared, context, params).await,

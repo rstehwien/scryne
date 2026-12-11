@@ -75,6 +75,7 @@ fn daemon_with(opener: impl FnOnce(PathBuf) -> Arc<dyn Opener>) -> Daemon {
         version: VERSION,
         own_path: std::env::var_os("PATH"),
         opener: opener(record.clone()),
+        home: None,
     };
     let shared = Shared::with_adapters(id, limits, Vec::new(), store, ops, workspace, adapters);
     let work = std::fs::canonicalize(dir.join("work")).unwrap();

@@ -9,18 +9,16 @@ use std::time::Instant;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
-use scryne_protocol::methods::{EntryKind, FileEntry};
-use scryne_protocol::types::{Location, Name, Version};
+use scryne_protocol::methods::Subfolder;
+use scryne_protocol::types::{Name, Version};
 
 use super::*;
 use crate::tui::app::{plain, text};
 use crate::tui::commands::entries as context;
-use crate::tui::fetch::{FileCommand, Listed};
+use crate::tui::fetch::{FileCommand, Folders};
 use crate::tui::glyphs::GlyphSet;
 use crate::tui::model::fixtures::*;
 use crate::tui::model::{DaemonInfo, Link, Update};
-
-const HOME: &str = "/home/u";
 
 fn connected(workspace: &mut Workspace, rows: Vec<Row>, platform: &str) {
     let now = Instant::now();
@@ -65,7 +63,6 @@ fn workspaces() -> Vec<Workspace> {
 
 fn app() -> App {
     let mut app = App::new(workspaces(), GlyphSet::Unicode, BTreeMap::new(), false, false);
-    app.set_home(Some(HOME.into()));
     screen(&mut app);
     app
 }
@@ -139,78 +136,78 @@ fn on_root(project: &str, root: &str) -> Target {
     }
 }
 
-/// A folder of `root` in workspace 0, listed with these folders and a
-/// file.
-fn listed(app: &mut App, root: &str, segments: &[&str], folders: &[&str]) {
-    let folder = Location {
-        workspace_id: id("w1"),
-        root_id: id(root),
-        segments: segments.iter().map(|name| Name::utf8(*name)).collect(),
-    };
-    let entry = |name: &str, kind| FileEntry {
-        name: Name::utf8(name),
-        kind,
-        hidden: false,
-        ignored: false,
-        repository_id: None,
-        symlink_target: None,
-        version: None,
-    };
-    let mut entries: Vec<FileEntry> = folders.iter().map(|name| entry(name, EntryKind::Directory)).collect();
-    entries.push(entry("README.md", EntryKind::File));
-    let outcome = Ok(Listed { entries, next: None, total: None });
-    app.apply(crate::tui::model::Message { workspace: 0, update: Update::Listed { folder, first: true, outcome } });
+/// The subfolder pages the effects ask of a host: workspace, request,
+/// folder and cursor.
+fn folders_asked(effects: &[Effect]) -> Vec<(usize, u64, String, Option<Id>)> {
+    effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Link(index, Command::Files(FileCommand::Folders { request, folder, cursor })) => {
+                Some((*index, *request, folder.clone(), cursor.clone()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// The one subfolder page the reconcile asks for: its request, after
+/// checking its workspace and folder.
+fn asks(app: &mut App, workspace: usize, folder: &str) -> u64 {
+    let asked = folders_asked(&app.reconcile());
+    match asked.as_slice() {
+        [(index, request, asked, None)] if *index == workspace && asked == folder => *request,
+        other => panic!("not one first page of {folder} from workspace {workspace}: {other:?}"),
+    }
+}
+
+/// A page of subfolders answers request `request`: these names, `.`-led
+/// ones hidden, and the cursor of a next page.
+fn answer(app: &mut App, workspace: usize, request: u64, first: bool, names: &[&str], next: Option<&str>) {
+    let folders =
+        names.iter().map(|name| Subfolder { name: Name::utf8(*name), hidden: name.starts_with('.') }).collect();
+    let outcome = Ok(Folders { folders, next: next.map(id) });
+    app.apply(crate::tui::model::Message { workspace, update: Update::Folders { request, first, outcome } });
 }
 
 fn texts(found: &[Candidate]) -> Vec<&str> {
     found.iter().map(|candidate| candidate.text.as_str()).collect()
 }
 
-/// Questions 03, 3: completion offers the registered roots whose path
-/// starts with what is typed, `~` standing for this machine's home, then
-/// the folders inside a root; Tab takes the one candidate, or what all
-/// share.
+/// Spec Folder completion 2: before a separator the field offers the
+/// registered roots; after one, the subfolders of the folder typed so far,
+/// wherever it is on the host, as its daemon lists them. Tab takes the one
+/// candidate, or what all share; a hidden folder needs a typed prefix.
 #[test]
-fn the_path_field_completes_roots_then_folders_inside_a_root() {
-    let mut app = app();
-    let alpha = &app.workspaces()[0];
-    let host = Host::of(alpha, Some(HOME));
-    let found = host.candidates(alpha, "~/src/").unwrap();
-    assert_eq!(texts(&found), ["~/src/atlas", "~/src/atlas-docs"]);
-    assert_eq!(host.completed("~/src/", &found), Some("~/src/atlas".into()), "what both share");
-    let found = host.candidates(alpha, "~/src/atlas-").unwrap();
-    assert_eq!(host.completed("~/src/atlas-", &found), Some("~/src/atlas-docs/".into()), "one, and a separator");
-    assert_eq!(texts(&host.candidates(alpha, "/srv").unwrap()), ["/srv/data"], "outside the home, as it is");
-    assert_eq!(texts(&host.candidates(alpha, "/home/u/n").unwrap()), ["/home/u/notes"], "typed in full");
-    assert_eq!(host.candidates(alpha, "~/elsewhere"), Ok(Vec::new()));
+fn the_path_field_completes_roots_then_any_folder_on_the_host() {
+    let app = app();
+    let host = Host::of(&app.workspaces()[0]);
+    let none = Subfolders::default();
+    assert_eq!(host.complete(""), Completion::Roots);
+    assert_eq!(texts(&host.candidates(&none, "").unwrap()).len(), 4, "every root");
+    assert_eq!(host.complete("src"), Completion::Roots, "no separator, and not a whole path");
+    assert_eq!(host.complete("src/x"), Completion::Roots, "relative");
+    assert_eq!(host.complete("/srv/d"), Completion::In { folder: "/srv/".into(), prefix: "d".into() });
+    assert_eq!(host.complete("~"), Completion::In { folder: "~/".into(), prefix: String::new() });
+    assert_eq!(host.complete("~/src/atlas/"), Completion::In { folder: "~/src/atlas/".into(), prefix: String::new() });
+    assert_eq!(host.candidates(&none, "/etc/"), Err("Listing…".into()));
 
-    let inside =
-        Completion::Inside { root: id("r1"), segments: Vec::new(), prefix: "d".into(), base: "~/src/atlas/".into() };
-    assert_eq!(host.complete("~/src/atlas/d"), inside);
-    assert_eq!(
-        host.complete("~/src/atlas/docs/x"),
-        Completion::Inside {
-            root: id("r1"),
-            segments: vec!["docs".into()],
-            prefix: "x".into(),
-            base: "~/src/atlas/docs/".into()
-        }
-    );
-    assert_eq!(host.candidates(alpha, "~/src/atlas/d"), Err("Listing…".into()));
-    listed(&mut app, "r1", &[], &["docs", "dist", "src"]);
-    let alpha = &app.workspaces()[0];
-    let found = host.candidates(alpha, "~/src/atlas/d").unwrap();
-    assert_eq!(texts(&found), ["~/src/atlas/dist", "~/src/atlas/docs"]);
-    assert_eq!(found.iter().map(|found| found.shown.as_str()).collect::<Vec<_>>(), ["dist/", "docs/"]);
-    let found = host.candidates(alpha, "~/src/atlas/do").unwrap();
-    assert_eq!(host.completed("~/src/atlas/do", &found), Some("~/src/atlas/docs/".into()));
-
-    // Another host's home is not known here: `~` waits for the daemon.
-    let beta = &app.workspaces()[1];
-    let host = Host::of(beta, Some(HOME));
-    assert_eq!(host.complete("~/src"), Completion::NoHome);
-    assert!(host.candidates(beta, "~/src").unwrap_err().contains("only on this machine"));
-    assert_eq!(texts(&host.candidates(beta, "/home/b/").unwrap()), ["/home/b/src/beacon"]);
+    let listed = Subfolders {
+        folder: Some("/etc/".into()),
+        names: vec![(".git".into(), true), ("default".into(), false), ("dpkg".into(), false), ("ssh".into(), false)],
+        ..Subfolders::default()
+    };
+    let found = host.candidates(&listed, "/etc/").unwrap();
+    assert_eq!(texts(&found), ["/etc/default", "/etc/dpkg", "/etc/ssh"], "outside every root; hidden left out");
+    assert_eq!(found[0].shown, "default/");
+    assert_eq!(host.completed("/etc/", &found), None, "nothing all share past what is typed");
+    let found = host.candidates(&listed, "/etc/d").unwrap();
+    assert_eq!(host.completed("/etc/d", &found), None, "default and dpkg share only d");
+    let found = host.candidates(&listed, "/etc/dp").unwrap();
+    assert_eq!(host.completed("/etc/dp", &found), Some("/etc/dpkg/".into()), "one, and a separator");
+    assert_eq!(texts(&host.candidates(&listed, "/etc/.").unwrap()), ["/etc/.git"], "a hidden folder by its prefix");
+    assert_eq!(host.candidates(&listed, "/etc/x"), Ok(Vec::new()));
+    let failed = Subfolders { folder: Some("/nope/".into()), error: Some("/nope does not exist".into()), ..listed };
+    assert_eq!(host.candidates(&failed, "/nope/a"), Err("not listed: /nope does not exist".into()));
 }
 
 /// A Windows host's paths match ignoring case, with either separator.
@@ -220,11 +217,105 @@ fn a_windows_hosts_paths_complete_ignoring_case_and_either_separator() {
     let mut row = root("r1", r"C:\Users\u\src\atlas", None);
     row.value.insert("platform".into(), json!("windows"));
     connected(&mut space, vec![row], "windows");
-    let host = Host::of(&space, None);
-    let found = host.candidates(&space, "c:/users/u/src/a").unwrap();
+    let host = Host::of(&space);
+    let found = host.candidates(&Subfolders::default(), "c:").unwrap();
     assert_eq!(texts(&found), [r"C:\Users\u\src\atlas"]);
-    assert_eq!(host.completed("c:/users/u/src/a", &found), Some(r"C:\Users\u\src\atlas/".into()));
-    assert!(matches!(host.complete(r"c:\users\u\src\atlas\x"), Completion::Inside { prefix, .. } if prefix == "x"));
+    assert_eq!(host.complete("~"), Completion::In { folder: r"~\".into(), prefix: String::new() });
+    let at = Completion::In { folder: r"c:/users\u\".into(), prefix: "S".into() };
+    assert_eq!(host.complete(r"c:/users\u\S"), at);
+    let listed = Subfolders {
+        folder: Some(r"c:/users\u\".into()),
+        names: vec![("AppData".into(), true), ("src".into(), false)],
+        ..Subfolders::default()
+    };
+    let found = host.candidates(&listed, r"c:/users\u\S").unwrap();
+    assert_eq!(host.completed(r"c:/users\u\S", &found), Some(r"c:/users\u\src\".into()));
+    assert_eq!(texts(&host.candidates(&listed, r"c:/users\u\a").unwrap()), [r"c:/users\u\AppData"]);
+}
+
+/// Spec Folder completion 2 on a remote workspace: `~` completes there
+/// too, since beta's daemon expands it; the folder is asked of beta's
+/// connection, and Tab takes the answer.
+#[test]
+fn tilde_completes_on_a_remote_workspace_from_its_daemon() {
+    let mut app = app();
+    app.invoke(Cmd::NewProject, Target { item: Item::Workspace("beta".into()), tab: None, group: None });
+    type_text(&mut app, "beacon");
+    press(&mut app, KeyCode::Tab);
+    type_text(&mut app, "~/");
+    let request = asks(&mut app, 1, "~/");
+    assert_eq!(folders_asked(&app.reconcile()), [], "asked once");
+    assert!(app.waiting_on_files(), "a snapshot waits for the answer");
+    assert!(screen(&mut app).contains("Listing…"));
+    answer(&mut app, 1, request, true, &[".cache", "projects", "src"], None);
+    assert!(!app.waiting_on_files());
+    let shown = screen(&mut app);
+    assert!(shown.contains("projects/") && shown.contains("src/") && !shown.contains(".cache"), "{shown}");
+    type_text(&mut app, "p");
+    press(&mut app, KeyCode::Tab);
+    assert_eq!(dialog(&app).folder, "~/projects/");
+    let request = asks(&mut app, 1, "~/projects/");
+    answer(&mut app, 1, request, true, &["far"], None);
+    press(&mut app, KeyCode::Tab);
+    assert_eq!(dialog(&app).folder, "~/projects/far/");
+}
+
+/// An answer for a path no longer typed is dropped: the folder typed now
+/// is asked for, and only its answer is shown. A lost connection asks
+/// again; more pages are asked for while there are.
+#[test]
+fn an_answer_for_an_older_typed_path_is_dropped() {
+    let mut app = app();
+    app.invoke(Cmd::AddFolder, on_project("p2"));
+    type_text(&mut app, "/srv/");
+    let old = asks(&mut app, 0, "/srv/");
+    type_text(&mut app, "data/");
+    let new = asks(&mut app, 0, "/srv/data/");
+    answer(&mut app, 0, old, true, &["stale"], None);
+    assert_eq!(dialog(&app).subfolders.folder, None, "the older path's answer is dropped");
+    assert!(screen(&mut app).contains("Listing…"));
+    answer(&mut app, 0, new, true, &["current"], Some("c1-1"));
+    let shown = screen(&mut app);
+    assert!(shown.contains("current/") && !shown.contains("stale"), "{shown}");
+    let more = folders_asked(&app.reconcile());
+    assert_eq!(
+        more.iter().map(|(_, _, folder, cursor)| (folder.as_str(), cursor.clone())).collect::<Vec<_>>(),
+        [("/srv/data/", Some(id("c1-1")))]
+    );
+    answer(&mut app, 0, more[0].1, false, &["next"], None);
+    assert_eq!(texts(&folder_candidates(&app)), ["/srv/data/current", "/srv/data/next"]);
+    assert_eq!(folders_asked(&app.reconcile()), [], "every page is in");
+
+    // Back to a folder answered before: nothing is asked, and an answer
+    // still on its way for another is dropped.
+    press(&mut app, KeyCode::Backspace);
+    type_text(&mut app, "x/");
+    let gone = asks(&mut app, 0, "/srv/datax/");
+    for _ in 0..2 {
+        press(&mut app, KeyCode::Backspace);
+    }
+    type_text(&mut app, "/");
+    assert_eq!(folders_asked(&app.reconcile()), []);
+    answer(&mut app, 0, gone, true, &["late"], None);
+    assert_eq!(texts(&folder_candidates(&app)), ["/srv/data/current", "/srv/data/next"]);
+
+    type_text(&mut app, "c");
+    press(&mut app, KeyCode::Backspace);
+    type_text(&mut app, "n/");
+    let lost = asks(&mut app, 0, "/srv/data/n/");
+    app.apply(crate::tui::model::Message {
+        workspace: 0,
+        update: Update::Link(Link::Disconnected { reason: "gone".into(), retry: None }),
+    });
+    assert_eq!(folders_asked(&app.reconcile()), [], "nothing is asked of a lost connection");
+    answer(&mut app, 0, lost, true, &["n1"], None);
+    assert_eq!(dialog(&app).subfolders.folder.as_deref(), Some("/srv/data/"), "its page never counts");
+}
+
+/// The dialog's completions as the screen lists them.
+fn folder_candidates(app: &App) -> Vec<Candidate> {
+    let dialog = dialog(app);
+    Host::of(&app.workspaces()[0]).candidates(&dialog.subfolders, dialog.folder.trim_start()).unwrap()
 }
 
 /// A folder is `~`, `~/…` or an absolute path of either platform; the
@@ -308,8 +399,9 @@ fn new_project_needs_a_connected_workspace() {
 }
 
 /// Add folder…: from the project's menu, the palette or `+ Add folder…`
-/// at the end of Files; the reconcile lists the folder the path is in, and
-/// Enter appends the folder to the project at the revision seen.
+/// at the end of Files; the reconcile asks the host for the folder the
+/// path is in, and Enter appends the folder to the project at the
+/// revision seen.
 #[test]
 fn add_folder_lists_where_the_path_is_and_appends_the_folder() {
     let mut app = app();
@@ -322,18 +414,15 @@ fn add_folder_lists_where_the_path_is_and_appends_the_folder() {
     assert_eq!((&opened.kind, opened.focus), (&Kind::AddFolder(id("p2")), Field::Folder));
     assert_eq!(opened.fields(), [Field::Folder]);
     type_text(&mut app, "~/src/a");
+    let request = asks(&mut app, 0, "~/src/");
+    answer(&mut app, 0, request, true, &["atlas", "atlas-docs", "beacon"], None);
     let shown = screen(&mut app);
-    assert!(shown.contains("~/src/atlas-docs") && shown.contains("Project notes in workspace alpha"), "{shown}");
+    assert!(shown.contains("atlas-docs/") && shown.contains("Project notes in workspace alpha"), "{shown}");
     press(&mut app, KeyCode::Tab);
     assert_eq!(dialog(&app).folder, "~/src/atlas");
     type_text(&mut app, "/");
-    let effects = app.reconcile();
-    let asked = effects.iter().any(|effect| {
-        matches!(effect, Effect::Link(0, Command::Files(FileCommand::List { folder, .. }))
-            if folder.root_id == id("r1") && folder.segments.is_empty())
-    });
-    assert!(asked, "the root's folder is listed: {effects:?}");
-    listed(&mut app, "r1", &[], &["docs", "src"]);
+    let request = asks(&mut app, 0, "~/src/atlas/");
+    answer(&mut app, 0, request, true, &["docs", "src"], None);
     type_text(&mut app, "s");
     press(&mut app, KeyCode::Tab);
     assert_eq!(dialog(&app).folder, "~/src/atlas/src/");

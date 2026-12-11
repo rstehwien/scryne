@@ -54,6 +54,9 @@ pub struct Adapters {
     /// Carries out `host.open`: the host's own opener, or a test's
     /// recorder (`SCRYNED_TEST_OPENER`).
     pub opener: Arc<dyn crate::opener::Opener>,
+    /// The daemon user's home, which a leading `~` in `host.listFolders`
+    /// names: [`crate::names::home`], or a test's folder.
+    pub home: Option<std::path::PathBuf>,
 }
 
 /// What a connection task is told from outside.
@@ -94,6 +97,8 @@ pub struct Shared {
     pub git: crate::git::Git,
     pub search: crate::search::Search,
     pub opener: Arc<dyn crate::opener::Opener>,
+    /// The daemon user's home (`Adapters::home`).
+    pub home: Option<std::path::PathBuf>,
     /// Streams open across every connection, for `streamsGlobal`.
     pub streams: Arc<AtomicUsize>,
     /// The `daemonMemoryBytes` account.
@@ -202,6 +207,7 @@ impl Shared {
                 file: workspace.state_dir().join("opener.jsonl"),
                 desktop: false,
             }),
+            home: crate::names::home(),
         };
         Self::with_adapters(workspace_id, limits, allowed_origins, credentials, ops, workspace, adapters)
     }
@@ -217,7 +223,7 @@ impl Shared {
         workspace: Workspace,
         adapters: Adapters,
     ) -> Arc<Self> {
-        let Adapters { spawner, disk, version, own_path, opener } = adapters;
+        let Adapters { spawner, disk, version, own_path, opener, home } = adapters;
         let incarnation = new_id();
         let files = Files::new(disk, incarnation.clone(), limits.clone(), &workspace.state_dir(), &ops);
         let memory = Memory::daemon(&limits);
@@ -235,6 +241,7 @@ impl Shared {
             git,
             search: crate::search::Search::default(),
             opener,
+            home,
             streams: Arc::new(AtomicUsize::new(0)),
             checkpoints: Memory::checkpoints(&limits),
             memory,

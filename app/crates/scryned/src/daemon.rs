@@ -190,6 +190,7 @@ pub async fn start(paths: &Paths, settings: Settings, clock: Clock) -> io::Resul
             version,
             own_path: std::env::var_os("PATH"),
             opener,
+            home: crate::names::home(),
         },
     );
     // A settings.jsonc left beside a missing settings.toml is named.

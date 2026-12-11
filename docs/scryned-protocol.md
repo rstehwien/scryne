@@ -717,6 +717,7 @@ replaced, when the client types a line break or a line matches that same rule's
 | `session.move` | Mutation fields; `sessionId, expectedRevision, projectId: Id\|null` | `{row: Row}`; the only way a session changes project; `meta` never carries membership |
 | `session.metadata` | Mutation fields; `sessionId, expectedRevision, meta: Meta` | `{row: Row}`; cannot mutate process/control/project through metadata |
 | `file.list` (V) | `location: Location` plus Page fields | Immutable observed entries `{name: Name, kind: "file"\|"directory"\|"symlink"\|"other", hidden: boolean, ignored?: boolean, repositoryId?: Id, symlinkTarget?: Location, version?: FileVersion}` in name order; every page carries `total`, the folder's entry count; later mutations require fresh checks |
+| `host.listFolders` (V) | `nativePath: string` (≤ 32768 bytes; absolute, or `~`-led as `root.add` takes it) plus Page fields | Items `{name: Name, hidden: boolean}` in name order: the folder's subfolders the daemon user can read, a link to a folder counted as one; every page carries `total`, how many there are; no file is listed and nothing is registered |
 
 `ignored` (added in 0.2 without a version change; absent reads as false) is
 true when the walk the name index makes leaves the entry out: its repository's
@@ -724,6 +725,26 @@ true when the walk the name index makes leaves the entry out: its repository's
 `.ignore` files, apply, an entry inside an ignored folder is ignored, and `.git`
 itself never is. A folder reached through a link is judged on its own, as the
 walk never follows links.
+
+`host.listFolders` (added in 0.3) lists a folder anywhere on the daemon's host,
+inside a root or not, so a client completes a folder the user types before
+`root.add` registers it. A leading `~` is the daemon user's home, expanded as
+`root.add` expands it; any other path must be absolute, or the request fails
+-32602. A subfolder the daemon user cannot read is left out, as are files and
+links to anything but a folder. `hidden` is true for a `.`-led name and, on
+Windows, for the hidden attribute. A path that is missing, or that is a file,
+returns `notFound` with `details.reason` `"missing"` or `"notAFolder"`; a
+folder the daemon user cannot read returns `permissionDenied`. Pages bind the
+listing: a cursor from before the folder changed returns `historyLost`.
+
+```json
+{"jsonrpc":"2.0","id":"f1","method":"host.listFolders","params":{"nativePath":"~/src","limit":2}}
+{"jsonrpc":"2.0","id":"f1","result":{"items":[{"name":{"encoding":"utf8","value":".scratch"},"hidden":true},{"name":{"encoding":"utf8","value":"atlas"},"hidden":false}],"nextCursor":"c4f1d2a9b0e7c3f58-2","snapshotId":"c4f1d2a9b0e7c3f58","total":3}}
+{"jsonrpc":"2.0","id":"f2","method":"host.listFolders","params":{"nativePath":"~/src","cursor":"c4f1d2a9b0e7c3f58-2"}}
+{"jsonrpc":"2.0","id":"f2","result":{"items":[{"name":{"encoding":"utf8","value":"beacon"},"hidden":false}],"nextCursor":null,"snapshotId":"c4f1d2a9b0e7c3f58","total":3}}
+{"jsonrpc":"2.0","id":"f3","method":"host.listFolders","params":{"nativePath":"/home/me/notes.md"}}
+{"jsonrpc":"2.0","id":"f3","error":{"code":-32004,"message":"/home/me/notes.md is not a folder","data":{"kind":"notFound","retry":"never","details":{"reason":"notAFolder"}}}}
+```
 
 A session with `projectId: null` is orphaned, remains listed and can be moved;
 "closing" a project in a client is presentation. Project rows reference roots,

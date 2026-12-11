@@ -1075,18 +1075,18 @@ Developer observations added to Phase 16: none.
 Goal: Add folder… and New project… complete typed paths anywhere on the workspace's host.
 
 ### Tasks
-- [ ] `host.listFolders`, shaped as questions 04, 3 drafts:
+- [x] `host.listFolders`, shaped as questions 04, 3 drafts:
       `scryne-protocol` types and a `scryned` handler in a new
       `files/folders.rs`. A leading `~` expands through
       `names::home_expanded`. It lists only folders the daemon user can
       read, a page at a time with `total`, and registers nothing.
-- [ ] `scry tui` `tui/projects.rs` path field (`Host::complete`,
+- [x] `scry tui` `tui/projects.rs` path field (`Host::complete`,
       `candidates`): ask `host.listFolders` for the typed path's folder
       on that workspace's connection, for any workspace, in place of
       completing only inside roots. `~` now completes on remote
       workspaces as well (018 Phase 07's deviation).
-- [ ] An answer for an older typed path is dropped.
-- [ ] Docs: Roots and projects gains `host.listFolders`.
+- [x] An answer for an older typed path is dropped.
+- [x] Docs: Roots and projects gains `host.listFolders`.
 
 ### Acceptance criteria
 - `scryned/tests/files.rs`:
@@ -1110,6 +1110,92 @@ Goal: Add folder… and New project… complete typed paths anywhere on the work
 
 ### Notes
 - `root.add` keeps its own `~` expansion.
+
+### Evidence
+
+Modules changed:
+- `scryne-protocol` `methods.rs`: `host.listFolders` (`ListFolders`:
+  `nativePath` bounded at 32768 bytes plus Page fields; `Subfolder`
+  `{name, hidden}`), a query returning `Page<Subfolder>`; 76 methods.
+  `types.rs` (the `Page.total` comment).
+- `scryned`: new `files/folders.rs` (`folder`: `~` through
+  `names::home_expanded`, else absolute or `-32602`; `subfolders`: missing
+  or `notAFolder` as `notFound` with `details.reason`, an unreadable
+  folder `permissionDenied`; readable subfolders and links to folders by
+  name, hidden by a `.` or the Windows attribute; `list` on a blocking
+  thread); `files/mod.rs`, `files/calls.rs` (`hidden_attribute` shared);
+  `server/dispatch.rs` (paged as `file.list`, with `total`);
+  `server/mod.rs` (`Adapters.home`, `Shared.home`, `names::home()` by
+  default) and `daemon.rs`.
+- `scry`: `tui/projects.rs` (`Completion::Roots` before a separator, else
+  `Completion::In {folder, prefix}`; `Subfolders` on the `Dialog`, asked a
+  page at a time up to `LIST_MOST`, taking only the latest request's
+  answer; `reconcile_folders`, `folders_done`, `folders_lost`,
+  `waiting_on_folders`; `Host::of` loses the home and `candidates` reads
+  the dialog's `Subfolders`); `tui/fetch.rs` (`FileCommand::Folders`,
+  `Folders`); `tui/model.rs` (`Update::Folders`); `tui/app/connection.rs`;
+  `tui/browse.rs` (the reconcile and `waiting_on_files`); `tui/app.rs` and
+  `tui/mod.rs` (the client's own home, `set_home` and `this_home` gone).
+- Tests' harness: every test `Adapters` gains `home` (`files.rs` a `home`
+  folder in its own directory, the rest `None`).
+- Docs: `scryned-protocol.md` Roots and projects gains the
+  `host.listFolders` row, its rules and an exchange the golden test
+  decodes; `scryned-protocol-next.md` had no section for it;
+  `tui-walkthrough.md` 13.7 step 2 types the path folder by folder.
+- Captures: `25-workspace-dialogs` waits for the listed folders before
+  `new-project` and before Tab in `add-folder`.
+
+Tests added:
+- `scryne-protocol` `host_list_folders_takes_a_native_path_and_pages_names`.
+- `scryned` `files::folders::tests::a_folder_is_absolute_or_starts_at_the_home`.
+- `scryned/tests/files.rs`:
+  `host_list_folders_pages_subfolders_outside_the_roots_and_registers_nothing`,
+  `host_list_folders_refuses_a_file_and_a_missing_path`,
+  `host_list_folders_refuses_an_unreadable_folder_and_leaves_out_unreadable_ones`
+  (Unix; skipped for a user whose reads ignore modes),
+  `host_list_folders_expands_a_leading_tilde_to_the_home`.
+- `tui/projects/tests.rs`:
+  `the_path_field_completes_roots_then_any_folder_on_the_host` (replaces
+  `the_path_field_completes_roots_then_folders_inside_a_root`),
+  `tilde_completes_on_a_remote_workspace_from_its_daemon`,
+  `an_answer_for_an_older_typed_path_is_dropped`.
+- `tests/navigator.rs` `new_project_on_beta_completes_a_folder_outside_its_roots`.
+
+Test count: 1156 before, 1165 after (`cargo test --workspace`, Linux).
+
+Expected text changed, each because the behaviour changed:
+- `tests/navigator.rs`
+  `new_project_with_a_home_path_then_add_remove_and_rename_its_folders`:
+  `~/work/` now lists alpha's folders as `atlas/` and `notes/` (the
+  host's separator), not the roots' paths `~/work/atlas`.
+- `tui/projects/tests.rs`
+  `a_windows_hosts_paths_complete_ignoring_case_and_either_separator`
+  and `add_folder_lists_where_the_path_is_and_appends_the_folder` answer
+  `host.listFolders` pages in place of `file.list` listings.
+
+Checks: `cargo fmt --check` pass; `cargo clippy` (pedantic, `-D
+warnings`) pass; `cargo test --workspace` pass (1165); wasm32
+`scryne-protocol` pass; wasm32 `scryne-client` pass; Windows clippy
+pass; Windows build pass; `cargo audit` pass (8 allowed warnings);
+`cargo deny check licenses` pass.
+
+Drafts used: questions 04, 3 (the shape of `host.listFolders`), marked
+(V) in the reference.
+
+Deviations:
+- The daemon's home is an adapter (`Adapters.home`), so the `~` test
+  lists a temporary folder, never the developer's home; `root.add` keeps
+  its own expansion.
+- A subfolder the daemon user cannot read is left out of the listing
+  and of `total`.
+- The path field offers the registered roots until a separator is typed;
+  `~` alone lists the home. A hidden folder is offered once a prefix is
+  typed. The client pages a folder up to `LIST_MOST` (2000) folders; a
+  later page lost to a changed folder keeps the pages already in.
+- The client no longer knows this machine's home: every workspace's
+  `~` goes to its daemon.
+
+Developer observations added to Phase 16: none.
 
 ## Phase 09 - Profiles in scry tui
 

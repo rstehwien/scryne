@@ -52,6 +52,7 @@ impl App {
             Update::Earlier { operation, outcome, kept } => self.earlier(&name, &operation, outcome, kept),
             Update::Names { request, outcome } => self.names_done(request, outcome),
             Update::Probed { request, outcome } => self.probed(request, outcome),
+            Update::Folders { request, first, outcome } => self.folders_done(request, first, outcome),
             Update::Job { id, news } => self.job_news(id, news),
             Update::Opened { open, outcome } => self.opened(message.workspace, *open, outcome),
             update => {
@@ -131,6 +132,7 @@ impl App {
         }
         self.documents_lost(name);
         self.saves_lost(name);
+        self.folders_lost(name);
         let lost: Vec<u64> = self
             .creating
             .iter()

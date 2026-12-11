@@ -189,13 +189,13 @@ fn entry(shared: &Shared, dir: &Path, child: &std::fs::DirEntry) -> FileEntry {
 }
 
 #[cfg(windows)]
-fn hidden_attribute(child: &std::fs::DirEntry) -> bool {
+pub(super) fn hidden_attribute(child: &std::fs::DirEntry) -> bool {
     use std::os::windows::fs::MetadataExt;
     child.metadata().is_ok_and(|meta| meta.file_attributes() & 0x2 != 0)
 }
 
 #[cfg(not(windows))]
-fn hidden_attribute(_: &std::fs::DirEntry) -> bool {
+pub(super) fn hidden_attribute(_: &std::fs::DirEntry) -> bool {
     false
 }
 

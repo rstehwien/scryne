@@ -689,11 +689,11 @@ fn new_project_with_a_home_path_then_add_remove_and_rename_its_folders() {
     tty.type_text("fresh");
     tty.key(Key::Tab);
     tty.type_text("~/work/");
-    // Completion from the registered roots, `~` for the home, in the
-    // host's separators.
-    let under_home = |name: &str| if cfg!(windows) { format!(r"~\work\{name}") } else { format!("~/work/{name}") };
-    let shot = tty.wait_for(&under_home("atlas"));
-    assert!(shot.contains(&under_home("notes")), "{}", shot.text());
+    // Completion from the folder typed so far, which alpha's daemon lists
+    // with `~` as its home, each shown with the host's separator.
+    let shown = |name: &str| if cfg!(windows) { format!(r"{name}\") } else { format!("{name}/") };
+    let shot = tty.wait_for(&shown("atlas"));
+    assert!(shot.contains(&shown("notes")), "{}", shot.text());
     tty.type_text("fresh");
     tty.key(Key::Enter);
     let shot = tty.wait_for("Created project fresh in alpha");
@@ -732,6 +732,37 @@ fn new_project_with_a_home_path_then_add_remove_and_rename_its_folders() {
     tty.wait_for("▾ ◇ seedling");
     let listed = projects(&sandbox);
     assert!(listed.contains("\tseedling\t") && !listed.contains("\tfresh\t"), "{listed}");
+}
+
+/// Spec Folder completion 2 (021 Phase 08): New project… on beta
+/// completes a folder outside its roots, with `~` for its host's home,
+/// which beta's daemon expands and lists, and creates the project there.
+#[test]
+fn new_project_on_beta_completes_a_folder_outside_its_roots() {
+    let sandbox = Sandbox::new();
+    for folder in ["far", "near"] {
+        std::fs::create_dir_all(sandbox.beta.root.join("outer").join(folder)).unwrap();
+    }
+    let shown = |name: &str| if cfg!(windows) { format!(r"{name}\") } else { format!("{name}/") };
+    let tty = sandbox.started(160, 40);
+    tty.click(tty.shot().locate("▣ beta"));
+    tty.keys(&[Key::Ctrl('k'), Key::Char('p'), Key::Char('p')]);
+    tty.wait_for("In workspace beta, for every client");
+    tty.type_text("far");
+    tty.key(Key::Tab);
+    tty.type_text("~/ou");
+    tty.wait_for(&shown("outer"));
+    tty.key(Key::Tab);
+    let shot = tty.wait_for("~/outer/▏");
+    assert!(shot.contains(&shown("far")) && shot.contains(&shown("near")), "{}", shot.text());
+    tty.type_text("f");
+    tty.key(Key::Tab);
+    tty.wait_for("~/outer/far/▏");
+    tty.key(Key::Enter);
+    tty.wait_for("Created project far in beta");
+    let roots = out(&sandbox.alpha.scry_ok(&["--connection", "beta", "root", "list"], ""));
+    let far = if cfg!(windows) { r"outer\far" } else { "outer/far" };
+    assert!(roots.lines().any(|line| line.contains(far)), "registered outside beacon: {roots}");
 }
 
 /// Starts a session of `project` in `folder` of alpha's work from the

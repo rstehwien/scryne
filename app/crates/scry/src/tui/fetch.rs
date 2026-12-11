@@ -17,7 +17,7 @@ use std::time::Duration;
 use scryne_client::files::Download;
 use scryne_protocol::events::{DaemonEvent, FileChangeKind, FileEvent};
 use scryne_protocol::frame::Frame;
-use scryne_protocol::methods::{DiffResult, FileEntry, NameHits, ReadResult, Stat, Watching};
+use scryne_protocol::methods::{DiffResult, FileEntry, NameHits, ReadResult, Stat, Subfolder, Watching};
 use scryne_protocol::rpc::RpcError;
 use scryne_protocol::types::{Digest, FileVersion, Id, Location, Page, Revision, StreamDescriptor, U64};
 use serde::de::DeserializeOwned;
@@ -66,6 +66,14 @@ pub enum FileCommand {
         query: String,
         limit: u32,
     },
+    /// One page of the folders in `folder`, a path anywhere on the
+    /// workspace's host as typed (`~` its home): the first, or the one
+    /// after `cursor`.
+    Folders {
+        request: u64,
+        folder: String,
+        cursor: Option<Id>,
+    },
     /// Before a new file's draft opens: whether `folder` is there to hold
     /// `file`, and whether `file` is taken. Nothing is written.
     Probe {
@@ -82,6 +90,14 @@ pub struct Listed {
     pub next: Option<Id>,
     /// How many entries the folder holds, when the daemon says.
     pub total: Option<u32>,
+}
+
+/// One page of a folder's subfolders on a host, and the cursor of the
+/// next, if any.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Folders {
+    pub folders: Vec<Subfolder>,
+    pub next: Option<Id>,
 }
 
 /// What the check before a new file's draft found.
@@ -353,6 +369,16 @@ impl Files {
                 let params = json!({"projectId": project, "query": query, "limit": limit});
                 let outcome = ask::<NameHits>(session, "search.names", params).await?;
                 out.send(Update::Names { request, outcome })?;
+            }
+            FileCommand::Folders { request, folder, cursor } => {
+                let mut params = json!({"nativePath": folder, "limit": LIST_PAGE});
+                if let Some(cursor) = &cursor {
+                    params["cursor"] = json!(cursor);
+                }
+                let outcome = ask::<Page<Subfolder>>(session, "host.listFolders", params)
+                    .await?
+                    .map(|page| Folders { folders: page.items, next: page.next_cursor });
+                out.send(Update::Folders { request, first: cursor.is_none(), outcome })?;
             }
             FileCommand::Probe { request, folder, file } => {
                 let listed =

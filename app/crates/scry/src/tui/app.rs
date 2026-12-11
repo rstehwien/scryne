@@ -175,9 +175,6 @@ pub struct App {
     focusing: focus::Focusing,
     pointing: mouse::Pointing,
     syncing: connection::Syncing,
-    /// This machine's home folder, which a path typed for a workspace here
-    /// writes as `~`.
-    home: Option<String>,
 }
 
 /// A plain key, for tests and `--keys`.
@@ -240,7 +237,6 @@ impl App {
             focusing: focus::Focusing::default(),
             pointing: mouse::Pointing::default(),
             syncing: connection::Syncing::default(),
-            home: None,
         };
         app.fresh();
         app
@@ -679,16 +675,6 @@ impl App {
     /// daemon on this machine answers.
     pub fn wants_local_daemon(&self) -> bool {
         self.workspaces.iter().all(|workspace| workspace.hidden)
-    }
-
-    /// This machine's home folder, as its daemon writes paths: what `~`
-    /// is in a path typed for a workspace on this machine.
-    pub fn set_home(&mut self, home: Option<String>) {
-        self.home = home;
-    }
-
-    pub(in crate::tui) fn home(&self) -> Option<&str> {
-        self.home.as_deref()
     }
 
     /// The terminal's graphics, detected before the event loop starts.

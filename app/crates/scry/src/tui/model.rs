@@ -176,6 +176,13 @@ pub enum Update {
         request: u64,
         outcome: Result<scryne_protocol::methods::NameHits, String>,
     },
+    /// A page of a host folder's subfolders, asked for by number: the
+    /// first page, or the next one.
+    Folders {
+        request: u64,
+        first: bool,
+        outcome: Result<super::fetch::Folders, String>,
+    },
     /// The check before a new file's draft, asked for by number.
     Probed {
         request: u64,
@@ -421,6 +428,7 @@ impl Workspace {
             | Update::Earlier { .. }
             | Update::Names { .. }
             | Update::Probed { .. }
+            | Update::Folders { .. }
             | Update::Job { .. }
             | Update::Opened { .. }
             | Update::Revoked(_) => {}

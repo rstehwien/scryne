@@ -423,9 +423,7 @@ impl App {
             self.list_folder(&name, root, segments, effects);
         }
         // The folder a project dialog's path field completes in.
-        if let Some((name, root, segments)) = self.project_listing() {
-            self.list_folder(&name, root, segments, effects);
-        }
+        self.reconcile_folders(effects);
         if self.finder_picker().is_none() {
             // The finder closed: its searches are no longer wanted.
             self.close_finder();
@@ -493,6 +491,7 @@ impl App {
             || self.finder().is_some_and(|finder| finder.asked.is_some())
             || self.workspaces().iter().any(|space| space.names.values().any(|search| search.asked.is_some()))
             || !self.probes().is_empty()
+            || self.waiting_on_folders()
     }
 }
 

@@ -2,12 +2,14 @@
 //! scopes"): locations to native paths, fresh observations and the
 //! revisions minted from them, ranged reads, watches, uploads, conditional
 //! saves with retained recovery, folders created, entries renamed, copied
-//! and deleted, and read scopes. Every filesystem call
-//! goes through the [`Disk`] adapter.
+//! and deleted, read scopes, and the folders anywhere on the host that
+//! `host.listFolders` lists ([`folders`]). Every filesystem call on a
+//! root goes through the [`Disk`] adapter.
 
 pub mod calls;
 mod copy;
 mod entries;
+pub mod folders;
 mod observe;
 pub mod recovery;
 mod save;

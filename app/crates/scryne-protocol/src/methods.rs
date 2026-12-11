@@ -1618,6 +1618,33 @@ pub struct HostOpen {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Opened {}
 
+/// `host.listFolders`: the subfolders of a folder on the daemon's host,
+/// for completing a typed path. `nativePath` is absolute, or starts with
+/// `~` for the daemon user's home as `root.add` takes it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ListFolders {
+    pub native_path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "optional")]
+    pub cursor: Option<Id>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "optional")]
+    pub limit: Option<Count>,
+}
+
+impl Params for ListFolders {
+    fn check(&self) -> Result<(), String> {
+        native_path_bound(Some(&self.native_path))
+    }
+}
+
+/// A subfolder `host.listFolders` lists: a folder, or a link to one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Subfolder {
+    pub name: Name,
+    pub hidden: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ScopeOpen {
@@ -1926,6 +1953,7 @@ methods! {
     "file.copy" => FileCopy(FileCopy) -> Copied, Job;
     "file.delete" => FileDelete(FileDelete) -> Deleted, Mutation;
     "host.open" => HostOpen(HostOpen) -> Opened, Mutation;
+    "host.listFolders" => HostListFolders(ListFolders) -> Page<Subfolder>, Query;
     "scope.open" => ScopeOpen(ScopeOpen) -> ScopeOpened, Query;
     "scope.resolve" => ScopeResolve(ScopeResolve) -> Resolved, Query;
     "scope.close" => ScopeClose(ScopeRef) -> Closed, Query;
@@ -2092,9 +2120,28 @@ mod tests {
         assert!(round_trip_result("terminal.resize", bare).is_err(), "control is part of the result");
     }
 
+    /// `host.listFolders` is a query taking a bounded native path and Page
+    /// fields; its items are names with a hidden flag.
+    #[test]
+    fn host_list_folders_takes_a_native_path_and_pages_names() {
+        let call = Call::decode("host.listFolders", object(json!({"nativePath":"~/src","limit":2}))).unwrap();
+        assert_eq!(call.class(), Class::Query);
+        assert!(matches!(&call, Call::HostListFolders(ListFolders { cursor: None, limit: Some(2), .. })));
+        let long = json!({"nativePath": "/".repeat(32_769)});
+        assert_eq!(Call::decode("host.listFolders", object(long)).unwrap_err().code, -32602);
+        let stray = json!({"nativePath":"/srv","location":{}});
+        assert_eq!(Call::decode("host.listFolders", object(stray)).unwrap_err().code, -32602);
+        assert_eq!(Call::decode("host.listFolders", Object::new()).unwrap_err().code, -32602, "a path is required");
+        let page = json!({"items":[{"name":{"encoding":"utf8","value":".config"},"hidden":true}],
+            "nextCursor":"c1-1","snapshotId":"c1","total":3});
+        assert!(round_trip_result("host.listFolders", page).is_ok());
+        let file = json!({"items":[{"name":{"encoding":"utf8","value":"a"}}],"nextCursor":null,"snapshotId":"c1"});
+        assert!(round_trip_result("host.listFolders", file).is_err(), "hidden is part of each item");
+    }
+
     #[test]
     fn every_method_has_a_class() {
-        assert_eq!(METHODS.len(), 75);
+        assert_eq!(METHODS.len(), 76);
         assert!(METHODS.iter().all(|method| class(method).is_some()));
     }
 }

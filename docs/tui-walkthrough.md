@@ -1653,8 +1653,9 @@ fit.
 ### 13.7 Projects and folders
 
 1. `scripts/tui-sandbox.sh --reset -- --glyphs unicode`.
-2. Select `atlas`, then Add folder… (Ctrl+K p d). Type `/` and press Tab,
-   then type `n` and press Tab again. Press Enter. Expand `atlas` (→).
+2. Select `atlas`, then Add folder… (Ctrl+K p d). Type the absolute path
+   of `app/target/tui-sandbox/work/alpha/` (Tab completes each folder),
+   then type `n` and press Tab. Press Enter. Expand `atlas` (→).
 3. Right-click the `notes` folder row under atlas's Files › Remove from
    project. Press Esc to clear the notice. Then, with `atlas` selected,
    open the Projects menu (Ctrl+K p) and point at Remove from project.
@@ -1669,10 +1670,11 @@ fit.
    them).
 
 **Expected:**
-- Step 2: the dialog reads `Project atlas in workspace alpha`. `/` lists the
-  registered folders, atlas's and notes's, under the field; Tab completes
-  what they share (`…/work/alpha/`), and `n` then Tab completes notes's
-  (`…/work/alpha/notes/`). Enter says `Added …/notes to atlas`. atlas's
+- Step 2: the dialog reads `Project atlas in workspace alpha`. Under the
+  field are the folders in the folder typed so far, anywhere on the host,
+  each ending in `/`: after `…/work/alpha/`, `atlas/` and `notes/`; `n`
+  then Tab completes notes's (`…/work/alpha/notes/`). Enter says `Added
+  …/notes to atlas`. atlas's
   sub-header loses its branch, and its Files lists a row per folder: `▸
   atlas` with `main ↑1` at its right, and `▸ notes`.
 - Step 3: the folder row's menu lists New file here, New folder, New

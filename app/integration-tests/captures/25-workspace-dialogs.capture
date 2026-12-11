@@ -2,9 +2,10 @@
 # route, and a WSS login that fails, keeping its values; the band's
 # context menu, with Edit workspace settings… unavailable; Rename
 # workspace…, Remove workspace… and Forget and revoke…; New project… and
-# Add folder… completing a path from the home; Rename project…; Remove
-# project… of a project with a shell, offering Keep running; and Remove
-# from project refused for a project's last folder.
+# Add folder… completing a path from the folders alpha's daemon lists
+# (021 Phase 08), each candidate indented under the field; Rename
+# project…; Remove project… of a project with a shell, offering Keep
+# running; and Remove from project refused for a project's last folder.
 themes tokyo-night catppuccin-latte terminal
 size 120 36
 key Ctrl+K p n
@@ -54,11 +55,13 @@ wait "In workspace alpha, for every client"
 type "drafts"
 key Tab
 type "~/work/"
+wait "          atlas"
 capture new-project
 key Esc
 key Ctrl+K p d
 wait "Project atlas in workspace alpha"
 type "~/work/n"
+wait "          notes"
 key Tab
 capture add-folder
 key Esc

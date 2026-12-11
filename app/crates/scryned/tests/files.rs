@@ -243,6 +243,7 @@ fn fresh_dir() -> PathBuf {
     let _ = std::fs::remove_dir_all(&dir);
     scryned::platform::private_dir(&dir).unwrap();
     std::fs::create_dir_all(dir.join("work")).unwrap();
+    std::fs::create_dir_all(dir.join("home")).unwrap();
     dir
 }
 
@@ -270,6 +271,8 @@ fn daemon_at(dir: PathBuf, settings: &Value) -> Daemon {
         version: VERSION,
         own_path: std::env::var_os("PATH"),
         opener: Arc::new(Recorder { file: std::env::temp_dir().join("scryned-unused-opener.jsonl"), desktop: false }),
+        // A `~` names the test's own folder, never the developer's home.
+        home: Some(dir.join("home")),
     };
     let shared = Shared::with_adapters(id, limits, Vec::new(), store, ops, workspace, adapters);
     let work = std::fs::canonicalize(dir.join("work")).unwrap();
@@ -2123,6 +2126,113 @@ fn in_real_trash(name: &str) {
         Ok(_) => std::fs::remove_file(&trashed).unwrap(),
         Err(error) => assert_eq!(error.kind(), io::ErrorKind::PermissionDenied, "{name} is in the Trash"),
     }
+}
+
+// ----- folders anywhere on the host (021) ------------------------------------
+
+/// The names a `host.listFolders` page lists.
+fn folder_names(page: &Value) -> Vec<&str> {
+    page["items"].as_array().unwrap().iter().map(|item| item["name"]["value"].as_str().unwrap()).collect()
+}
+
+/// Spec Folder completion 1: a folder outside every root lists its
+/// subfolders, a page at a time with `total`, hidden ones flagged and a
+/// link to a folder counted as one; files and dangling links never are,
+/// and no root is registered.
+#[tokio::test]
+async fn host_list_folders_pages_subfolders_outside_the_roots_and_registers_nothing() {
+    let daemon = daemon();
+    let mut client = connect(&daemon).await;
+    let outside = daemon.dir.join("outside");
+    for name in ["beta", "alpha", ".config", "gamma"] {
+        std::fs::create_dir_all(outside.join(name).join("inner")).unwrap();
+    }
+    std::fs::write(outside.join("notes.txt"), b"x").unwrap();
+    std::fs::write(outside.join(".profile"), b"x").unwrap();
+    #[cfg(unix)]
+    {
+        link(&outside.join("alpha"), &outside.join("linked"));
+        link(&outside.join("gone"), &outside.join("dangling"));
+        link(&outside.join("notes.txt"), &outside.join("to-a-file"));
+    }
+    let path = outside.to_str().unwrap();
+    let first = client.result("host.listFolders", json!({"nativePath": path, "limit": 2})).await;
+    assert_eq!(folder_names(&first), [".config", "alpha"]);
+    assert_eq!((first["items"][0]["hidden"].clone(), first["items"][1]["hidden"].clone()), (json!(true), json!(false)));
+    let all: &[&str] = if cfg!(unix) { &["beta", "gamma", "linked"] } else { &["beta", "gamma"] };
+    assert_eq!(first["total"], 2 + all.len(), "every page says how many there are");
+    let rest = client.result("host.listFolders", json!({"nativePath": path, "cursor": first["nextCursor"]})).await;
+    assert_eq!(folder_names(&rest), all, "no file, and no link to one or to nothing");
+    assert_eq!((rest["nextCursor"].clone(), rest["total"].clone()), (Value::Null, first["total"].clone()));
+
+    // A changed folder is paged again from the start.
+    std::fs::create_dir(outside.join("delta")).unwrap();
+    let stale = client.error("host.listFolders", json!({"nativePath": path, "cursor": first["nextCursor"]})).await;
+    assert_eq!(kind(&stale), "historyLost");
+
+    assert_eq!(daemon.shared.state.rows("root"), [], "listing registers no root");
+}
+
+/// A file, and a missing path, are refused with their reasons; a relative
+/// path is not a folder on the host.
+#[tokio::test]
+async fn host_list_folders_refuses_a_file_and_a_missing_path() {
+    let daemon = daemon();
+    let mut client = connect(&daemon).await;
+    let file = daemon.dir.join("plain.txt");
+    std::fs::write(&file, b"x").unwrap();
+    let error = client.error("host.listFolders", json!({"nativePath": file.to_str().unwrap()})).await;
+    assert_eq!((kind(&error), error["data"]["details"]["reason"].as_str()), ("notFound", Some("notAFolder")));
+    for missing in [daemon.dir.join("absent"), file.join("below")] {
+        let error = client.error("host.listFolders", json!({"nativePath": missing.to_str().unwrap()})).await;
+        assert_eq!((kind(&error), error["data"]["details"]["reason"].as_str()), ("notFound", Some("missing")));
+    }
+    let relative = client.error("host.listFolders", json!({"nativePath": "work"})).await;
+    assert_eq!(relative["code"], -32602);
+    assert_eq!(daemon.shared.state.rows("root"), []);
+}
+
+/// On Unix, an unreadable folder is `permissionDenied`, and an unreadable
+/// subfolder is left out. A user whose reads ignore modes (root) has
+/// nothing to refuse, so the check is skipped for it.
+#[cfg(unix)]
+#[tokio::test]
+async fn host_list_folders_refuses_an_unreadable_folder_and_leaves_out_unreadable_ones() {
+    use std::os::unix::fs::PermissionsExt;
+    let daemon = daemon();
+    let mut client = connect(&daemon).await;
+    let outer = daemon.dir.join("outer");
+    let locked = outer.join("locked");
+    std::fs::create_dir_all(&locked).unwrap();
+    std::fs::create_dir(outer.join("open")).unwrap();
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::read_dir(&locked).is_ok() {
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+        return;
+    }
+    let error = client.error("host.listFolders", json!({"nativePath": locked.to_str().unwrap()})).await;
+    let listed = client.result("host.listFolders", json!({"nativePath": outer.to_str().unwrap()})).await;
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(kind(&error), "permissionDenied", "{error}");
+    assert_eq!(folder_names(&listed), ["open"]);
+}
+
+/// A leading `~` is the daemon user's home (here the test's own folder),
+/// and listing it adds no root.
+#[tokio::test]
+async fn host_list_folders_expands_a_leading_tilde_to_the_home() {
+    let daemon = daemon();
+    let mut client = connect(&daemon).await;
+    let home = daemon.dir.join("home");
+    std::fs::create_dir_all(home.join("src").join("project")).unwrap();
+    std::fs::create_dir(home.join("Documents")).unwrap();
+    let at_home = client.result("host.listFolders", json!({"nativePath": "~"})).await;
+    assert_eq!(folder_names(&at_home), ["Documents", "src"]);
+    let below = client.result("host.listFolders", json!({"nativePath": "~/src"})).await;
+    assert_eq!(folder_names(&below), ["project"]);
+    let other = client.error("host.listFolders", json!({"nativePath": "~nobody/src"})).await;
+    assert_eq!(other["code"], -32602, "another user's home is typed in full");
+    assert_eq!(daemon.shared.state.rows("root"), [], "no root row is added");
 }
 
 // ----- scopes ----------------------------------------------------------------

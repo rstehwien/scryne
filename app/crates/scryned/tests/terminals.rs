@@ -249,6 +249,7 @@ fn daemon_at(dir: PathBuf, settings: &Value, native: bool) -> Daemon {
         version: VERSION,
         own_path: std::env::var_os("PATH"),
         opener: Arc::new(Recorder { file: std::env::temp_dir().join("scryned-unused-opener.jsonl"), desktop: false }),
+        home: None,
     };
     let shared = Shared::with_adapters(id, limits, Vec::new(), store, ops, opened, adapters);
     let root = std::fs::canonicalize(dir.join("work")).unwrap();

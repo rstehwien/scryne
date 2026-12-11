@@ -347,7 +347,6 @@ pub async fn run(context: &Context, options: Options) -> run::Result<()> {
     let check = settings.glyph_check_due() && options.glyphs.is_none() && options.snapshot.is_none();
     let mut app = App::new(workspaces, set, settings.glyph_overrides.clone(), check, style::color_from_env());
     app.configure(layouts, state);
-    app.set_home(this_home());
     let truecolor = style::truecolor_from_env();
     let themes = style::Catalogue::load(&context.client.config.join("themes"), settings.theme_roles.clone());
     let (theme, notice) = themes.pick(settings.theme.as_deref(), truecolor);
@@ -600,15 +599,6 @@ impl Loops<'_> {
 /// The terminal's graphics: Kitty, Sixel or iTerm2 when it answers the
 /// query, else half blocks. Runs before the event loop reads input, since
 /// the answers arrive on standard input.
-/// This machine's home folder as a daemon here writes paths, its links
-/// resolved: `HOME`, else `USERPROFILE`, else the system's answer, as
-/// `scryned` expands `~`.
-fn this_home() -> Option<String> {
-    let home = scryned::names::home()?;
-    let home = std::fs::canonicalize(&home).unwrap_or(home);
-    Some(scryned::names::display(&home))
-}
-
 fn detect_graphics() -> ratatui_image::picker::Picker {
     let options = ratatui_image::picker::cap_parser::QueryStdioOptions {
         timeout_ms: 1000,
