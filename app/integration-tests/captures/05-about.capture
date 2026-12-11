@@ -2,7 +2,7 @@
 # nerd in Glyph check then shows file-type icons in the navigator's Files,
 # in Find file and on a tab.
 key Ctrl+K ? a
-wait "Graphics:"
+wait "Images:"
 capture about
 key Esc
 key Ctrl+K ? g

@@ -841,6 +841,11 @@ fn perform(app: &mut App, effects: Vec<Effect>, loops: &mut Loops<'_>, paths: &P
                     app.notify(format!("the glyph set was not saved: {error}"));
                 }
             }
+            Effect::SaveInlineGraphics(on) => {
+                if let Err(error) = config::save_inline_graphics(&paths.settings, on) {
+                    app.notify(format!("the inline images setting was not saved: {error}"));
+                }
+            }
             Effect::SaveTheme(name) => {
                 if let Err(error) = config::save_theme(&paths.settings, &name) {
                     app.notify(format!("the theme was not saved: {error}"));

@@ -82,3 +82,44 @@ fn the_keyboard_notice_shows_once_per_terminal_program() {
     assert_eq!(shows(&[("TERM_PROGRAM", "another-terminal")], unix), unix, "another terminal program");
     assert_eq!(state().contains("another-terminal"), unix, "{}", state());
 }
+
+/// Spec acceptance 3 and Terminal checks 5: `scry tui` with no glyph set
+/// chosen asks, beside the glyph samples, whether a picture shows; Does not
+/// show writes `inline-graphics = false` to `tui.toml`. The next start
+/// draws no picture: Help › Glyph check asks only for the glyph set, and
+/// About says images are off and turns them on again. The daemon's
+/// terminal has no graphics protocol, so the picture is in half blocks,
+/// drawn only with truecolor, as Preview's are.
+#[test]
+fn the_image_checks_no_turns_images_off_until_about_turns_them_on() {
+    let sandbox = Sandbox::new();
+    let settings = sandbox.alpha.client.join("tui.toml");
+    let question = "Does a picture show at the left?";
+    let truecolor = [("COLORTERM", "truecolor")];
+    let first = sandbox.tui_with(120, 32, &[], &truecolor);
+    let shot = first.wait_for(question);
+    assert!(shot.contains("› Shows") && shot.contains("▀▀▀▀▀▀▀▀▀▀"), "the picture, Shows chosen: {}", shot.text());
+    first.key(Key::Right);
+    first.wait_for("› Does not show");
+    first.key(Key::Enter);
+    let shot = first.wait_gone("Glyph check");
+    assert!(shot.contains("Inline images off"), "{}", shot.text());
+    let text = std::fs::read_to_string(&settings).expect("the answers are recorded");
+    assert!(text.contains("glyphs = \"nerd\"") && text.contains("[documents]\ninline-graphics = false"), "{text}");
+    quit(&first);
+
+    let again = sandbox.started_with(120, 32, "unicode", &truecolor);
+    again.keys(&[Key::Ctrl('k'), Key::Char('?'), Key::Char('g')]);
+    let shot = again.wait_for("Esc cancels");
+    assert!(!shot.contains(question) && !shot.contains("▀"), "no picture: {}", shot.text());
+    again.key(Key::Esc);
+    again.wait_gone("Glyph check");
+    again.keys(&[Key::Ctrl('k'), Key::Char('?'), Key::Char('a')]);
+    let shot = again.wait_for("Images: off");
+    assert!(shot.contains("Turn on images"), "{}", shot.text());
+    again.key(Key::Char('t'));
+    again.wait_for("the next start detects the terminal's graphics again");
+    let text = std::fs::read_to_string(&settings).unwrap();
+    assert!(text.contains("inline-graphics = true"), "{text}");
+    quit(&again);
+}

@@ -593,6 +593,27 @@ pub fn diagram_background() -> resvg::tiny_skia::Color {
     resvg::tiny_skia::Color::WHITE
 }
 
+/// The colours across the image check's picture, left to right.
+const SAMPLE_STOPS: [[u32; 3]; 6] =
+    [[230, 57, 70], [244, 162, 97], [233, 196, 106], [42, 157, 143], [69, 123, 230], [155, 93, 229]];
+
+/// A pixel of the image check's picture, `(x, y)` in a `(width, height)`
+/// image: bands of colour across, darker downwards, the same in every
+/// theme, so that a terminal drawing it shows something unmistakable.
+pub fn sample_pixel((x, y): (u32, u32), (width, height): (u32, u32)) -> image::Rgb<u8> {
+    let segments = u32::try_from(SAMPLE_STOPS.len() - 1).expect("a few stops");
+    // Where `x` falls between two stops, in 256ths.
+    let at = x.min(width) * segments * 256 / width.max(1);
+    let stop = usize::try_from(at / 256).unwrap_or(0).min(SAMPLE_STOPS.len() - 1);
+    let part = at % 256;
+    let (from, to) = (SAMPLE_STOPS[stop], SAMPLE_STOPS[(stop + 1).min(SAMPLE_STOPS.len() - 1)]);
+    let shade = 256 - y.min(height) * 128 / height.max(1);
+    image::Rgb(std::array::from_fn(|channel| {
+        let mixed = (from[channel] * (256 - part) + to[channel] * part) / 256;
+        u8::try_from(mixed * shade / 256).unwrap_or(u8::MAX)
+    }))
+}
+
 mod themes;
 
 pub use themes::{Catalogue, Listed, Overrides, Problem, built_in, default_name, names, setting_name, syntax_theme};

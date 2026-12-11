@@ -75,6 +75,9 @@ pub enum Effect {
     SaveGlyphs(GlyphSet),
     /// Record the chosen theme in the client settings.
     SaveTheme(String),
+    /// Record whether inline images are drawn, `[documents]
+    /// inline-graphics`, in the client settings.
+    SaveInlineGraphics(bool),
     /// Write the client state.
     Persist,
     /// Ask a workspace's connection worker for something.
@@ -160,6 +163,9 @@ pub struct App {
     cursor: Option<(u16, u16)>,
     /// The terminal's graphics, detected before the event loop starts.
     graphics: ratatui_image::picker::Picker,
+    /// The image check's picture, made for `graphics` when first drawn, or
+    /// why it could not be.
+    sample: Option<Result<super::render::Picture, String>>,
     /// Whether the terminal has the kitty keyboard protocol, from the same
     /// startup query.
     keyboard: super::probe::Keyboard,
@@ -227,7 +233,7 @@ impl App {
             panel: Panel::default(),
             glyphs,
             overrides,
-            overlay: glyph_check.then_some(Overlay::GlyphCheck { choice: index, first: true }),
+            overlay: glyph_check.then_some(Overlay::GlyphCheck { choice: index, first: true, shows: true }),
             menu: None,
             stats: Stats::default(),
             styles: Styles::terminal(color),
@@ -251,6 +257,7 @@ impl App {
             next_request: 0,
             cursor: None,
             graphics: ratatui_image::picker::Picker::halfblocks(),
+            sample: None,
             keyboard: super::probe::Keyboard::NotAsked,
             queued: Vec::new(),
             documents: Documents::default(),
@@ -710,6 +717,14 @@ impl App {
     /// The terminal's graphics, detected before the event loop starts.
     pub(in crate::tui) fn set_graphics(&mut self, graphics: ratatui_image::picker::Picker) {
         self.graphics = graphics;
+        self.sample = None;
+    }
+
+    /// The image check's picture in the terminal's graphics, made the
+    /// first time it is asked for, or why it could not be.
+    pub(in crate::tui) fn sample(&mut self) -> Result<&super::render::Picture, &str> {
+        let graphics = &self.graphics;
+        self.sample.get_or_insert_with(|| super::render::sample(graphics)).as_ref().map_err(String::as_str)
     }
 
     /// Whether the terminal has the kitty keyboard protocol: `NotAsked`

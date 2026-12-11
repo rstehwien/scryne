@@ -707,7 +707,7 @@ impl App {
             Cmd::About => self.open_overlay(Overlay::About),
             Cmd::GlyphCheck => {
                 let choice = GlyphSet::ALL.iter().position(|set| *set == self.glyphs().set()).unwrap_or(0);
-                self.open_overlay(Overlay::GlyphCheck { choice, first: false });
+                self.open_overlay(Overlay::GlyphCheck { choice, first: false, shows: true });
             }
             Cmd::CopyPath => {
                 if let Some(place) = self.place(&target.item) {

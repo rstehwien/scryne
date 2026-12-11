@@ -286,6 +286,13 @@ fn signed(value: usize) -> i64 {
 }
 
 impl App {
+    /// Whether Preview draws pictures in this terminal, with these
+    /// settings: only then does the glyph check draw its picture and ask
+    /// whether it shows (spec 022, Terminal checks 5).
+    pub(super) fn pictures_drawn(&self) -> bool {
+        pictures_off(self.documents().settings(), self.graphics().protocol_type()).is_none()
+    }
+
     /// How a view presents its document: as chosen, else Preview for
     /// Markdown and images and Source for the rest.
     pub fn presentation_of(&self, resource: &Resource) -> Presentation {

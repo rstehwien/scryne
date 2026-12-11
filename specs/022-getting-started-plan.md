@@ -371,17 +371,17 @@ Goal: a terminal without the keyboard protocol gets one notice per terminal prog
 Goal: the first-start check shows a small image with the detected graphics protocol, and No turns inline images off until About or the setting turns them on.
 
 ### Tasks
-- [ ] The glyph check (`screen.rs` `glyph_check`, `app/keys.rs`): beside
+- [x] The glyph check (`screen.rs` `glyph_check`, `app/keys.rs`): beside
       the samples, a small built-in image drawn through the graphics
       layer (`pixels.rs`) and the protocol's name. Ask whether it shows:
       Shows (default) or Does not show. Show no image row when
       `inline-graphics` is already false.
-- [ ] Does not show writes `[documents] inline-graphics = false` through
+- [x] Does not show writes `[documents] inline-graphics = false` through
       `config::save` (a new `save_inline_graphics`, changing that key
       only) and turns images off now.
-- [ ] About: `Images: <protocol>` or `Images: off`, with Turn on, which
+- [x] About: `Images: <protocol>` or `Images: off`, with Turn on, which
       writes `true` and detects again at the next start.
-- [ ] Help › Glyph check reopens both questions.
+- [x] Help › Glyph check reopens both questions.
 
 ### Acceptance criteria
 - `config` unit test: `save_inline_graphics` changes only that key.
@@ -400,6 +400,60 @@ Goal: the first-start check shows a small image with the detected graphics proto
 
 ### Notes
 - A `Tty` gets half blocks. The protocol line names what was detected.
+
+### Evidence
+
+- Modules changed: `tui/config.rs` (`save_inline_graphics`: sets
+  `[documents] inline-graphics` in a table, an inline table or a new
+  `[documents]`, nothing else; `put` takes any TOML value; module doc);
+  `tui/render.rs` (`SAMPLE`, 10×3 cells; `sample`: the built-in picture,
+  made in code to the font's pixel size and encoded through `picture` as
+  Preview's are); `tui/style.rs` (`sample_pixel`: the picture's colour
+  bands, kept in the one module that names colours); `tui/app.rs`
+  (`Effect::SaveInlineGraphics`; `sample`, made on first draw and dropped by
+  `set_graphics`; the first-start overlay's `shows`); `tui/app/keys.rs`
+  (`Overlay::GlyphCheck { shows }`; ←→ answer, Enter on Does not show turns
+  images off now and saves `false`; About's `t` when off: `turn_images_on`
+  saves `true`); `tui/actions.rs` (Glyph check reopens both questions);
+  `tui/docview.rs` (`App::pictures_drawn`); `tui/screen.rs`
+  (`glyph_check` returns its lines and the picture's line; `draw_sample`
+  draws it only where it fits whole and unwrapped; `dialog_body`;
+  `protocol_name`; About's `Images: <protocol> · cells W×H px`, or
+  `Images: off` with Turn on images and Close buttons); `tui/mod.rs`
+  (applies `SaveInlineGraphics`).
+- Tests added: `scry` `tui::config::tests::saving_inline_graphics_changes_only_that_key`,
+  `tui::render::tests::the_image_checks_picture_fills_its_cells`,
+  `tui::style::tests::the_image_checks_picture_runs_through_its_colours_and_darkens_downwards`,
+  `tui::app::tests::the_image_check_asks_whether_the_picture_shows`,
+  `the_glyph_check_has_no_image_row_when_images_are_off`,
+  `the_image_checks_picture_is_drawn_whole_or_not_at_all`,
+  `about_turns_images_back_on` (key and button); `tests/getting_started.rs`
+  `the_image_checks_no_turns_images_off_until_about_turns_them_on`
+  (Does not show writes `inline-graphics = false`; the next start's Glyph
+  check has no picture or question; About's Turn on writes `true`).
+- Expected text changed in existing tests: `captures/05-about.capture`
+  waits for `Images:` instead of `Graphics:` (About's line changed).
+- Test count: 1234 before, 1242 after (`cargo test --workspace`, Linux).
+- Checks: `cargo fmt --check` pass; clippy (Linux) pass; `cargo test
+  --workspace` pass; wasm32 `scryne-protocol` and `scryne-client` pass;
+  Windows clippy and build pass; `cargo audit` pass (allowed warnings
+  only); `cargo deny check licenses` pass.
+- Drafts used: none of questions 03.
+- Deviations: the image question is asked only where Preview draws
+  pictures (`pictures_off`): not with images off, and not in half blocks
+  without truecolor (`COLORTERM`), where an RGB picture would break the
+  16-colour rule the captures check and Preview shows text anyway. The
+  end-to-end test sets `COLORTERM=truecolor`; Phase 11's `41-first-start`
+  needs `env COLORTERM truecolor` for the picture. The picture is drawn
+  only when it fits whole in the dialog, else the question stands alone.
+  Turn on also turns images on for this run (with the graphics detected at
+  this start, half blocks if images were off then). Esc on the first check
+  keeps images on. `pixels.rs` is unchanged: the picture goes through
+  `render::picture`, which uses it no more than before.
+- Developer observations added to Phase 14: none (its image-check row
+  covers the picture in each terminal). Risk: whether a Sixel or iTerm2
+  picture clears when the dialog closes is that row's to see; Kitty's
+  placeholders and half blocks are cells, redrawn like any other.
 
 ## Phase 05 - scryned service on Linux and macOS
 

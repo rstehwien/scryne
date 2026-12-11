@@ -7,9 +7,10 @@
 //! one (the format is `style/themes/terminal.toml`'s, plus an optional
 //! `extends`). With role overrides, the name moves into a `[theme]` table,
 //! since TOML cannot have `theme` be both a name and a table; a problem in
-//! `[theme.roles]` drops only the overrides. Theme… and the glyph check
-//! write their choice back through `save`, which changes only that key:
-//! every other line, comment and table form stays as written:
+//! `[theme.roles]` drops only the overrides. Theme…, the glyph check and
+//! its image question, and About's Turn on write their choice back through
+//! `save`, which changes only that key: every other line, comment and table
+//! form stays as written:
 //!
 //! ```toml
 //! glyphs = "unicode"
@@ -185,17 +186,37 @@ pub fn save_theme(path: &Path, name: &str) -> io::Result<()> {
     })
 }
 
-/// Sets `key` to `text` in `table`, keeping the comment beside a value
+/// Records whether inline images are drawn in `path`, changing only
+/// `[documents] inline-graphics`: the glyph check's Does not show writes
+/// `false`, About's Turn on `true` (spec 022, Terminal checks 5).
+pub fn save_inline_graphics(path: &Path, on: bool) -> io::Result<()> {
+    save(path, |root| match root.get_mut("documents") {
+        Some(toml_edit::Item::Table(documents)) => {
+            documents.set_implicit(false);
+            put(documents, "inline-graphics", on);
+        }
+        Some(toml_edit::Item::Value(toml_edit::Value::InlineTable(documents))) => {
+            put(documents, "inline-graphics", on);
+        }
+        _ => {
+            let mut documents = toml_edit::Table::new();
+            put(&mut documents, "inline-graphics", on);
+            root.insert("documents", toml_edit::Item::Table(documents));
+        }
+    })
+}
+
+/// Sets `key` to `new` in `table`, keeping the comment beside a value
 /// it replaces.
-fn put(table: &mut dyn toml_edit::TableLike, key: &str, text: &str) {
+fn put(table: &mut dyn toml_edit::TableLike, key: &str, new: impl Into<toml_edit::Value>) {
     match table.get_mut(key).and_then(toml_edit::Item::as_value_mut) {
         Some(value) => {
             let decor = value.decor().clone();
-            *value = text.into();
+            *value = new.into();
             *value.decor_mut() = decor;
         }
         None => {
-            table.insert(key, toml_edit::value(text));
+            table.insert(key, toml_edit::value(new));
         }
     }
 }
@@ -345,6 +366,49 @@ mod tests {
         let added = format!("glyphs = \"ascii\"\n[theme]\nname = \"catppuccin-latte\"\n{roles}");
         let settings = file(roles, &both, &added);
         assert_eq!((settings.theme.as_deref(), settings.glyph_set()), (Some("catppuccin-latte"), GlyphSet::Ascii));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Spec 022, Terminal checks 5: the image check's answer changes
+    /// `[documents] inline-graphics` alone, in a file without the table, one
+    /// with it and comments, and one with it inline.
+    #[test]
+    fn saving_inline_graphics_changes_only_that_key() {
+        let dir = std::env::temp_dir().join(format!("scry-tui-graphics-config-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = Settings::path(&dir);
+        let saved = |before: Option<&str>, on: bool| {
+            let _ = std::fs::remove_file(&path);
+            if let Some(before) = before {
+                std::fs::create_dir_all(&dir).unwrap();
+                std::fs::write(&path, before).unwrap();
+            }
+            save_inline_graphics(&path, on).unwrap();
+            let text = std::fs::read_to_string(&path).unwrap();
+            assert_eq!(Settings::load(&path).unwrap().documents.inline_graphics, on, "{text}");
+            text
+        };
+        assert_eq!(saved(None, false), "[documents]\ninline-graphics = false\n");
+        let glyphs = "glyphs = \"ascii\" # mine\n\n[keyboard]\ndisambiguate = false\n";
+        assert_eq!(saved(Some(glyphs), false), format!("{glyphs}\n[documents]\ninline-graphics = false\n"));
+        let commented = "# Mine.\n\
+                         glyphs = \"nerd\"\n\
+                         \n\
+                         # Documents.\n\
+                         [documents]\n\
+                         temporary-tabs = false # Kept\n\
+                         inline-graphics = true  # the terminal draws them\n\
+                         line-numbers = false\n\
+                         \n\
+                         [keyboard]\n\
+                         disambiguate = true\n";
+        let off = saved(Some(commented), false);
+        assert_eq!(off, commented.replace("= true  # the", "= false  # the"));
+        assert_eq!(saved(Some(&off), true), commented);
+        let added = saved(Some("[documents]\nline-numbers = false\n"), false);
+        assert_eq!(added, "[documents]\nline-numbers = false\ninline-graphics = false\n");
+        let inline = saved(Some("documents = { temporary-tabs = false }\n"), false);
+        assert_eq!(inline, "documents = { temporary-tabs = false , inline-graphics = false }\n");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -756,3 +756,14 @@ fn a_shadow_darkens_rgb_and_keeps_text() {
     Styles::terminal(true).shadow(area, &mut plain);
     assert_eq!(plain, before);
 }
+
+/// The image check's picture runs through its colours left to right and
+/// darkens downwards (spec 022, Terminal checks 5).
+#[test]
+fn the_image_checks_picture_runs_through_its_colours_and_darkens_downwards() {
+    let size = (100, 60);
+    assert_eq!(sample_pixel((0, 0), size).0, [230, 57, 70]);
+    assert_eq!(sample_pixel((100, 0), size).0, [155, 93, 229]);
+    let (top, bottom) = (sample_pixel((50, 0), size).0, sample_pixel((50, 59), size).0);
+    assert!(top.iter().zip(bottom).all(|(top, bottom)| *top > bottom), "{top:?} over {bottom:?}");
+}

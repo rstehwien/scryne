@@ -416,6 +416,25 @@ fn picture(image: DynamicImage, cols: u16, rows: u16, picker: &Picker, cancel: &
     Ok(Output::Picture(Picture { protocol, cols: shown.width.max(1), rows: shown.height.max(1) }))
 }
 
+/// The image check's picture's size in cells: columns, rows.
+pub const SAMPLE: (u16, u16) = (10, 3);
+
+/// The image check's picture (spec 022, Terminal checks 5), made here
+/// rather than read from a file, in [`style::sample_pixel`]'s colours and
+/// sized to fill [`SAMPLE`]'s cells in the terminal's font, encoded for its
+/// graphics as Preview's pictures are.
+pub fn sample(picker: &Picker) -> Result<Picture, String> {
+    let font = picker.font_size();
+    let (cols, rows) = SAMPLE;
+    let width = u32::from(cols) * u32::from(font.width.max(1));
+    let height = u32::from(rows) * u32::from(font.height.max(1));
+    let image = image::RgbImage::from_fn(width, height, |x, y| style::sample_pixel((x, y), (width, height)));
+    match picture(DynamicImage::ImageRgb8(image), cols, rows, picker, &Cancel::default())? {
+        Output::Picture(picture) => Ok(picture),
+        Output::Preview(_) | Output::Lines(_) => Err("not a picture".into()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::fmt::Write as _;
@@ -469,6 +488,16 @@ mod tests {
         let scrolled = drawn(&picture, -1, 2);
         assert_eq!(halfblocks(&scrolled), 4, "one row scrolled out above: {scrolled:?}");
         assert!(scrolled.content()[4..].iter().all(|cell| cell.symbol() == " "), "nothing past the image");
+    }
+
+    /// The image check's picture fills its cells: in half blocks, every
+    /// cell a block.
+    #[test]
+    fn the_image_checks_picture_fills_its_cells() {
+        let picture = sample(&picker()).unwrap();
+        assert_eq!((picture.cols, picture.rows), SAMPLE);
+        let drawn = drawn(&picture, 0, picture.rows);
+        assert_eq!(halfblocks(&drawn), usize::from(SAMPLE.0 * SAMPLE.1), "{drawn:?}");
     }
 
     #[test]

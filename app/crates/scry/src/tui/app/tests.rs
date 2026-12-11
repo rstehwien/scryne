@@ -917,6 +917,119 @@ fn the_first_start_glyph_check_is_recorded_even_when_kept_and_help_lists_command
     assert!(all.contains("Ctrl+K w c · Ctrl+W") && all.contains("Close  The tab; agents"), "{all}");
 }
 
+/// The half-block cells drawn: the image check's picture in a terminal
+/// without a graphics protocol, as in tests.
+fn half_blocks(buf: &ratatui::buffer::Buffer) -> usize {
+    buf.content().iter().filter(|cell| matches!(cell.symbol(), "▀" | "▄" | "█")).count()
+}
+
+/// Draws `app` at 120 × 40 and returns the buffer.
+fn drawn_at_120(app: &mut App) -> ratatui::buffer::Buffer {
+    let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
+    terminal.draw(|frame| app.render(frame)).unwrap();
+    terminal.backend().buffer().clone()
+}
+
+/// Spec 022, Terminal checks 5: the first-start check draws a picture with
+/// the graphics protocol's name and asks whether it shows, Shows by
+/// default. Shows keeps images on; Does not show turns them off now and
+/// writes `inline-graphics = false`. Help › Glyph check asks both again.
+#[test]
+fn the_image_check_asks_whether_the_picture_shows() {
+    let question = "Does a picture show at the left? Images use half blocks.";
+    let mut app = App::new(Vec::new(), GlyphSet::Nerd, BTreeMap::new(), true, true);
+    let buf = drawn_at_120(&mut app);
+    let all = text(&buf).join("\n");
+    assert!(all.contains(question) && all.contains("› Shows     Does not show"), "{all}");
+    assert!(all.contains("↑↓ or 1–3 choose · ←→ answer · Enter use · Esc keeps nerd"), "{all}");
+    let (cols, rows) = crate::tui::render::SAMPLE;
+    assert_eq!(half_blocks(&buf), usize::from(cols * rows), "the picture, whole: {all}");
+    let row = text(&buf).iter().position(|row| row.contains(question)).unwrap();
+    assert!(text(&buf)[row].contains("▀▀▀▀▀▀▀▀▀▀  Does a picture show"), "beside its question: {all}");
+    // Shows, the default: only the glyph set is recorded.
+    keys(&mut app, "right,left");
+    assert_eq!(press(&mut app, KeyCode::Enter), [Effect::SaveGlyphs(GlyphSet::Nerd)]);
+    assert!(app.documents().settings().graphics);
+    assert_eq!(half_blocks(&drawn_at_120(&mut app)), 0, "the picture goes with the dialog");
+
+    // Help › Glyph check asks both again; Does not show turns images off.
+    keys(&mut app, "ctrl+k,?,g,2,right");
+    let all = text(&drawn_at_120(&mut app)).join("\n");
+    assert!(all.contains("  Shows   › Does not show") && all.contains("Esc cancels"), "{all}");
+    assert_eq!(
+        press(&mut app, KeyCode::Enter),
+        [Effect::SaveGlyphs(GlyphSet::Unicode), Effect::SaveInlineGraphics(false)]
+    );
+    assert!(!app.documents().settings().graphics, "off now");
+    assert!(text(&drawn_at_120(&mut app)).join("\n").contains("Inline images off: About's Turn on brings them back"));
+}
+
+/// With inline images already off, or where Preview draws no pictures
+/// either (half blocks without truecolor), the glyph check draws no
+/// picture and asks nothing of it.
+#[test]
+fn the_glyph_check_has_no_image_row_when_images_are_off() {
+    let no_truecolor = crate::tui::docview::DocSettings { truecolor: false, ..Default::default() };
+    for off in [None, Some(no_truecolor)] {
+        let mut app = App::new(Vec::new(), GlyphSet::Nerd, BTreeMap::new(), true, true);
+        match off {
+            None => _ = app.documents_mut().toggle_graphics(),
+            Some(settings) => app.set_documents(settings),
+        }
+        let buf = drawn_at_120(&mut app);
+        let all = text(&buf).join("\n");
+        assert!(all.contains("Glyph check") && !all.contains("Does a picture show"), "{all}");
+        assert!(all.contains("↑↓ or 1–3 choose · Enter use · Esc keeps nerd"), "{all}");
+        assert_eq!(half_blocks(&buf), 0, "{all}");
+        keys(&mut app, "right,3");
+        assert_eq!(press(&mut app, KeyCode::Enter), [Effect::SaveGlyphs(GlyphSet::Ascii)]);
+    }
+}
+
+/// The picture is drawn only where it fits whole: a screen too short for
+/// its rows draws none of it.
+#[test]
+fn the_image_checks_picture_is_drawn_whole_or_not_at_all() {
+    let mut app = App::new(Vec::new(), GlyphSet::Nerd, BTreeMap::new(), true, true);
+    let (cols, rows) = crate::tui::render::SAMPLE;
+    assert_eq!(half_blocks(&drawn_at_120(&mut app)), usize::from(cols * rows));
+    // The dialog's question fits; the picture's last row does not.
+    let mut terminal = Terminal::new(TestBackend::new(120, 15)).unwrap();
+    terminal.draw(|frame| app.render(frame)).unwrap();
+    let buf = terminal.backend().buffer().clone();
+    assert!(text(&buf).join("\n").contains("Does a picture show"), "{:?}", text(&buf));
+    assert_eq!(half_blocks(&buf), 0, "{:?}", text(&buf));
+}
+
+/// About names the images' protocol, or says they are off and offers Turn
+/// on, which turns them on and writes `inline-graphics = true`.
+#[test]
+fn about_turns_images_back_on() {
+    let mut app = App::new(Vec::new(), GlyphSet::Unicode, BTreeMap::new(), false, true);
+    keys(&mut app, "ctrl+k,?,a");
+    let all = text(&drawn_at_120(&mut app)).join("\n");
+    assert!(all.contains("Images: half blocks · cells 10×20 px") && !all.contains("Turn on"), "{all}");
+    assert_eq!(press(&mut app, KeyCode::Char('t')), Vec::new(), "nothing to turn on");
+    assert!(app.overlay.is_some());
+    press(&mut app, KeyCode::Esc);
+
+    app.documents_mut().toggle_graphics();
+    keys(&mut app, "ctrl+k,?,a");
+    let all = text(&redraw(&mut app)).join("\n");
+    assert!(all.contains("Images: off") && all.contains("[ Turn on images ]"), "{all}");
+    assert_eq!(press(&mut app, KeyCode::Char('t')), [Effect::SaveInlineGraphics(true)]);
+    assert!(app.documents().settings().graphics && app.overlay.is_none());
+    assert!(text(&redraw(&mut app)).join("\n").contains("the next start detects the terminal's graphics again"));
+
+    // The button does the same.
+    app.documents_mut().toggle_graphics();
+    keys(&mut app, "ctrl+k,?,a");
+    redraw(&mut app);
+    let button = hit_rect(&app, |hit| *hit == Hit::Choice('t'));
+    assert_eq!(click_in(&mut app, button), [Effect::SaveInlineGraphics(true)]);
+    assert!(app.documents().settings().graphics);
+}
+
 /// Glyph check shows each set's chrome icons under its status marks, the
 /// bars in line, and every `nerd` file-type icon.
 #[test]

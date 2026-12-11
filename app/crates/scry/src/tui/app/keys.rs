@@ -37,10 +37,13 @@ pub(in crate::tui) const NOTHING_SELECTED: &str =
 #[derive(Clone, Debug)]
 pub enum Overlay {
     About,
-    /// The glyph check, `first` on first start, with the highlighted set.
+    /// The glyph check, `first` on first start, with the highlighted set,
+    /// and with inline images on, the image check's answer: `shows` (the
+    /// default) or Does not show (spec 022, Terminal checks 5).
     GlyphCheck {
         choice: usize,
         first: bool,
+        shows: bool,
     },
     /// A picker and the target it was opened on.
     Picker(Box<Picker<Pick>>, Target),
@@ -609,9 +612,32 @@ impl App {
         Vec::new()
     }
 
+    /// The image check's Does not show: inline images go off now and in
+    /// `tui.toml`, until About's Turn on or the setting brings them back.
+    fn turn_images_off(&mut self) -> Vec<Effect> {
+        if self.documents().settings().graphics {
+            self.documents_mut().toggle_graphics();
+        }
+        self.notify("Inline images off: About's Turn on brings them back");
+        vec![Effect::SaveInlineGraphics(false)]
+    }
+
+    /// About's Turn on: inline images go on now and in `tui.toml`; the next
+    /// start detects the terminal's graphics again.
+    fn turn_images_on(&mut self) -> Vec<Effect> {
+        if !self.documents().settings().graphics {
+            self.documents_mut().toggle_graphics();
+        }
+        self.notify("Inline images on; the next start detects the terminal's graphics again");
+        vec![Effect::SaveInlineGraphics(true)]
+    }
+
     pub(super) fn overlay_key(&mut self, overlay: Overlay, key: KeyEvent) -> Vec<Effect> {
         match overlay {
             Overlay::About => {
+                if key.code == KeyCode::Char('t') && !self.documents().settings().graphics {
+                    return self.turn_images_on();
+                }
                 if !matches!(key.code, KeyCode::Esc | KeyCode::Enter) {
                     self.overlay = Some(Overlay::About);
                 }
@@ -630,24 +656,34 @@ impl App {
                 self.overlay = Some(Overlay::Help { top });
                 Vec::new()
             }
-            Overlay::GlyphCheck { choice, first } => {
+            Overlay::GlyphCheck { choice, first, shows } => {
                 let last = GlyphSet::ALL.len() - 1;
-                let choice = match key.code {
-                    KeyCode::Up => choice.saturating_sub(1),
-                    KeyCode::Down => (choice + 1).min(last),
-                    KeyCode::Char(c @ '1'..='3') => usize::from(u8::try_from(c).expect("an ASCII digit") - b'1'),
+                // The image question is asked only where Preview draws pictures.
+                let asked = self.pictures_drawn();
+                let (choice, shows) = match key.code {
+                    KeyCode::Up => (choice.saturating_sub(1), shows),
+                    KeyCode::Down => ((choice + 1).min(last), shows),
+                    KeyCode::Char(c @ '1'..='3') => {
+                        (usize::from(u8::try_from(c).expect("an ASCII digit") - b'1'), shows)
+                    }
+                    KeyCode::Left if asked => (choice, true),
+                    KeyCode::Right if asked => (choice, false),
                     KeyCode::Enter => {
                         let set = GlyphSet::ALL[choice];
                         self.set_glyphs(set);
-                        return vec![Effect::SaveGlyphs(set)];
+                        let mut effects = vec![Effect::SaveGlyphs(set)];
+                        if asked && !shows {
+                            effects.extend(self.turn_images_off());
+                        }
+                        return effects;
                     }
                     KeyCode::Esc => {
                         // Answering the first check, even by keeping the default, records it.
                         return if first { vec![Effect::SaveGlyphs(self.glyphs.set())] } else { Vec::new() };
                     }
-                    _ => choice,
+                    _ => (choice, shows),
                 };
-                self.overlay = Some(Overlay::GlyphCheck { choice, first });
+                self.overlay = Some(Overlay::GlyphCheck { choice, first, shows });
                 Vec::new()
             }
             Overlay::Resize { before } => {

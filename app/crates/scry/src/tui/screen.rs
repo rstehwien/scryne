@@ -951,25 +951,38 @@ impl App {
             Overlay::About => {
                 let start = about::Start { keyboard: self.keyboard(), notices: self.startup_notices() };
                 let mut lines = about::lines(self.workspaces(), self.glyphs(), start, self.stats(), self.styles());
-                let protocol = match self.graphics().protocol_type() {
-                    ratatui_image::picker::ProtocolType::Halfblocks => "half blocks",
-                    ratatui_image::picker::ProtocolType::Sixel => "Sixel",
-                    ratatui_image::picker::ProtocolType::Kitty => "Kitty",
-                    ratatui_image::picker::ProtocolType::Iterm2 => "iTerm2",
-                };
                 let font = self.graphics().font_size();
-                let state = if self.documents().settings().graphics { "inline" } else { "off" };
-                lines.push(Line::from(format!(
-                    "Graphics: {protocol}, {state} · cells {}×{} px",
-                    font.width, font.height
-                )));
-                let rect = dialog(area, buf, (&styles, set), "About", lines);
-                self.record([(rect, Hit::Overlay)]);
+                if self.documents().settings().graphics {
+                    lines.push(Line::from(format!(
+                        "Images: {} · cells {}×{} px",
+                        protocol_name(self.graphics()),
+                        font.width,
+                        font.height
+                    )));
+                    let rect = dialog(area, buf, (&styles, set), "About", lines);
+                    self.record([(rect, Hit::Overlay)]);
+                } else {
+                    // Turn on writes `true`; the next start detects them again.
+                    lines.push(Line::from("Images: off"));
+                    let choices = [('t', "Turn on images".to_string()), ('\n', "Close".to_string())];
+                    let pointer = self.overlay_pointer();
+                    let (rect, buttons) =
+                        super::editing::choice_dialog(area, buf, "About", lines, &choices, (&styles, set), pointer);
+                    self.record([(rect, Hit::Overlay)]);
+                    self.record_buttons(buttons);
+                }
             }
-            Overlay::GlyphCheck { choice, first } => {
-                let rect =
-                    dialog(area, buf, (&styles, set), "Glyph check", glyph_check(*choice, *first, self.styles()));
+            Overlay::GlyphCheck { choice, first, shows } => {
+                // Not with images off, nor in half blocks without truecolor.
+                let image = self.pictures_drawn().then(|| (protocol_name(self.graphics()), *shows));
+                let (lines, at) = glyph_check(*choice, *first, image, self.styles());
+                let (rect, inner) = dialog_body(area, buf, (&styles, set), "Glyph check", lines.clone());
                 self.record([(rect, Hit::Overlay)]);
+                if let Some(at) = at
+                    && let Ok(picture) = self.sample()
+                {
+                    draw_sample(picture, inner, &lines, at, buf);
+                }
             }
             Overlay::Help { top } => {
                 let lines = help_lines(self.styles(), self.keyboard());
@@ -1090,12 +1103,39 @@ pub fn help_lines(styles: &Styles, keyboard: Keyboard) -> Vec<Line<'static>> {
     lines
 }
 
+/// The terminal graphics protocol's name, as the image check and About
+/// give it.
+fn protocol_name(graphics: &ratatui_image::picker::Picker) -> &'static str {
+    match graphics.protocol_type() {
+        ratatui_image::picker::ProtocolType::Halfblocks => "half blocks",
+        ratatui_image::picker::ProtocolType::Sixel => "Sixel",
+        ratatui_image::picker::ProtocolType::Kitty => "Kitty",
+        ratatui_image::picker::ProtocolType::Iterm2 => "iTerm2",
+    }
+}
+
 /// File-type icons in each of the glyph check's rows.
 const FILE_ICONS_PER_ROW: usize = 22;
 
+/// The cells left of the glyph check's samples, where the image check's
+/// picture goes.
+const INDENT: usize = 13;
+
+/// Where the image check's picture is drawn: this many cells into the
+/// dialog's body, left of its question.
+const SAMPLE_LEFT: u16 = 1;
+
 /// The glyph check: each set's status marks and chrome icons, the
-/// highlighted set marked, then every `nerd` file-type icon.
-fn glyph_check(choice: usize, first: bool, styles: &Styles) -> Vec<Line<'static>> {
+/// highlighted set marked; with `image`, the graphics protocol's name and
+/// whether the picture shows, the image check (spec 022, Terminal checks
+/// 5); then every `nerd` file-type icon. Returns the lines and the one the
+/// picture's first row goes beside.
+fn glyph_check(
+    choice: usize,
+    first: bool,
+    image: Option<(&str, bool)>,
+    styles: &Styles,
+) -> (Vec<Line<'static>>, Option<usize>) {
     let mut lines =
         vec![Line::from("Pick the row whose marks each fill one cell, with the bars in line."), Line::from("")];
     for (index, set) in GlyphSet::ALL.iter().enumerate() {
@@ -1103,12 +1143,28 @@ fn glyph_check(choice: usize, first: bool, styles: &Styles) -> Vec<Line<'static>
         let text = format!("{caret} {} {:<8} {}", index + 1, set.name(), sample(*set));
         let style = styles.of(if index == choice { Role::SurfaceSelected } else { Role::Text });
         lines.push(Line::styled(text, style));
-        lines.push(Line::styled(format!("{:13}{}", "", icon_sample(*set)), style));
+        lines.push(Line::styled(format!("{:INDENT$}{}", "", icon_sample(*set)), style));
+    }
+    let mut at = None;
+    if let Some((protocol, shows)) = image {
+        lines.push(Line::from(""));
+        at = Some(lines.len());
+        lines.push(Line::from(format!("{:INDENT$}Does a picture show at the left? Images use {protocol}.", "")));
+        let mut answers = vec![Span::raw(" ".repeat(INDENT))];
+        for (answer, label) in [(true, "Shows"), (false, "Does not show")] {
+            let (caret, role) = if answer == shows { ("›", Role::SurfaceSelected) } else { (" ", Role::Text) };
+            answers.push(Span::styled(format!("{caret} {label} "), styles.of(role)));
+            answers.push(Span::raw("  "));
+        }
+        lines.push(Line::from(answers));
+        for _ in 2..super::render::SAMPLE.1 {
+            lines.push(Line::from(" ".repeat(INDENT)));
+        }
     }
     lines.push(Line::from(""));
     lines.push(Line::styled("File types in nerd (unicode and ascii draw the file mark):", styles.of(Role::TextMuted)));
     for row in icons::sample_rows(FILE_ICONS_PER_ROW) {
-        lines.push(Line::from(format!("{:13}{row}", "")));
+        lines.push(Line::from(format!("{:INDENT$}{row}", "")));
     }
     lines.push(Line::from(""));
     lines.push(Line::styled(
@@ -1116,18 +1172,46 @@ fn glyph_check(choice: usize, first: bool, styles: &Styles) -> Vec<Line<'static>
         styles.of(Role::TextMuted),
     ));
     let escape = if first { "Esc keeps nerd" } else { "Esc cancels" };
-    lines.push(Line::from(format!("↑↓ or 1–3 choose · Enter use · {escape} · Help › Glyph check reopens this")));
+    let answer = if image.is_some() { " · ←→ answer" } else { "" };
     lines
+        .push(Line::from(format!("↑↓ or 1–3 choose{answer} · Enter use · {escape} · Help › Glyph check reopens this")));
+    (lines, at)
+}
+
+/// Draws the image check's picture in the glyph check's `body`, beside
+/// `lines[at]` and the lines under it, only where it fits whole: those
+/// lines unwrapped and inside the body, so nothing else is under it.
+fn draw_sample(picture: &super::render::Picture, body: Rect, lines: &[Line<'static>], at: usize, buf: &mut Buffer) {
+    let rows = usize::from(picture.rows);
+    let Some(beside) = lines.get(at..at + rows) else { return };
+    if beside.iter().any(|line| line.width() > usize::from(body.width)) {
+        return;
+    }
+    let above = Paragraph::new(lines[..at].to_vec()).wrap(Wrap { trim: false }).line_count(body.width.max(1));
+    let Ok(top) = u16::try_from(above) else { return };
+    let rect =
+        Rect { x: body.x + SAMPLE_LEFT, y: body.y.saturating_add(top), width: picture.cols, height: picture.rows };
+    if rect.right() > body.right() || rect.bottom() > body.bottom() || usize::from(SAMPLE_LEFT + picture.cols) > INDENT
+    {
+        return;
+    }
+    let position = ratatui_image::sliced::SignedPosition { x: 0, y: 0 };
+    ratatui_image::sliced::SlicedImage::new(&picture.protocol, position).render(rect, buf);
 }
 
 /// A centred dialog with `lines`, raised over what is under it.
-fn dialog(
+fn dialog(area: Rect, buf: &mut Buffer, look: (&Styles, GlyphSet), title: &str, lines: Vec<Line<'static>>) -> Rect {
+    dialog_body(area, buf, look, title, lines).0
+}
+
+/// [`dialog`], and its body: where its lines are drawn.
+fn dialog_body(
     area: Rect,
     buf: &mut Buffer,
     (styles, set): (&Styles, GlyphSet),
     title: &str,
     lines: Vec<Line<'static>>,
-) -> Rect {
+) -> (Rect, Rect) {
     let width = area.width.saturating_sub(4).min(110);
     let height = u16::try_from(lines.len()).unwrap_or(u16::MAX).saturating_add(2).min(area.height.saturating_sub(2));
     let rect = Rect {
@@ -1138,7 +1222,7 @@ fn dialog(
     };
     let inner = chrome::raised(buf, rect, area, (title, ""), styles, set);
     Paragraph::new(lines).wrap(Wrap { trim: false }).render(inner, buf);
-    rect
+    (rect, inner)
 }
 
 /// A buffer's text, row by row, wide characters counted once.
