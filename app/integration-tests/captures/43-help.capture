@@ -1,0 +1,16 @@
+# Help in a terminal without the kitty keyboard protocol (022 Phases 03
+# and 04): About's Keyboard line with the keys that will not arrive and
+# their alternatives, and its Images line; then Keyboard shortcuts, whose
+# Keys and this terminal part says the same and names the keys a terminal
+# such as Ghostty keeps for itself. Windows asks nothing, and both say
+# the keys arrive there.
+themes tokyo-night catppuccin-latte terminal
+size 120 40
+env SCRY_TEST_KEYBOARD missing
+key Ctrl+K ? a
+wait "Images:"
+capture about
+key Esc
+key Ctrl+K ? k
+wait "Keys and this terminal"
+capture shortcuts

@@ -63,6 +63,16 @@ pub struct Setup {
     pub empty: bool,
     /// Files written into alpha's work folder before `scry tui` starts.
     pub writes: Vec<Write>,
+    /// Lines appended to the sandbox client's `tui.toml` before `scry tui`
+    /// starts, after the theme.
+    pub settings: Vec<String>,
+    /// Whether `scry tui` starts as on a first start: with no `--glyphs`,
+    /// so the Glyph check opens, and a client state that has not told the
+    /// daemon's terminal about the keyboard, so the keyboard notice shows.
+    pub first_start: bool,
+    /// Whether alpha's daemon is stopped before `scry tui` starts, which
+    /// starts it again and says so.
+    pub stopped: bool,
 }
 
 impl Default for Setup {
@@ -78,6 +88,9 @@ impl Default for Setup {
             daemon_env: Vec::new(),
             empty: false,
             writes: Vec::new(),
+            settings: Vec::new(),
+            first_start: false,
+            stopped: false,
         }
     }
 }
@@ -220,8 +233,11 @@ impl Script {
     }
 
     /// The runs that must draw no RGB colour, each with what it checks:
-    /// the `terminal` theme, no theme and no truecolor (16 colours), and
-    /// `NO_COLOR` over the script's (first) theme.
+    /// the `terminal` theme with no truecolor, no theme and no truecolor
+    /// (16 colours), and `NO_COLOR` over the script's (first) theme. The
+    /// `terminal` theme passes content's RGB colours through, a session's
+    /// and a picture's, and with truecolor (`COLORTERM`) a picture is drawn,
+    /// so its check claims none.
     pub fn checks(&self) -> [(&'static str, Variant); 3] {
         let with = |name: &str, value: &str| {
             let mut env = self.env();
@@ -230,7 +246,7 @@ impl Script {
         };
         let theme = self.setup.themes.first().or(self.setup.theme.as_ref()).cloned();
         [
-            ("the terminal theme", Variant { theme: Some("terminal".into()), env: self.env() }),
+            ("the terminal theme", Variant { theme: Some("terminal".into()), env: with("COLORTERM", "") }),
             ("16 colours", Variant { theme: None, env: with("COLORTERM", "") }),
             ("NO_COLOR", Variant { theme, env: with("NO_COLOR", "1") }),
         ]
@@ -243,8 +259,21 @@ fn named(name: &str) -> bool {
 }
 
 /// The steps that may only lead a script, before `scry tui` starts.
-const LEADING: [&str; 11] =
-    ["theme", "themes", "env", "glyphs", "agent", "detect", "daemon-env", "empty", "file", "files", "program"];
+const LEADING: [&str; 13] = [
+    "theme",
+    "themes",
+    "env",
+    "glyphs",
+    "agent",
+    "detect",
+    "daemon-env",
+    "empty",
+    "file",
+    "files",
+    "program",
+    "first-start",
+    "stopped",
+];
 
 /// Parses the script `name`; an error names the line.
 pub fn parse(name: &str, source: &str) -> Result<Script, String> {
@@ -261,7 +290,10 @@ pub fn parse(name: &str, source: &str) -> Result<Script, String> {
         }
         let at = |why: String| format!("{name} line {}: {why}", index + 1);
         let (word, rest) = line.split_once(char::is_whitespace).map_or((line, ""), |(word, rest)| (word, rest.trim()));
-        let leading = script.steps.is_empty() && (LEADING.contains(&word) || (word == "size" && !sized));
+        // A first `size` and any `setting` before every other step lead too;
+        // later, `size` resizes and `setting` waits for a `restart`.
+        let leading =
+            script.steps.is_empty() && (LEADING.contains(&word) || (word == "size" && !sized) || word == "setting");
         if leading {
             lead(word, rest, &mut script.setup).map_err(at)?;
             sized |= word == "size";
@@ -283,13 +315,26 @@ pub fn parse(name: &str, source: &str) -> Result<Script, String> {
     }
     if script.setup.empty {
         let alone = |step: &Step| matches!(step, Step::StopBeta | Step::Restart(_) | Step::Hold(..));
-        let set_up = script.setup.agent || script.setup.detect || !script.setup.daemon_env.is_empty();
+        let set_up = script.setup.agent
+            || script.setup.detect
+            || !script.setup.daemon_env.is_empty()
+            || script.setup.first_start
+            || script.setup.stopped;
         if set_up || script.steps.iter().any(alone) {
             return Err(format!(
                 "{name}: empty starts with no alpha to offer an agent, detect, hold in, set a daemon's \
-                 variables for, stop beta in or restart"
+                 variables for, stop, start as on a first start, stop beta in or restart"
             ));
         }
+    }
+    if script.setup.first_start && script.setup.glyphs.is_some() {
+        return Err(format!("{name}: first-start names no glyph set, so the Glyph check asks for one"));
+    }
+    if script.setup.first_start && script.steps.iter().any(|step| matches!(step, Step::Restart(_))) {
+        return Err(format!("{name}: first-start is the first start only, and no restart follows it"));
+    }
+    if script.setup.stopped && script.setup.daemon_env.iter().any(|(workspace, ..)| workspace == "alpha") {
+        return Err(format!("{name}: stopped alpha leaves alpha's daemon for scry tui to start, with no variables"));
     }
     Ok(script)
 }
@@ -337,6 +382,15 @@ fn lead(word: &str, rest: &str, setup: &mut Setup) -> Result<(), String> {
         "empty" if setup.empty => return Err("a second empty".into()),
         "empty" if !rest.is_empty() => return Err(format!("nothing may follow empty: {rest}")),
         "empty" => setup.empty = true,
+        "first-start" if setup.first_start => return Err("a second first-start".into()),
+        "first-start" if !rest.is_empty() => return Err(format!("nothing may follow first-start: {rest}")),
+        "first-start" => setup.first_start = true,
+        "stopped" if rest != "alpha" => {
+            return Err(format!("stopped alpha: only the local route's daemon is started, not {rest:?}"));
+        }
+        "stopped" if setup.stopped => return Err("a second stopped alpha".into()),
+        "stopped" => setup.stopped = true,
+        "setting" => setup.settings.push(only_text(rest)?),
         "file" => {
             let (path, text) = quoted(rest)?;
             setup.writes.push(Write::File(relative(&path)?, only_text(text)?));
@@ -632,19 +686,42 @@ pub fn run(script: &Script, variant: &Variant) -> Vec<Taken> {
     if let Some(theme) = &variant.theme {
         sandbox.write_theme(theme);
     }
-    // Stops the daemon Add workspace… starts in an empty sandbox, after
-    // `scry tui` and before the sandbox's own.
-    let _started = script.setup.empty.then(|| Detached::started_by(&sandbox.alpha, None));
-    let env: Vec<(&str, &str)> = variant.env.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
+    for line in &script.setup.settings {
+        sandbox.append_setting(line);
+    }
+    if script.setup.first_start {
+        sandbox.alpha.fresh_client_state();
+    }
+    if script.setup.stopped {
+        sandbox.stop_daemon("alpha");
+    }
+    // Stops the daemon Add workspace… starts in an empty sandbox, or the
+    // one `scry tui` starts for a stopped alpha, after `scry tui` and
+    // before the sandbox's own.
+    let _started = (script.setup.empty || script.setup.stopped).then(|| Detached::started_by(&sandbox.alpha, None));
+    let scryned = crate::programs::scryned().to_string_lossy().into_owned();
+    let mut env: Vec<(&str, &str)> = variant.env.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
+    if script.setup.stopped {
+        env.push(("SCRYNED_BIN", &scryned));
+    }
+    let glyphs = ["--glyphs", script.glyphs()];
+    let args: &[&str] = if script.setup.first_start { &[] } else { &glyphs };
     // A beta started again with variables of its own may not be usable,
     // so only its band is waited for.
     let restarted_beta = script.setup.daemon_env.iter().any(|(workspace, ..)| workspace == "beta");
-    let shown: &[&str] = if restarted_beta { &["atlas", "notes", "beta"] } else { &["atlas", "notes", "beacon"] };
+    // The first start's Glyph check covers the navigator.
+    let shown: &[&str] = if script.setup.first_start {
+        &["Glyph check"]
+    } else if restarted_beta {
+        &["atlas", "notes", "beta"]
+    } else {
+        &["atlas", "notes", "beacon"]
+    };
     let start = |sandbox: &Sandbox, (cols, rows): (u16, u16)| {
         if script.setup.empty {
             sandbox.started_empty_with(cols, rows, script.glyphs(), &env)
         } else {
-            sandbox.started_showing(cols, rows, script.glyphs(), &env, shown)
+            sandbox.started_showing(cols, rows, args, &env, shown)
         }
     };
     let mut size = script.setup.size;
@@ -911,7 +988,9 @@ program "atlas/build.cmd" "echo built"
 file "atlas/.env" "SECRET=1"
 files "notes/many" 2005
 file "first/plan.md" ""
+setting "[documents]"
 size 172 48
+setting "line-numbers = false"
 size 100 30
 key Enter
 size 80 24
@@ -940,8 +1019,13 @@ capture start
                     Write::Entries("notes/many".into(), 2005),
                     Write::File("first/plan.md".into(), String::new()),
                 ],
+                settings: vec!["[documents]".into(), "line-numbers = false".into()],
+                first_start: false,
+                stopped: false,
             }
         );
+        let first = parse("41-first", "first-start\nstopped alpha\nkey Enter\ncapture start").unwrap();
+        assert!(first.setup.first_start && first.setup.stopped);
         let empty = parse("24-empty", "empty\nfile \"first/plan.md\" \"# Plan\"\nkey Enter\ncapture start").unwrap();
         assert!(empty.setup.empty);
         assert_eq!(script.glyphs(), "ascii");
@@ -969,7 +1053,13 @@ capture start
             ]
         );
         let unread = "bad: a setting is read at the next restart, and none follows it";
-        assert_eq!(parse("bad", "setting \"a = 1\"\ncapture start").unwrap_err(), unread);
+        assert_eq!(parse("bad", "key Enter\nsetting \"a = 1\"\ncapture start").unwrap_err(), unread);
+        // Before every other step, it is read at the first start.
+        let leading = parse("41-first", "setting \"a = 1\"\ncapture start").unwrap();
+        assert_eq!(
+            (leading.setup.settings, leading.steps),
+            (vec!["a = 1".to_string()], vec![Step::Capture("start".into())])
+        );
         assert_eq!(parse("bad", "restart \"x\"\nsetting \"a = 1\"\ncapture start").unwrap_err(), unread);
         assert_eq!(parse("bad", "setting a\ncapture start").unwrap_err(), "bad line 1: text goes in double quotes: a");
         // After `write_theme`'s file, which may not end its last line.
@@ -1003,7 +1093,7 @@ capture start
             [(Some("tokyo-night".into()), variant("tokyo-night")), (Some("terminal".into()), variant("terminal"))]
         );
         let [terminal, sixteen, no_color] = themed.checks();
-        assert_eq!(terminal.1, variant("terminal"));
+        assert_eq!(terminal.1, Variant { theme: Some("terminal".into()), env: pinned.clone() });
         assert_eq!(sixteen.1, Variant { theme: None, env: pinned });
         let no_color_env = env(&[("COLORTERM", "truecolor"), ("NO_COLOR", "1")]);
         assert_eq!(no_color.1, Variant { theme: Some("tokyo-night".into()), env: no_color_env });
@@ -1011,7 +1101,7 @@ capture start
 
     /// What `empty` refuses beside it.
     const EMPTY_ALONE: &str = "bad: empty starts with no alpha to offer an agent, detect, hold in, set a daemon's \
-                               variables for, stop beta in or restart";
+                               variables for, stop, start as on a first start, stop beta in or restart";
 
     #[test]
     fn leading_steps_are_refused_naming_the_line() {
@@ -1049,6 +1139,24 @@ capture start
             ("empty\ndaemon-env beta X 1", EMPTY_ALONE),
             ("empty\nkey Enter\nstop beta", EMPTY_ALONE),
             ("empty\nkey Enter\nhold 60 12", EMPTY_ALONE),
+            ("empty\nfirst-start", EMPTY_ALONE),
+            ("empty\nstopped alpha", EMPTY_ALONE),
+            ("first-start\nfirst-start", "bad line 2: a second first-start"),
+            ("first-start now", "bad line 1: nothing may follow first-start: now"),
+            ("key Enter\nfirst-start", "bad line 2: first-start comes before every other step"),
+            ("first-start\nglyphs nerd", "bad: first-start names no glyph set, so the Glyph check asks for one"),
+            (
+                "first-start\nkey Enter\nrestart \"x\"",
+                "bad: first-start is the first start only, and no restart follows it",
+            ),
+            ("stopped beta", "bad line 1: stopped alpha: only the local route's daemon is started, not \"beta\""),
+            ("stopped alpha\nstopped alpha", "bad line 2: a second stopped alpha"),
+            ("key Enter\nstopped alpha", "bad line 2: stopped comes before every other step"),
+            (
+                "stopped alpha\ndaemon-env alpha X 1",
+                "bad: stopped alpha leaves alpha's daemon for scry tui to start, with no variables",
+            ),
+            ("setting a", "bad line 1: text goes in double quotes: a"),
             ("detect\ndetect", "bad line 2: a second detect"),
             ("detect now", "bad line 1: nothing may follow detect: now"),
             ("key Enter\ndetect", "bad line 2: detect comes before every other step"),

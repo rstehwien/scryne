@@ -60,6 +60,10 @@ scripts! {
     edit_workspace_settings_and_the_no_profile_dialog => "38-settings",
     host_open_executable_and_no_desktop => "39-host-open",
     resize_refused_while_another_client_holds_control => "40-resize",
+    first_start_glyph_and_image_check_and_startup_notices => "41-first-start",
+    starting_the_local_daemon_and_connect_to_this_machine => "42-starting",
+    about_and_keyboard_shortcuts_without_the_keyboard_protocol => "43-help",
+    detect_profiles_in_the_no_profile_dialog_and_its_status_line => "44-detect",
 }
 
 #[test]
@@ -510,6 +514,43 @@ const PROTOCOL: &[(&str, &[Shown])] = &[
     ),
 ];
 
+/// What spec 022 shows in `scry tui`, each with the script and capture
+/// that show it: the first start's Glyph check with the image check and
+/// its startup notices, the keyboard notice among them; the status line
+/// when `scry tui` started the local daemon, and the empty state's Connect
+/// to this machine; About's Keyboard and Images lines and Keyboard
+/// shortcuts without the keyboard protocol; and Detect profiles.
+const GETTING_STARTED: &[(&str, &[Shown])] = &[
+    (
+        "First start",
+        &[
+            ("the Glyph check with the image check and a startup notice", "41-first-start", "first-start"),
+            ("the next startup notice after a key: the keyboard notice", "41-first-start", "next-notice"),
+        ],
+    ),
+    (
+        "Starting",
+        &[
+            ("Started scryned on this machine", "42-starting", "started"),
+            ("the empty state with Connect to this machine", "42-starting", "connect"),
+        ],
+    ),
+    (
+        "Help",
+        &[
+            ("About with the Keyboard and Images lines", "43-help", "about"),
+            ("Keyboard shortcuts without the keyboard protocol", "43-help", "shortcuts"),
+        ],
+    ),
+    (
+        "Detect profiles",
+        &[
+            ("the no-profile dialog with Detect profiles", "44-detect", "no-profile"),
+            ("the status line after a detection", "44-detect", "detected"),
+        ],
+    ),
+];
+
 /// States no screen draws today, so no capture can show them, with why;
 /// unit tests cover each.
 const NOT_DRAWN: &[(&str, &str, &str)] = &[("Button", "disabled", "no dialog has a button that cannot be chosen")];
@@ -602,6 +643,20 @@ fn selections_the_find_bar_line_numbers_find_in_files_scratches_and_save_as_have
 fn protocol_settings_profiles_host_open_and_resize_have_review_captures() {
     let missing = uncovered(PROTOCOL);
     assert!(missing.is_empty(), "{}", missing.join("\n"));
+}
+
+/// Spec 022: review captures show the first start's checks and notices,
+/// starting the local daemon, the help and Detect profiles, in three
+/// themes; each script's runs check no RGB colour is drawn under 16
+/// colours and `NO_COLOR`.
+#[test]
+fn first_start_starting_help_and_detect_profiles_have_review_captures() {
+    let missing = uncovered(GETTING_STARTED);
+    assert!(missing.is_empty(), "{}", missing.join("\n"));
+    let first = capture::load("41-first-start");
+    assert!(first.setup.first_start, "41-first-start starts as on a first start");
+    assert_eq!(first.setup.env.get("COLORTERM").map(String::as_str), Some("truecolor"), "the image check's picture");
+    assert!(capture::load("42-starting").setup.stopped, "42-starting stops alpha's daemon for scry tui to start");
 }
 
 /// Each built-in theme has the 172 × 48 Documents-focused screen the v3.1

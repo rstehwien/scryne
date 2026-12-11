@@ -1070,7 +1070,7 @@ Goal: the README says `scry` to start and names the recommended setup, `docs/get
 Goal: captures show 022's visible states in the three themes.
 
 ### Tasks
-- [ ] New scripts, each in `tests/captures.rs`:
+- [x] New scripts, each in `tests/captures.rs`:
   - `41-first-start`: the glyph check with its image row, the keyboard
     notice, and a second startup notice after a key;
   - `42-starting`: `Started scryned on this machine`, and the empty
@@ -1079,7 +1079,7 @@ Goal: captures show 022's visible states in the three themes.
     shortcuts without the protocol;
   - `44-detect`: the no-profile dialog with Detect profiles, and the
     status line after a detection.
-- [ ] Fix differences from the mockup in 022's elements.
+- [x] Fix differences from the mockup in 022's elements.
 
 ### Acceptance criteria
 - Each capture renders in tokyo-night, catppuccin-latte and terminal,
@@ -1094,6 +1094,70 @@ Goal: captures show 022's visible states in the three themes.
 
 ### Notes
 - `SCRYNE_CAPTURES` per `captures/README.md`.
+
+### Evidence
+
+- Scripts added: `captures/41-first-start.capture` (captures
+  `first-start`, `next-notice`), `42-starting.capture` (`started`,
+  `connect`), `43-help.capture` (`about`, `shortcuts`),
+  `44-detect.capture` (`no-profile`, `detected`), each under tokyo-night,
+  catppuccin-latte and terminal.
+- Modules changed (harness): `integration-tests/src/capture.rs` (leading
+  steps `first-start`: no `--glyphs` and the client state removed, the
+  start waiting for the Glyph check, which covers the navigator; `stopped
+  alpha`: alpha's daemon stopped, `SCRYNED_BIN` the built `scryned`, the
+  daemon `scry tui` starts stopped at the end as `empty`'s is; `setting`
+  before every other step is leading, written after the theme and read at
+  the first start; `Setup::settings`, `first_start`, `stopped`; refusals
+  beside `empty`, `glyphs`, `restart` and `daemon-env alpha`; the `terminal` theme's
+  RGB check runs with `COLORTERM` empty); `src/sandbox.rs`
+  (`started_showing` takes `scry tui`'s arguments, not a glyph set);
+  `captures/README.md` (the harness's keyboard mark and how
+  `first-start` removes it, the new steps, the checks);
+  `tests/captures.rs` (four scripts listed; `GETTING_STARTED`).
+- Tests added: `tests/captures.rs`
+  `first_start_glyph_and_image_check_and_startup_notices`,
+  `starting_the_local_daemon_and_connect_to_this_machine`,
+  `about_and_keyboard_shortcuts_without_the_keyboard_protocol`,
+  `detect_profiles_in_the_no_profile_dialog_and_its_status_line`,
+  `first_start_starting_help_and_detect_profiles_have_review_captures`.
+  `capture::tests` extended: leading `setting`, `first-start` and
+  `stopped alpha`, and their refusals.
+- Expected text changed in existing tests: `capture::tests`
+  `a_setting_is_appended_for_a_later_restart_to_read` (a `setting` with
+  no restart after it is refused only after another step; before every
+  step it now leads); `a_script_runs_once_or_once_per_theme_and_is_checked_without_rgb`
+  (a truecolor script's `terminal` check runs with `COLORTERM` empty);
+  `EMPTY_ALONE`'s text.
+- Test count: 1282 before, 1287 after (`cargo test --workspace`, Linux).
+- Checks: `cargo fmt --check` pass; clippy (Linux) pass; `cargo test
+  --workspace` pass; wasm32 `scryne-protocol` and `scryne-client` pass;
+  Windows clippy and build pass; `cargo audit` pass (8 allowed
+  warnings); `cargo deny check licenses` pass.
+- Drafts used: questions 03, 2 (the scripts say Windows shows no keyboard
+  notice and About and Keyboard shortcuts say the keys arrive) and 5
+  (`42-starting`'s Connect to this machine).
+- Deviations: the `terminal` theme passes content's RGB through (a
+  session's, and the image check's half-block picture, drawn only with
+  truecolor), so its RGB check now runs with `COLORTERM` empty; the 16
+  colour and `NO_COLOR` checks are unchanged (crossterm writes no colour
+  under `NO_COLOR`). `41-first-start`'s second notice is a glyph override
+  warning (`glyph-overrides = { no-such-glyph = 'x' }`), raised before the
+  keyboard query, so it shows first and the keyboard notice after the key
+  (Down); on Windows the second capture has no notice. `42-starting`'s
+  empty state comes from removing alpha and beta from the navigator while
+  alpha's daemon answers; `24-empty-states`' `no-workspaces` already shows
+  it with only `scryned` beside `scry`. `44-detect` detects on alpha with
+  detection off, so the status line says `nothing changed`.
+- Mockup: the v3.1 mockup draws none of 022's states; the captures were
+  read against it for what it does draw (status line, dialogs, the
+  navigator) and no difference was found to fix.
+- Finding for Phase 12's list: at 120 columns the status line shows the
+  keyboard notice to `Ctrl+Shift+P (Command palette: F1 or C…`; the other
+  keys, the terminals and "About keeps this" are cut off (About shows it
+  whole). Not changed here: the spec names what the notice holds.
+- Developer observations added to Phase 14: none (its row comparing the
+  022 captures with the mockup covers these).
 
 ## Phase 12 - Walkthrough and docs
 
@@ -1139,6 +1203,11 @@ Goal: install, services, starting, the terminal checks and the guide behave as t
 
 ### Tasks
 - [ ] (Filled in from Phase 12's findings, one task and test each.)
+- [ ] Phase 11 finding: at 120 columns the status line cuts the keyboard
+      notice after Ctrl+Shift+P's alternative. Show the short form
+      (draft answer to `022-getting-started-questions-03.md` question 9);
+      About and Keyboard shortcuts keep the full text. Test at 120 columns;
+      update `41-first-start`.
 
 ### Acceptance criteria
 - One test per task, red before the fix.

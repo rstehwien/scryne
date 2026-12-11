@@ -1,0 +1,20 @@
+# Starting Scry (022 Phase 08): alpha's daemon, the local route's, is
+# stopped, so scry tui starts it, says so in the status line and connects.
+# Then, with alpha and beta removed from the navigator, the empty state
+# offers Add workspace… and Connect to this machine, as on the first scry
+# after an install, where scryned is beside scry.
+themes tokyo-night catppuccin-latte terminal
+size 120 32
+stopped alpha
+wait "Started scryned on this machine"
+capture started
+click "▣ alpha" +2,0
+key Ctrl+K p x
+wait "Remove workspace alpha?"
+key r
+click "▣ beta" +2,0
+key Ctrl+K p x
+wait "Remove workspace beta?"
+key r
+wait "Connect to this machine"
+capture connect

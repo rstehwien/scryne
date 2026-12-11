@@ -1,0 +1,14 @@
+# Detect profiles (022 Phase 09): New agent here on atlas, whose daemon
+# has no agent profile, offers Detect profiles beside Edit workspace
+# settings… in the no-profile dialog; d asks alpha's daemon to look
+# again, and the status line says what appeared and went: here nothing,
+# as alpha's daemon detects none.
+themes tokyo-night catppuccin-latte terminal
+size 140 36
+click "atlas"
+key Ctrl+K a n
+wait "Detect profiles"
+capture no-profile
+key d
+wait "Detect profiles on alpha: nothing changed"
+capture detected

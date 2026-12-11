@@ -313,14 +313,14 @@ impl Sandbox {
     /// [`Sandbox::started`] with the glyph set `glyphs` and `env` as
     /// [`Sandbox::tui_with`] takes it.
     pub fn started_with(&self, cols: u16, rows: u16, glyphs: &str, env: &[(&str, &str)]) -> Tty {
-        self.started_showing(cols, rows, glyphs, env, &["atlas", "notes", "beacon"])
+        self.started_showing(cols, rows, &["--glyphs", glyphs], env, &["atlas", "notes", "beacon"])
     }
 
-    /// [`Sandbox::started_with`], drawn once every one of `shown` is on
-    /// the screen: a workspace whose daemon cannot be used shows its band
-    /// and no project.
-    pub fn started_showing(&self, cols: u16, rows: u16, glyphs: &str, env: &[(&str, &str)], shown: &[&str]) -> Tty {
-        let tty = self.tui_with(cols, rows, &["--glyphs", glyphs], env);
+    /// [`Sandbox::tui_with`] with `args`, drawn once every one of `shown`
+    /// is on the screen: a workspace whose daemon cannot be used shows its
+    /// band and no project.
+    pub fn started_showing(&self, cols: u16, rows: u16, args: &[&str], env: &[(&str, &str)], shown: &[&str]) -> Tty {
+        let tty = self.tui_with(cols, rows, args, env);
         tty.wait_until(&format!("{} on the first screen", shown.join(", ")), |shot| {
             shown.iter().all(|name| shot.contains(name))
         });

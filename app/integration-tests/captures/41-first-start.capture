@@ -1,0 +1,18 @@
+# The first start (022 Phases 03 and 04): scry tui with no glyph set
+# chosen and a client state that has told no terminal about the keyboard.
+# The Glyph check opens with, with truecolor, the image check's picture
+# and question beside the samples. A glyph override that names no glyph
+# raises a startup notice, shown first; after a key that says nothing of
+# its own, the next one shows: the keyboard notice, since the daemon's
+# terminal answers no keyboard query (Windows asks nothing and shows none).
+# The checks without RGB run with no truecolor, so with no picture.
+themes tokyo-night catppuccin-latte terminal
+size 120 32
+first-start
+env COLORTERM truecolor
+setting "glyph-overrides = { no-such-glyph = 'x' }"
+wait "names no glyph"
+capture first-start
+key Down
+wait "› 2"
+capture next-notice

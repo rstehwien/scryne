@@ -155,3 +155,20 @@ renamed.
    `scry daemon retire` and `scry daemon stop` first.
 
    **Draft in use:** Phase 07.
+
+## The keyboard notice on a narrow status line
+
+Checked: spec Keyboard 2; capture `41-first-start` at 120 columns, where
+the status line cuts the notice after "Ctrl+Shift+P (Command palette: F1
+or C…" and loses the other keys, the terminals and "About keeps this".
+
+9. How does the keyboard notice fit the status line?
+
+   **Recommendation:** the status line shows the short form "Keys this
+   terminal cannot send: Ctrl+Shift+P, Ctrl+Shift+Z, Ctrl+Shift+F,
+   Shift+Enter · About lists their alternatives", which fits 120
+   columns. About and Keyboard shortcuts keep the full text with
+   alternatives and the recommended terminals. If wrong: the notice opens
+   as a small dialog the first time instead of a status line.
+
+   **Draft in use:** Phase 13.
