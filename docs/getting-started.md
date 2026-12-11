@@ -89,8 +89,8 @@ off; About turns them on again. Help › Glyph check asks both again.
 
 If your terminal lacks the kitty keyboard protocol, a notice names the keys
 that will not arrive (Ctrl+Shift+P, Ctrl+Shift+Z, Ctrl+Shift+F and
-Shift+Enter) and what to press instead. It shows once per terminal program;
-Help › About keeps it. Ghostty, kitty, WezTerm and iTerm2 send every key.
+Shift+Enter). It shows once per terminal program; Help › About keeps it and
+says what to press instead. Ghostty, kitty, WezTerm and iTerm2 send every key.
 In tmux, set `extended-keys on`, `set-clipboard on` and `allow-passthrough
 on`, as the [README](../README.md#recommended-setup) shows.
 
@@ -227,10 +227,15 @@ scry login desk --url wss://desk.example.ts.net:7701/rpc --workspace aZ4kP0vR8sT
   from your terminal.
 
 A profile is named after its destination, container or host unless you
-name it first, as `build-box` above. Its workspace joins the navigator with
-its own band. On the command line, `scry use build-box` makes it the current
-profile, and `--connection` picks one for one command, as in `scry
---connection build-box ls`.
+name it first, as `build-box` above. `scry login` makes the new profile the
+current one, so the next command, such as `scry ls`, goes to that
+workspace; `scry use local` goes back to this machine's (`scry use
+build-box` makes any profile current), and `--connection` picks one for one
+command, as in `scry --connection build-box ls`.
+
+Add workspace… puts the workspace in the navigator at once, with its own
+band. A profile made on the command line shows in a running `scry` only at
+its next start.
 
 ## Windows
 

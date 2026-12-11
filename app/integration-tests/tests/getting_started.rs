@@ -62,11 +62,12 @@ fn the_keyboard_flags_are_pushed_only_with_the_protocol_and_the_setting() {
 fn the_keyboard_notice_shows_once_per_terminal_program() {
     let sandbox = Sandbox::new();
     sandbox.alpha.fresh_client_state();
-    let notice = "Keys this terminal cannot send: Ctrl+Shift+P (Command palette: F1 or Ctrl+P)";
+    // Whole at 120 columns (022 questions 03, 9).
+    let notice = "This terminal cannot send Ctrl+Shift+P/Z/F or Shift+Enter · see About";
     // Whether the first screen shows the notice. It is raised before the
     // first frame, so a screen drawn without it never shows it.
     let shows = |env: &[(&str, &str)], expected: bool| {
-        let tty = sandbox.started_with(160, 32, "unicode", env);
+        let tty = sandbox.started_with(120, 32, "unicode", env);
         if expected {
             tty.wait_for(notice);
         }
@@ -203,4 +204,63 @@ fn scry_alone_opens_the_tui_on_a_terminal_and_otherwise_prints_the_help() {
     let help = sandbox.alpha.scry(&["help"], "");
     assert_eq!(code(&help), 0, "{}", err(&help));
     assert!(out(&help).contains("Usage: scry [OPTIONS] [COMMAND]"), "{}", out(&help));
+}
+
+/// 022 Phase 13, from walkthrough 17.4: on a first start that starts the
+/// local daemon, the started line waits behind the Glyph check. Answered
+/// Does not show, the image check's own line shows, and the started line
+/// at the next key, never lost behind it.
+#[test]
+fn the_started_line_waits_behind_the_image_checks_answer() {
+    let mut sandbox = Sandbox::new();
+    sandbox.stop_daemon("alpha");
+    sandbox.alpha.fresh_client_state();
+    let _started = Detached::started_by(&sandbox.alpha, None);
+    let scryned = scryne_integration_tests::scryned().to_string_lossy().into_owned();
+    let env = [("SCRYNED_BIN", scryned.as_str()), ("COLORTERM", "truecolor")];
+    let tty = sandbox.tui_with(120, 32, &[], &env);
+    tty.wait_for("Does a picture show at the left?");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !answers(&sandbox.alpha) {
+        assert!(Instant::now() < deadline, "alpha's daemon never started:\n{}", tty.shot().text());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // The worker says it started the daemon once it answers.
+    std::thread::sleep(Duration::from_millis(500));
+    tty.key(Key::Right);
+    tty.wait_for("› Does not show");
+    tty.key(Key::Enter);
+    let shot = tty.wait_gone("Glyph check");
+    assert!(shot.contains("Inline images off"), "{}", shot.text());
+    // On Linux and macOS the keyboard notice showed first; it is gone now.
+    tty.key(Key::Down);
+    tty.wait_for(STARTED);
+    quit(&tty);
+}
+
+/// 022 Phase 13, from walkthrough 17.7 step 8: with a shell's tab open and
+/// alpha's daemon stopped under it, Reconnect starts alpha and the status
+/// line says so; the tab's attachment to the lost session failing does not
+/// take the started line's place.
+#[test]
+fn reconnect_says_it_started_the_daemon_over_a_lost_sessions_tab() {
+    let mut sandbox = Sandbox::new();
+    let scryned = scryne_integration_tests::scryned().to_string_lossy().into_owned();
+    let tty = sandbox.started_with(120, 32, "unicode", &[("SCRYNED_BIN", &scryned)]);
+    tty.click(tty.shot().locate("atlas"));
+    tty.keys(&[Key::Ctrl('k'), Key::Char('a'), Key::Char('t')]);
+    tty.wait_for("Input → shell Shell · atlas");
+    tty.wait_for("control free");
+
+    sandbox.stop_daemon("alpha");
+    // Stops the daemon Reconnect starts, however the test ends.
+    let _started = Detached::started_by(&sandbox.alpha, None);
+    tty.wait_for("no local daemon is running");
+    tty.keys(&[Key::Ctrl('k'), Key::Char('p'), Key::Char('c')]);
+    tty.wait_until("alpha connected again", |shot| band(shot, "alpha").ends_with("local ●"));
+    // The tab attaches again, to a session the new daemon does not run.
+    std::thread::sleep(Duration::from_secs(2));
+    let shot = tty.shot();
+    assert!(shot.contains(STARTED), "the started line:\n{}", shot.text());
+    quit(&tty);
 }

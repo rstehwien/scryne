@@ -282,3 +282,27 @@ fn the_readme_and_tui_help_name_the_recommended_setup() {
         assert!(!says_prototype(&text), "{name} calls nothing a prototype:\n{text}");
     }
 }
+
+/// 022 Phase 13, from walkthrough 17.7 step 6: the guide's Remote
+/// workspaces says that `scry login` makes the new profile the current one
+/// and names `scry use` after it to go back, and that a profile made on the
+/// command line shows in a running `scry` only at its next start.
+#[test]
+fn remote_workspaces_says_login_makes_the_profile_current_and_when_scry_shows_it() {
+    let guide = read("docs/getting-started.md");
+    let section = guide.split("\n## Remote workspaces\n").nth(1).expect("the section");
+    let section = section.split("\n## ").next().unwrap();
+    let mut fenced = false;
+    let mut prose = Vec::new();
+    for line in section.lines() {
+        if fence(line) {
+            fenced = !fenced;
+        } else if !fenced {
+            prose.push(line.trim());
+        }
+    }
+    let prose = prose.join(" ");
+    let login = prose.find("`scry login` makes the new profile the current one").unwrap_or_else(|| panic!("{prose}"));
+    assert!(prose[login..].contains("`scry use"), "`scry use` after it: {prose}");
+    assert!(prose.contains("shows in a running `scry` only at its next start"), "{prose}");
+}

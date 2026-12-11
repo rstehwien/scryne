@@ -338,3 +338,51 @@ fn the_tui_sandbox_script_starts_empty_with_no_profiles_projects_or_roots() {
     let profiles = std::fs::read_to_string(dir.join("client").join("profiles.json")).unwrap();
     assert!(profiles.contains("\"alpha\"") && profiles.contains("\"beta\""), "{profiles}");
 }
+
+/// 022 Phase 13, from walkthrough 17.4, 17.5 and 17.7: a daemon the script
+/// did not start, as `scry tui` and Reconnect start one, has no PID file.
+/// `--stop alpha` (`-Stop -Only alpha`) finds it by its log and stops it,
+/// and `--no-tui` then starts alpha again: it never deletes a running
+/// daemon's descriptor.
+#[test]
+fn the_tui_sandbox_script_stops_a_daemon_it_did_not_start() {
+    const TEST: &str = "the_tui_sandbox_script_stops_a_daemon_it_did_not_start";
+    let Some(sandbox) = TuiSandbox::open(TEST) else { return };
+    let dir = sandbox.dir.clone();
+    let (dir_arg, bin) = (dir.to_str().unwrap().to_string(), bin_dir().to_str().unwrap().to_string());
+    let (no_tui, dir_flag, bin_flag) =
+        if cfg!(windows) { ("-NoTui", "-Dir", "-Bin") } else { ("--no-tui", "--dir", "--bin") };
+    let stop: Vec<&str> = if cfg!(windows) {
+        vec!["-Stop", "-Only", "alpha", "-Dir", &dir_arg]
+    } else {
+        vec!["--stop", "alpha", "--dir", &dir_arg]
+    };
+    let set_up = sandbox.run(&[no_tui, dir_flag, &dir_arg, bin_flag, &bin]);
+    assert!(set_up.status.success(), "the sandbox did not start:\n{}{}", out(&set_up), err(&set_up));
+    // Its hints stop this sandbox's daemons, with the directory it was given.
+    let hint = if cfg!(windows) {
+        format!("-Dir '{dir_arg}' -Stop -Only beta")
+    } else {
+        // The script names its directory with every link resolved.
+        format!("--dir '{}' --stop beta", std::fs::canonicalize(&dir).unwrap().display())
+    };
+    assert!(out(&set_up).contains(&hint), "{hint:?}:\n{}", out(&set_up));
+    let stopped = sandbox.run(&stop);
+    assert!(out(&stopped).contains("stopped alpha"), "{}{}", out(&stopped), err(&stopped));
+
+    // alpha's daemon started as `scry tui` starts it, with no PID file.
+    sandbox.outside("alpha", &scryne_integration_tests::scryned(), &["start"], "");
+    let descriptor = dir.join("alpha").join("state").join("run").join("endpoint.json");
+    assert!(descriptor.exists() && !dir.join("alpha").join("pid").exists());
+    let stopped = sandbox.run(&stop);
+    assert!(out(&stopped).contains("stopped alpha"), "found by its log:\n{}{}", out(&stopped), err(&stopped));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !cfg!(windows) && descriptor.exists() {
+        assert!(Instant::now() < deadline, "alpha's daemon still has its descriptor");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    let again = sandbox.run(&[no_tui, dir_flag, &dir_arg, bin_flag, &bin]);
+    assert!(again.status.success(), "{}{}", out(&again), err(&again));
+    assert!(out(&again).contains("started alpha"), "{}", out(&again));
+}

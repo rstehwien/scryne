@@ -121,7 +121,7 @@ fn an_install_names_retire_when_the_running_daemon_is_older() {
     let said = installed(&shell, &world, &prefix, &[("SCRYNED_TEST_VERSION", OsStr::new("0.3.9"))]);
     assert!(said.contains(&format!("scryned 0.3.9 (protocol {VERSION}, build ")), "{said}");
     assert!(said.contains("scryned 0.3.9 is installed and the running daemon is 0.3.0"), "{said}");
-    assert!(said.contains("`scry daemon retire`") && !said.contains("`scry daemon stop`"), "{said}");
+    assert!(said.contains("`scry daemon retire --rev REV`") && !said.contains("`scry daemon stop"), "{said}");
 
     let same = installed(&shell, &world, &prefix, &[]);
     assert!(!same.contains("retire"), "the same version names nothing: {same}");
@@ -145,7 +145,7 @@ fn an_install_names_retire_and_stop_when_the_daemon_speaks_another_protocol() {
     let said = installed(&shell, &world, &prefix, &[]);
     assert!(said.contains(&format!("the running scryned speaks protocol 0.2 and this scry {VERSION}")), "{said}");
     assert!(said.contains("cannot reach it"), "{said}");
-    assert!(said.contains("`scry daemon retire`") && said.contains("`scry daemon stop`"), "{said}");
+    assert!(said.contains("`scry daemon retire --rev REV`") && said.contains("`scry daemon stop --rev REV"), "{said}");
 }
 
 /// Spec Install 1 and 2: an install while the installed `scryned` runs

@@ -4589,3 +4589,19 @@ fn the_keyboard_notice_is_raised_once_per_terminal_program() {
     assert_eq!(waiting.notice(), Some(notice.as_str()));
     assert_eq!(waiting.state().told_terminals, ["foot"]);
 }
+
+/// 022 questions 03, 9 (Phase 13): the status line shows the keyboard
+/// notice's short form, whole at 120 columns beside the Layout button and
+/// the keycaps: the keys, and About, which lists their alternatives, as
+/// Keyboard shortcuts does.
+#[test]
+fn the_keyboard_notice_fits_the_status_line_at_120_columns() {
+    use crate::tui::probe::Keyboard;
+    let short = "This terminal cannot send Ctrl+Shift+P/Z/F or Shift+Enter · see About";
+    let mut app = app();
+    app.set_keyboard(Keyboard::Missing);
+    app.tell_keyboard("xterm-256color");
+    assert_eq!(app.notice(), Some(short));
+    let drawn = text(&drawn_at_120(&mut app));
+    assert!(drawn.iter().any(|row| row.contains(short)), "{}", drawn.join("\n"));
+}

@@ -194,13 +194,9 @@ impl App {
                 term.stale = None;
             }
             TermEvent::Failed(reason) => {
-                self.notice = Some(format!(
-                    "{}: {reason}",
-                    self.view_label(&Resource::Session {
-                        workspace: workspace.to_string(),
-                        session: session.to_string(),
-                    })
-                ));
+                let label = self
+                    .view_label(&Resource::Session { workspace: workspace.to_string(), session: session.to_string() });
+                self.notify_after_started(format!("{label}: {reason}"));
                 if let Some(term) = self.terms.get_mut(&(workspace.to_string(), session.to_string())) {
                     term.attach = Attach::Failed(reason);
                 }

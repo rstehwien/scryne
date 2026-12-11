@@ -35,7 +35,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd -P)
 repo=$(dirname "$here")
 fixtures="$repo/app/integration-tests/fixtures"
-dir="$repo/app/target/tui-sandbox" bin="" reset=0 empty=0 tui=1 keep=0 stop="" stopping=0
+dir="$repo/app/target/tui-sandbox" dir_given=0 bin="" reset=0 empty=0 tui=1 keep=0 stop="" stopping=0
 args=()
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -47,7 +47,7 @@ while [ $# -gt 0 ]; do
             stopping=1
             case "${2:-}" in alpha | beta) stop=$2; shift ;; esac
             ;;
-        --dir) dir=$2; shift ;;
+        --dir) dir=$2; dir_given=1; shift ;;
         --bin) bin=$2; shift ;;
         --) shift; args=("$@"); break ;;
         -h | --help) sed -n '2,31p' "$0"; exit 0 ;;
@@ -60,17 +60,39 @@ mkdir -p "$dir"
 dir=$(cd "$dir" && pwd -P)
 say() { printf 'tui-sandbox: %s\n' "$*"; }
 
-# The daemon of one sandbox workspace, by its PID file.
-pid_of() { cat "$dir/$1/pid" 2>/dev/null || true; }
-running() {
-    local pid
-    pid=$(pid_of "$1")
-    [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && ps -p "$pid" -o command= 2>/dev/null | grep -q scryned
+# Whether process $2 is a scryned holding sandbox workspace $1's writer
+# lock, so the daemon serving it: never another workspace's daemon whose
+# process ID came round again.
+serves() {
+    local pid=$2 lock="$dir/$1/state/scryned.lock" fd
+    kill -0 "$pid" 2>/dev/null || return 1
+    ps -p "$pid" -o command= 2>/dev/null | grep -q scryned || return 1
+    if [ -d "/proc/$pid/fd" ]; then
+        for fd in "/proc/$pid/fd"/*; do
+            [ "$(readlink "$fd" 2>/dev/null)" = "$lock" ] && return 0
+        done
+        return 1
+    fi
+    lsof -a -p "$pid" -Fn 2>/dev/null | grep -qxF "n$lock"
 }
+# The daemon serving one sandbox workspace: by its PID file, else by the
+# process IDs its log names, since a daemon `scry tui` or Reconnect started
+# has no PID file.
+pid_of() {
+    local pid
+    for pid in $(cat "$dir/$1/pid" 2>/dev/null) \
+        $(sed -n 's/.* scryned\[\([0-9][0-9]*\)\]: .*/\1/p' "$dir/$1/state/scryned.log" 2>/dev/null | sort -un); do
+        if serves "$1" "$pid"; then
+            echo "$pid"
+            return 0
+        fi
+    done
+}
+running() { [ -n "$(pid_of "$1")" ]; }
 stop_daemon() {
     local pid i
-    if running "$1"; then
-        pid=$(pid_of "$1")
+    pid=$(pid_of "$1")
+    if [ -n "$pid" ]; then
         kill "$pid"
         for ((i = 0; i < 50; i++)); do
             kill -0 "$pid" 2>/dev/null || break
@@ -106,8 +128,13 @@ daemon_env() {
 descriptor() { sed -n "s/.*\"$2\" *: *\"\\([^\"]*\\)\".*/\\1/p" "$dir/$1/state/run/endpoint.json"; }
 
 start_daemon() {
-    local i
-    if running "$1"; then return 0; fi
+    local i pid
+    pid=$(pid_of "$1")
+    if [ -n "$pid" ]; then
+        # Kept in its PID file, as one this script started is.
+        echo "$pid" >"$dir/$1/pid"
+        return 0
+    fi
     daemon_env "$1"
     rm -f "$dir/$1/state/run/endpoint.json"
     "$bin/scryned" serve --detached </dev/null >/dev/null 2>&1 &
@@ -259,6 +286,9 @@ fi
 # `scry` reads the local route's descriptor from alpha's directories.
 daemon_env alpha
 if [ "$tui" = 0 ]; then
+    # The hints stop this sandbox's daemons: with the --dir it was given.
+    stop_with="$0 --stop"
+    [ "$dir_given" = 1 ] && stop_with="$0 --dir '$dir' --stop"
     cat <<EOF
 tui-sandbox: ready. Run the TUI against it with:
 
@@ -266,7 +296,7 @@ tui-sandbox: ready. Run the TUI against it with:
   SCRYNED_STATE_DIR='$dir/alpha/state' SCRYNED_CONFIG='$dir/alpha/settings.toml' \\
   SCRYNED_TEST_TRASH_DIR='$dir/alpha/trash' SCRYNED_BIN='$bin/scryned' '$bin/scry' tui
 
-Stop one daemon with \`$0 --stop beta\`, both with \`$0 --stop\`.
+Stop one daemon with \`$stop_with beta\`, both with \`$stop_with\`.
 EOF
     if [ "$empty" = 1 ]; then
         cat <<EOF

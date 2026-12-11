@@ -759,13 +759,26 @@ impl App {
 
     /// A connection worker started the local daemon (spec 022, Starting
     /// the daemon 3): the status line says so, after a startup notice
-    /// still showing or waiting, which it does not replace.
+    /// still showing or waiting, which it does not replace, and after the
+    /// first-start Glyph check, whose answer may say something of its own.
     pub(in crate::tui) fn daemon_started(&mut self) {
         let showing = self.notice.as_ref().is_some_and(|notice| self.startup.raised.contains(notice));
-        if showing || !self.startup.waiting.is_empty() {
+        if showing || !self.startup.waiting.is_empty() || self.first_check_open() {
             self.startup.waiting.push_back((STARTED.to_string(), None));
         } else {
             self.notify(STARTED);
+        }
+    }
+
+    /// A notice that gives way to the started line while it shows: it
+    /// waits for the next key that says nothing of its own instead, as a
+    /// lost session's tab failing to attach after Reconnect does (022
+    /// Phase 13).
+    pub(in crate::tui) fn notify_after_started(&mut self, text: String) {
+        if self.notice.as_deref() == Some(STARTED) {
+            self.startup.waiting.push_back((text, None));
+        } else {
+            self.notice = Some(text);
         }
     }
 
@@ -786,9 +799,19 @@ impl App {
         }
     }
 
+    /// Whether the first-start Glyph check is open.
+    fn first_check_open(&self) -> bool {
+        matches!(self.overlay, Some(Overlay::GlyphCheck { first: true, .. }))
+    }
+
     /// At a key that said nothing of its own: the next startup notice
-    /// waiting, shown.
+    /// waiting, shown. The started line waits for the first-start Glyph
+    /// check to close, so its answer does not hide it (022 Phase 13).
     fn next_startup(&mut self) {
+        let started_next = self.startup.waiting.front().is_some_and(|(text, _)| text == STARTED);
+        if started_next && self.first_check_open() {
+            return;
+        }
         if let Some((text, tells)) = self.startup.waiting.pop_front() {
             self.show_startup(text, tells);
         }

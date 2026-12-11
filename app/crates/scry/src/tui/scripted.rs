@@ -1,5 +1,5 @@
 //! Scripted scenarios: the dialogs for behavior the implemented protocol
-//! and this prototype do not provide (configuration reset with an
+//! and Scry do not provide (configuration reset with an
 //! affected draft, backup failure, cancellation), walked through as the
 //! design describes them. A destination in the way and Move to Trash are
 //! real now: File commands ([`super::entries`]); so is a scratch's Save
@@ -40,6 +40,8 @@ pub struct Step {
 }
 
 const NOTHING: &str = "Scripted: nothing was written.";
+/// What every screen of a scenario starts with.
+const BANNER: &str = "Scripted: Scry and its protocol do not do this yet. Nothing here writes a file.";
 const CANCELLED: Next = Next::End("Cancelled: everything stays as it was.");
 
 impl Scenario {
@@ -168,10 +170,7 @@ impl Script {
 
     fn lines(&self, styles: &Styles) -> (String, Vec<Line<'static>>) {
         let label = format!("Scripted scenario · {}", self.scenario.label());
-        let banner = Line::styled(
-            "Scripted: this protocol and prototype do not do this yet. Nothing here writes a file.",
-            styles.of(Role::TextMuted).add_modifier(Modifier::ITALIC),
-        );
+        let banner = Line::styled(BANNER, styles.of(Role::TextMuted).add_modifier(Modifier::ITALIC));
         let mut lines = vec![banner, Line::from("")];
         if let Some(outcome) = self.ended {
             lines.push(Line::styled(outcome, styles.of(Role::Title)));
@@ -222,6 +221,37 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Spec 022's Goal: nothing calls `scry tui` a prototype, neither a
+    /// command's label, aliases or description, nor a scripted dialog's
+    /// text (022 Phase 13).
+    #[test]
+    fn no_command_or_scripted_dialog_calls_scry_a_prototype() {
+        use crate::tui::commands::{Cmd, Needs};
+        let mut texts = vec![BANNER, NOTHING];
+        for cmd in Cmd::ALL {
+            let meta = cmd.meta();
+            texts.extend([meta.label, meta.aliases, meta.about]);
+            if let Needs::Later(why) = meta.needs {
+                texts.push(why);
+            }
+        }
+        for scenario in Scenario::ALL {
+            texts.push(scenario.label());
+            for step in scenario.steps() {
+                texts.push(step.title);
+                texts.extend(step.lines);
+                for (_, label, next) in step.choices {
+                    texts.push(label);
+                    if let Next::End(outcome) = next {
+                        texts.push(outcome);
+                    }
+                }
+            }
+        }
+        let said: Vec<&str> = texts.into_iter().filter(|text| text.to_lowercase().contains("prototype")).collect();
+        assert!(said.is_empty(), "{said:?}");
+    }
 
     /// Every path through every scenario, by its choices.
     fn paths(scenario: Scenario) -> Vec<Vec<char>> {

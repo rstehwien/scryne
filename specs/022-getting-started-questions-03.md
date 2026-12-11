@@ -171,4 +171,7 @@ or C…" and loses the other keys, the terminals and "About keeps this".
    alternatives and the recommended terminals. If wrong: the notice opens
    as a small dialog the first time instead of a status line.
 
-   **Draft in use:** Phase 13.
+   **Draft in use:** Phase 13, shortened to "This terminal cannot send
+   Ctrl+Shift+P/Z/F or Shift+Enter · see About": at 120 columns the status
+   line's text has 71 cells beside the Layout button and the keycaps, too
+   few for the text above (118).

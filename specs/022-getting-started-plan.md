@@ -1,6 +1,6 @@
 # Plan 022-getting-started
 
-Status: approved for implementation by the developer's run-through instruction (2026-12-10).
+Status: Phases 01–13 complete (2026-12-11); Phase 14 deferred by the developer until the daily driver is ready. Approved for implementation by the developer's run-through instruction (2026-12-10).
 Spec: [022-getting-started-spec.md](022-getting-started-spec.md).
 Open drafts: [022-getting-started-questions-03.md](022-getting-started-questions-03.md).
 
@@ -1278,13 +1278,13 @@ that are 022's own; its tasks are filled in when Phase 12 reports.
 Goal: install, services, starting, the terminal checks and the guide behave as the walkthrough describes.
 
 ### Tasks
-- [ ] Phase 11 finding: at 120 columns the status line cuts the keyboard
+- [x] Phase 11 finding: at 120 columns the status line cuts the keyboard
       notice after Ctrl+Shift+P's alternative (Phase 12: at 172 columns
       too, after `Ctrl+Shift+F (F…`). Show the short form
       (draft answer to `022-getting-started-questions-03.md` question 9);
       About and Keyboard shortcuts keep the full text. Test at 120 columns;
       update `41-first-start` and walkthrough 17.4's expected line.
-- [ ] The started line lost behind the image check (walkthrough 17.4 step
+- [x] The started line lost behind the image check (walkthrough 17.4 step
       4). On a first start with the local daemon stopped and the image
       question asked (`COLORTERM=truecolor`), answering Does not show
       shows `Inline images off: About's Turn on brings them back`, and no
@@ -1294,7 +1294,7 @@ Goal: install, services, starting, the terminal checks and the guide behave as t
       `SCRYNED_BIN` the built `scryned`, `World::fresh_client_state`,
       `COLORTERM=truecolor`; answer Does not show, press ↓, expect the
       started line. Drop 17.4's note.
-- [ ] Reconnect's started line replaced at once (walkthrough 17.7 step 8;
+- [x] Reconnect's started line replaced at once (walkthrough 17.7 step 8;
       the guide's Recovery). With a terminal tab of an alpha session open,
       `scripts/tui-sandbox.sh --stop alpha`, then Reconnect: alpha starts,
       and `Shell · atlas: No such session` (the tab's attachment to the
@@ -1304,7 +1304,7 @@ Goal: install, services, starting, the terminal checks and the guide behave as t
       in `tests/getting_started.rs`: a shell started and shown in atlas,
       alpha stopped, Reconnect; the status line shows the started line.
       Drop 17.7's note.
-- [ ] `scripts/tui-sandbox.sh` and a daemon `scry tui` started
+- [x] `scripts/tui-sandbox.sh` and a daemon `scry tui` started
       (walkthrough 17.4 step 1 onwards, 17.5 step 5, 17.7 step 10). The
       script knows a daemon only by its PID file, which a daemon `scry
       tui` (or Reconnect) started has not got: `--stop alpha` prints
@@ -1320,7 +1320,7 @@ Goal: install, services, starting, the terminal checks and the guide behave as t
       `--stop alpha` stops it and `--no-tui` starts alpha again. Then
       17.4, 17.5 and 17.7 stop alpha with `--stop` instead of `scry daemon
       stop`.
-- [ ] `scry daemon retire` named without `--rev` (walkthrough 17.2). The
+- [x] `scry daemon retire` named without `--rev` (walkthrough 17.2). The
       notes of `install.sh`, `install.ps1` and `scry version` say
       `` `scry daemon retire` lets the daemon exit… ``, but that command
       line exits 2 (`--rev <REV>` is required); the other-protocol note
@@ -1329,7 +1329,7 @@ Goal: install, services, starting, the terminal checks and the guide behave as t
       at the guide's Install section. Test in `tests/cli.rs`: every
       backquoted `scry` command in a `note` line parses with
       `scry::cli::parses`, for the older and the other-protocol daemon.
-- [ ] The guide on `scry login` and a running `scry` (walkthrough 17.7
+- [x] The guide on `scry login` and a running `scry` (walkthrough 17.7
       step 6). `docs/getting-started.md`'s Remote workspaces says only that
       `scry use` makes a profile current, but `scry login NAME …` makes the
       new profile current too (`run::keep`), so the next `scry daemon …`
@@ -1339,7 +1339,7 @@ Goal: install, services, starting, the terminal checks and the guide behave as t
       `tests/docs.rs`: the Remote workspaces section names `scry use` after
       `scry login` and says a running `scry` shows the profile at its next
       start.
-- [ ] "Prototype" in the Scripted scenarios (spec Goal: nothing calls
+- [x] "Prototype" in the Scripted scenarios (spec Goal: nothing calls
       `scry tui` a prototype). The scripted dialogs start `Scripted: this
       protocol and prototype do not do this yet` (`tui/scripted.rs`), and
       the Scripted scenarios command's description reads `Labeled dialogs
@@ -1349,7 +1349,7 @@ Goal: install, services, starting, the terminal checks and the guide behave as t
       "prototype"; update `editing/tests.rs`'s expected text and Scenario
       7.
 
-- [ ] Walkthrough extras taken in here: `tui-sandbox.sh --no-tui` prints
+- [x] Walkthrough extras taken in here: `tui-sandbox.sh --no-tui` prints
       its `--stop` hints with the `--dir` it was given; `docs/handoff.md`
       no longer says client editing is unimplemented, and `TODO.md`'s
       "Where things stand" rows for 016–022 match the plans' Status lines.
@@ -1365,6 +1365,61 @@ Goal: install, services, starting, the terminal checks and the guide behave as t
 
 ### Notes
 - A finding that needs a protocol change is routed, not fixed here.
+
+### Evidence
+
+Phase 13 subagent, 2026-12-11. Drafts used: questions 03, 9 (the notice's
+short form, shortened; see Deviations) and 3 (Reconnect starts the daemon).
+
+- Modules changed: `tui/keyboard.rs` (`notice` is the short form);
+  `tui/app.rs` (`daemon_started` waits while the first-start Glyph check is
+  open and `next_startup` keeps the started line until it closes;
+  `notify_after_started`); `tui/app/connection.rs` (a terminal's attach
+  failure waits behind the started line); `tui/scripted.rs` (`BANNER`, no
+  "prototype"); `tui/commands.rs` (Scripted scenarios' description);
+  `run.rs` (`scry version`'s notes name `scry daemon inspect`, then
+  `retire --rev REV` and `stop --rev REV --session ID`); `tui/mod.rs`
+  (module table). Scripts: `tui-sandbox.sh` and `.ps1` find a daemon by its
+  PID file, else by the process IDs its `scryned.log` names, taking only a
+  running `scryned` that holds the workspace's `scryned.lock` (`/proc`,
+  else `lsof`; on Windows the lock tested with `FileStream.Lock`), stop it,
+  write its PID file instead of deleting its descriptor, and print the
+  `--stop` hints with the `--dir` given; `install.ps1`'s message names
+  `--rev`.
+- Docs: walkthrough 7, 17.2, 17.4, 17.5, 17.7 (notes dropped, `--stop`
+  in place of `scry daemon stop`); `getting-started.md` (First start's
+  notice; Remote workspaces on `scry login` and a running `scry`);
+  `tui-design.md`; `handoff.md` (client editing implemented); `TODO.md`
+  (rows 016–023 from the plans' Status lines; items 3, 7, 9);
+  `platform-testing.md` rows; this plan's Status; questions 03, 9's note.
+- Tests added: `app::tests::the_keyboard_notice_fits_the_status_line_at_120_columns`,
+  `getting_started::the_started_line_waits_behind_the_image_checks_answer`,
+  `getting_started::reconnect_says_it_started_the_daemon_over_a_lost_sessions_tab`,
+  `platform::the_tui_sandbox_script_stops_a_daemon_it_did_not_start` (with
+  the `--dir` hint), `cli::the_commands_version_notes_name_parse_as_written`,
+  `docs::remote_workspaces_says_login_makes_the_profile_current_and_when_scry_shows_it`,
+  `scripted::tests::no_command_or_scripted_dialog_calls_scry_a_prototype`.
+  Each was red before its fix.
+- Expected text changed in existing tests: `keyboard::tests` (renamed
+  `the_notice_names_the_keys_and_about_their_alternatives_from_the_bindings`;
+  the alternatives now checked in About's lines);
+  `getting_started::the_keyboard_notice_shows_once_per_terminal_program`
+  (the short form, at 120 columns); `editing::tests` (Scripted banner);
+  `run::tests::a_newer_scryned_of_the_same_protocol_names_retire`,
+  `cli::version_names_retire_*`, `install::*` (the notes' `--rev REV`).
+- Test count: 1287 before, 1294 after (`cargo test --workspace`, Linux).
+- Checks: `cargo fmt --check` pass; clippy (Linux) pass; `cargo test
+  --workspace` pass; wasm32 `scryne-protocol` and `scryne-client` pass;
+  Windows clippy and build pass; `cargo audit` pass (8 allowed warnings);
+  `cargo deny check licenses` pass.
+- Deviations: question 9's text (118 characters) does not fit: at 120
+  columns the status line's text has 71 cells beside the Layout button
+  and keycaps. The notice reads `This terminal cannot send
+  Ctrl+Shift+P/Z/F or Shift+Enter · see About` (69); noted under question
+  9. `41-first-start` needed no change: its script waits on no notice text.
+  `tui-sandbox.ps1` is not run here (no PowerShell); Windows CI runs the
+  new platform test.
+- Developer observations added to Phase 14: none.
 
 ## Phase 14 - Developer testing
 

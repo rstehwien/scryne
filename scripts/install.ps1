@@ -82,7 +82,7 @@ foreach ($program in $programs) {
             } catch {
                 $old = "$target.old"
                 if (Test-Path -LiteralPath $old) {
-                    throw "$program.exe and $program.exe.old both run; end them with ``scry daemon retire`` or ``scry daemon stop`` and install again"
+                    throw "$program.exe and $program.exe.old both run; end them with ``scry daemon retire --rev REV`` or ``scry daemon stop --rev REV``, the revision ``scry daemon inspect`` shows, and install again"
                 }
                 Move-Item -LiteralPath $target -Destination $old
                 Say "$program.exe runs, so it is now $program.exe.old, which keeps running; the next install deletes it once nothing runs it"

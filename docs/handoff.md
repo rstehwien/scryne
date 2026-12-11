@@ -31,8 +31,9 @@ screens are run-encoded, and projects, roots, launch profiles, attention, Git
 reads and search are daemon services. Idle daemons persist, terminals have short control
 leases, exit metadata outlives bounded history, and unknown operations/input
 cannot be blindly replayed. Editing uses conditional daemon saves, hash-first
-reconnect, local two-second recovery and bounded isolated previews; the client
-editing and preview parts are not implemented yet.
+reconnect, local two-second recovery and bounded isolated previews. `scry
+tui` implements the client editing parts (specs 016 and 020); the previews
+beyond Markdown wait for [spec 023](../specs/023-previews-spec.md).
 
 ## Acceptance still open
 
@@ -48,10 +49,9 @@ marks each gap 013 closed, and those still waiting on developer evidence.
 runs the [TUI design](tui-design.md) against live daemons. Specs 016–021
 (file operations and draft recovery, visual design, navigator, arrangement,
 editing, protocol 0.3) are implemented, each with its scenarios in the
-[walkthrough](tui-walkthrough.md), and so is 022 (getting started) but for
-its Phase 13, which takes Scenario 17's findings. Next is the developer's
-hand testing on their own machines, then daily use, as listed in
-[TODO](../TODO.md). Client editing and previews follow
+[walkthrough](tui-walkthrough.md), and so is 022 (getting started), with
+Scenario 17. Next is the developer's hand testing on their own machines,
+then daily use, as listed in [TODO](../TODO.md). Editing and previews follow
 [client editing](client-editing.md).
 
 [TODO](../TODO.md) owns unfinished product work. Numbered specs and Git retain

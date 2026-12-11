@@ -810,10 +810,12 @@ pub fn use_profile(context: &Context, name: &str) -> Result<()> {
 /// the Git program it runs. It never starts a daemon.
 /// `scry version`: this program's version and protocol, then the
 /// daemon's, its Git, and `note` lines. Through the local route, or with
-/// no profile yet, a note names `scry daemon retire` when the `scryned`
-/// beside this program is newer than the running daemon and speaks its
-/// protocol, and names `retire` and `scry daemon stop` when the running
-/// daemon speaks another protocol. A remote route compares nothing.
+/// no profile yet, a note names `scry daemon retire --rev REV` when the
+/// `scryned` beside this program is newer than the running daemon and
+/// speaks its protocol, and names `retire` and `scry daemon stop` when the
+/// running daemon speaks another protocol, each as it runs, after the
+/// `scry daemon inspect` that shows the revision. A remote route compares
+/// nothing.
 pub async fn version(context: &Context) -> Result<()> {
     println!("scry\t{}\tprotocol {VERSION}", env!("CARGO_PKG_VERSION"));
     let mut notes = Vec::new();
@@ -905,8 +907,9 @@ fn newer_installed(installed: &str, protocol: Version, running: &str, speaks: Ve
     let newer = protocol == speaks && release(installed)? > release(running)?;
     newer.then(|| {
         format!(
-            "scryned {installed} is installed and the running daemon is {running}: `scry daemon retire` lets the \
-             daemon exit once its sessions end, and the next start runs {installed}"
+            "scryned {installed} is installed and the running daemon is {running}: `scry daemon inspect` shows its \
+             revision, then `scry daemon retire --rev REV` lets it exit once its sessions end, and the next start \
+             runs {installed}"
         )
     })
 }
@@ -916,8 +919,9 @@ fn newer_installed(installed: &str, protocol: Version, running: &str, speaks: Ve
 fn other_protocol(server: Version) -> String {
     format!(
         "the running scryned speaks protocol {server} and this scry {VERSION}, so this scry cannot reach it: with a \
-         scry of protocol {server}, `scry daemon retire` lets it exit once its sessions end, or `scry daemon stop` \
-         ends them now"
+         scry of protocol {server}, `scry daemon inspect` shows its revision, then `scry daemon retire --rev REV` \
+         lets it exit once its sessions end, or `scry daemon stop --rev REV --session ID`, a --session for each \
+         running session `scry ls` lists, ends them now"
     )
 }
 
@@ -1083,14 +1087,17 @@ mod tests {
     fn a_newer_scryned_of_the_same_protocol_names_retire() {
         let v03 = Version { major: 0, minor: 3 };
         let note = newer_installed("0.3.9", v03, "0.3.0", v03).expect("newer");
-        assert!(note.contains("scryned 0.3.9 is installed") && note.contains("`scry daemon retire`"), "{note}");
+        assert!(
+            note.contains("scryned 0.3.9 is installed") && note.contains("`scry daemon retire --rev REV`"),
+            "{note}"
+        );
         assert_eq!(newer_installed("0.3.0", v03, "0.3.0", v03), None, "the same");
         assert_eq!(newer_installed("0.3.0", v03, "0.3.9", v03), None, "older");
         assert_eq!(newer_installed("0.4.0", Version { major: 0, minor: 4 }, "0.3.0", v03), None, "another protocol");
         assert_eq!(newer_installed("0.3.9", v03, "dev", v03), None, "not a release");
         let other = other_protocol(Version { major: 0, minor: 2 });
-        assert!(other.contains("protocol 0.2") && other.contains("`scry daemon retire`"), "{other}");
-        assert!(other.contains("`scry daemon stop`"), "{other}");
+        assert!(other.contains("protocol 0.2") && other.contains("`scry daemon retire --rev REV`"), "{other}");
+        assert!(other.contains("`scry daemon stop --rev REV --session ID`"), "{other}");
     }
 
     #[test]

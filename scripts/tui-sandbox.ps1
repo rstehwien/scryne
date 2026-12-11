@@ -51,20 +51,47 @@ $Dir = (Resolve-Path -LiteralPath $Dir).Path
 
 function Say([string]$Text) { Write-Host "tui-sandbox: $Text" }
 
+function Test-Scryned([string]$Id) {
+    $process = Get-Process -Id $Id -ErrorAction SilentlyContinue
+    return [bool]($process -and $process.ProcessName -eq 'scryned')
+}
+# Whether a daemon holds the workspace's writer lock: scryned locks the whole
+# file, so even its first byte cannot be locked here.
+function Test-Locked([string]$Name) {
+    $lock = Join-Path $Dir "$Name\state\scryned.lock"
+    if (-not (Test-Path -LiteralPath $lock)) { return $false }
+    try { $stream = [IO.File]::Open($lock, 'Open', 'ReadWrite', 'ReadWrite') } catch { return $true }
+    try {
+        $stream.Lock(0, 1)
+        $stream.Unlock(0, 1)
+        return $false
+    } catch { return $true } finally { $stream.Dispose() }
+}
+# The daemon serving one sandbox workspace: by its PID file, else, while a
+# daemon holds the workspace's lock, the newest running scryned its log
+# names, since a daemon `scry tui` or Reconnect started has no PID file.
 function Get-SandboxPid([string]$Name) {
     $file = Join-Path $Dir "$Name\pid"
-    if (Test-Path -LiteralPath $file) { return (Get-Content -LiteralPath $file -Raw).Trim() }
+    if (Test-Path -LiteralPath $file) {
+        $id = (Get-Content -LiteralPath $file -Raw).Trim()
+        if ($id -and (Test-Scryned $id)) { return $id }
+    }
+    $log = Join-Path $Dir "$Name\state\scryned.log"
+    if (-not (Test-Path -LiteralPath $log) -or -not (Test-Locked $Name)) { return $null }
+    $logged = @(Select-String -LiteralPath $log -Pattern ' scryned\[(\d+)\]: ' |
+        ForEach-Object { $_.Matches[0].Groups[1].Value })
+    [array]::Reverse($logged)
+    foreach ($id in ($logged | Select-Object -Unique)) {
+        if (Test-Scryned $id) { return $id }
+    }
     return $null
 }
 function Test-Running([string]$Name) {
-    $id = Get-SandboxPid $Name
-    if (-not $id) { return $false }
-    $process = Get-Process -Id $id -ErrorAction SilentlyContinue
-    return [bool]($process -and $process.ProcessName -eq 'scryned')
+    return [bool](Get-SandboxPid $Name)
 }
 function Stop-Daemon([string]$Name) {
-    if (Test-Running $Name) {
-        $id = Get-SandboxPid $Name
+    $id = Get-SandboxPid $Name
+    if ($id) {
         Stop-Process -Id $id -Force
         Wait-Process -Id $id -Timeout 5 -ErrorAction SilentlyContinue
         Say "stopped $Name ($id)"
@@ -111,7 +138,12 @@ function Get-Descriptor([string]$Name) {
 }
 
 function Start-Daemon([string]$Name) {
-    if (Test-Running $Name) { return }
+    $running = Get-SandboxPid $Name
+    if ($running) {
+        # Kept in its PID file, as one this script started is.
+        Set-Content -LiteralPath (Join-Path $Dir "$Name\pid") -Value $running
+        return
+    }
     Use-Daemon $Name
     $descriptor = Join-Path $Dir "$Name\state\run\endpoint.json"
     Remove-Item -LiteralPath $descriptor -Force -ErrorAction SilentlyContinue
@@ -287,7 +319,9 @@ if ($NoTui) {
     Write-Host "  `$env:SCRYNED_TEST_TRASH_DIR = '$env:SCRYNED_TEST_TRASH_DIR'"
     Write-Host "  `$env:SCRYNED_BIN = '$scryned'; & '$scry' tui"
     Write-Host ''
-    Write-Host "Stop one daemon with ``$PSCommandPath -Stop -Only beta``, both with ``-Stop``."
+    # The hints stop this sandbox's daemons: with the -Dir it was given.
+    $stopWith = if ($PSBoundParameters.ContainsKey('Dir')) { "$PSCommandPath -Dir '$Dir' -Stop" } else { "$PSCommandPath -Stop" }
+    Write-Host "Stop one daemon with ``$stopWith -Only beta``, both with ``$stopWith``."
     if ($Empty) {
         $beta = Get-Descriptor 'beta'
         Write-Host ''

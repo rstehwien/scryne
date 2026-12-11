@@ -1383,7 +1383,7 @@ impl Cmd {
                     Help,
                     's',
                     Needs::Nothing,
-                    "Labeled dialogs for what this prototype does not do; nothing is written",
+                    "Labeled dialogs for what Scry does not do yet; nothing is written",
                 )
             },
         }

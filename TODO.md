@@ -15,8 +15,14 @@ history.
 | [013 scryned](specs/013-scryned-plan.md) | Phases 01–13 and 15 complete. Phase 14's developer runs are paused (see [Paused](#paused-platform-acceptance)); 013 stays open until they are recorded |
 | [014 TUI prototype](specs/014-tui-prototype-plan.md) | Closed 2026-12-06 |
 | [015 groundwork](specs/015-groundwork-spec.md) | Implemented with its final-review phase; CI green on all six jobs |
-| [016 file operations](specs/016-file-operations-spec.md) | Spec and [plan](specs/016-file-operations-plan.md) written; the plan awaits approval |
-| 017–023 | Drafted 2026-12-08 with questions 01 each; see below |
+| [016 file operations](specs/016-file-operations-plan.md) | Phases 01–06 complete (2026-12-09); Phase 07 is the developer's |
+| [017 visual design](specs/017-visual-design-plan.md) | Phases 01–14 and 16 complete (2026-12-10); Phase 15 deferred by the developer until the daily driver is ready |
+| [018 navigator](specs/018-navigator-plan.md) | Phases 01–11 and 13 complete (2026-12-10); Phase 12 deferred by the developer until the daily driver is ready |
+| [019 arrangement](specs/019-arrangement-plan.md) | Phases 01–10 complete (2026-12-11); Phase 11 deferred by the developer until the daily driver is ready |
+| [020 editing](specs/020-editing-plan.md) | Phases 01–12 complete (2026-12-11); Phase 13 deferred by the developer until the daily driver is ready |
+| [021 protocol 0.3](specs/021-protocol-next-plan.md) | Phases 01–15 complete (2026-12-11); Phase 16 deferred by the developer until the daily driver is ready |
+| [022 getting started](specs/022-getting-started-plan.md) | Phases 01–13 complete (2026-12-11); Phase 14 deferred by the developer until the daily driver is ready |
+| [023 previews](specs/023-previews-spec.md) | Drafted 2026-12-08 with questions 01; see below |
 | GPUI desktop client | Not built since 013; protocol 0.1 and the client are in the commit tagged `gpui-protocol-0.1-final`. Its backlog is [frozen](#frozen-with-the-gpui-01-client) |
 
 ## Toward daily use of `scry`, in order
@@ -36,8 +42,9 @@ it), then `generate-plan` and `implement-spec`.
 1. [x] Close 014 (owner, 2026-12-06).
 2. [x] [015 groundwork](specs/015-groundwork-spec.md): one integration-test
    crate, `scry tui` end to end, review captures, the `App` split.
-3. [ ] [016 file operations](specs/016-file-operations-spec.md): approve the
-   [plan](specs/016-file-operations-plan.md), then implement Phases 01–06.
+3. [ ] [016 file operations](specs/016-file-operations-spec.md): Phases
+   01–06 of the [plan](specs/016-file-operations-plan.md) are done; Phase 07,
+   developer testing, waits.
    Its draft recovery is the store 020's scratches use (a record with no
    location), and its location browser is 020's Save as browser. Its Phase
    01 also takes 015's debt T2 (`live_cwd` skips a report that repeats the
@@ -78,9 +85,9 @@ it), then `generate-plan` and `implement-spec`.
    [03](specs/020-editing-questions-03.md) are folded;
    [questions 04](specs/020-editing-questions-04.md) (the clipboard route,
    Save as on a file with a draft, one Find in files tab per project) are
-   open, their recommendations the working draft. Phases 01–11 are done
-   (Scenario 15 of the [walkthrough](docs/tui-walkthrough.md)); Phase 12
-   takes the walkthrough's findings.
+   open, their recommendations the working draft. Phases 01–12 are done
+   (Scenario 15 of the [walkthrough](docs/tui-walkthrough.md), and its
+   findings fixed); Phase 13, developer testing, waits.
 8. [ ] [021 protocol 0.3](specs/021-protocol-next-spec.md)
    ([questions](specs/021-protocol-next-questions-01.md)): exact version,
    detected launch profiles, the Git program, `host.open`, resize admission,
@@ -106,9 +113,9 @@ it), then `generate-plan` and `implement-spec`.
    running daemon's version, Connect to this machine on a new machine, what
    the service runs, version numbers, replacing a running `.exe`, the
    notice on a narrow status line) are open, their recommendations the
-   working draft. Phases 01–12 are done (Scenario 17 of the
-   [walkthrough](docs/tui-walkthrough.md)); Phase 13 takes the
-   walkthrough's findings; Phase 14, developer testing, waits.
+   working draft. Phases 01–13 are done (Scenario 17 of the
+   [walkthrough](docs/tui-walkthrough.md), and its findings fixed); Phase
+   14, developer testing, waits.
 10. [ ] Hand testing, then daily use: the [By hand](docs/platform-testing.md#by-hand)
     rows, 016 Phase 07 and the By hand rows 017–022 add (022's are H21–H26:
     a real install and update, the login service after a reboot, the

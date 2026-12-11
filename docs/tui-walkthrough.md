@@ -738,8 +738,8 @@ draft-a-spec-then-hand-it-to-an-agent flow, with no outside editor.
 
 ## 7. Scripted scenarios
 
-Spec area: Editing and saving 4. **Scripted: these are not live.** The
-protocol and prototype do not do these yet, so each is a labeled walk-through
+Spec area: Editing and saving 4. **Scripted: these are not live.** Scry
+and its protocol do not do these yet, so each is a labeled walk-through
 that writes nothing. (Save as and scratches are live since spec 020:
 Scenarios 15.7 and 15.8.)
 
@@ -751,8 +751,8 @@ Scenarios 15.7 and 15.8.)
 3. Follow every branch, including Cancel and Esc.
 
 **Expected:**
-- Each dialog is titled `Scripted scenario · …` and starts with `Scripted: this
-  protocol and prototype do not do this yet. Nothing here writes a file.`
+- Each dialog is titled `Scripted scenario · …` and starts with `Scripted:
+  Scry and its protocol do not do this yet. Nothing here writes a file.`
 - Each path ends by saying nothing was written. `git status` in
   `work/alpha/atlas` and the files in `client/` are unchanged.
 
@@ -2771,14 +2771,17 @@ Continues from 17.1, in the same terminal.
 **Expected:**
 - Step 1: the script prints `scryned 0.3.9 (protocol 0.3, build dev)` and
   ends with `install: scryned 0.3.9 is installed and the running daemon is
-  0.3.0: `scry daemon retire` lets the daemon exit once its sessions end,
-  and the next start runs 0.3.9`. Alpha keeps running. `scry version`
+  0.3.0: `scry daemon inspect` shows its revision, then `scry daemon retire
+  --rev REV` lets it exit once its sessions end, and the next start runs
+  0.3.9`. Alpha keeps running. `scry version`
   prints `scry 0.1.0  protocol 0.3`, the `scryned` and `git` lines for
   alpha, and the same sentence after `note`.
 - Step 2: the script ends with `install: the running scryned speaks
   protocol 0.2 and this scry 0.3, so this scry cannot reach it: with a scry
-  of protocol 0.2, `scry daemon retire` lets it exit once its sessions end,
-  or `scry daemon stop` ends them now`. `scry version` prints `scryned
+  of protocol 0.2, `scry daemon inspect` shows its revision, then `scry
+  daemon retire --rev REV` lets it exit once its sessions end, or `scry
+  daemon stop --rev REV --session ID`, a --session for each running session
+  `scry ls` lists, ends them now`. `scry version` prints `scryned
   unreachable: this scry speaks protocol 0.3 and the daemon protocol 0.2: …`
   and the same `note`.
 - The next `--reset` starts alpha at protocol 0.3 again.
@@ -2852,14 +2855,11 @@ Linux and macOS.
   route such as beta's; `tests/getting_started.rs` checks that.)
   The Glyph check draws a picture of colour bands below the glyph rows
   (`Does a picture show at the left? Images use half blocks.`, `› Shows
-  Does not show`). The status line reads `Keys this terminal cannot send:
-  Ctrl+Shift+P (Command palette: F1 or Ctrl+P), Ctrl+Shift+Z (Redo:
-  Ctrl+Y), Ctrl+Shift+F (…`, cut at the window's width (Phase 13 shortens
-  it).
+  Does not show`). The status line reads, whole, `This terminal cannot
+  send Ctrl+Shift+P/Z/F or Shift+Enter · see About`.
 - Step 4: `Inline images off: About's Turn on brings them back`. After ↓,
-  `Started scryned on this machine`. (Phase 13: today that line is lost
-  behind the image notice; without the image question, it shows once the
-  Glyph check closes.)
+  `Started scryned on this machine`, which waited behind the Glyph check.
+  Without the image question it shows once the Glyph check closes.
 - Step 5: About's `Keyboard: no kitty keyboard protocol. Keys this terminal
   cannot send:`, a line per key with its alternative, `Ghostty, kitty,
   WezTerm and iTerm2 send them.`, then `Images: off` and `[ Turn on images
@@ -2873,27 +2873,27 @@ Continues from 17.4, with alpha's daemon the one `scry` started.
 
 1. `SCRY_TEST_KEYBOARD=missing scry`. Quit (Ctrl+Q).
 2. `TERM_PROGRAM=Apple_Terminal SCRY_TEST_KEYBOARD=missing scry`.
-3. From another terminal, with the sandbox's environment:
-   `scry daemon inspect`, then `scry daemon stop --rev` with the revision
-   it printed. Wait ten seconds.
+3. From another terminal: `scripts/tui-sandbox.sh --stop alpha`. Wait ten
+   seconds.
 4. Reconnect workspace (Ctrl+K p r) on alpha's band, then press ↓. Quit
    (Ctrl+Q), and `grep told app/target/tui-sandbox/client/tui-state.toml`.
-5. Stop both daemons: `scry daemon inspect` and `scry daemon stop --rev …`
-   for alpha, which `scry` started, then `scripts/tui-sandbox.sh --stop beta`.
+5. `scripts/tui-sandbox.sh --stop`.
 
 **Expected:**
 - Step 1: no Glyph check and no keyboard notice: both were answered for
   this terminal program. The status line says only where input goes.
 - Step 2: the keyboard notice again: it is kept per terminal program,
   `TERM_PROGRAM`, or `TERM` where that is unset.
-- Step 3: `stopped …`. Alpha's band reads `local ◌ stale ⊘`, `no local
+- Step 3: `tui-sandbox: stopped alpha (PID)`: the script finds the
+  daemon `scry` started, which has no PID file of the script's, by its
+  log. Alpha's band reads `local ◌ stale ⊘`, `no local
   daemon is running · retry in N s`, and stays so through every retry: only
   the first attempt and Reconnect start the daemon, so a stop is not undone.
 - Step 4: the band connects. The keyboard notice stays until a key, then
   `Started scryned on this machine`, which waited behind it. The file lists the terminal programs told, the one 17.4 ran in and
   `Apple_Terminal`.
-- Step 5: `scripts/tui-sandbox.sh --stop` does not stop a daemon `scry`
-  started (Phase 13), hence `scry daemon stop`.
+- Step 5: `stopped alpha` and `stopped beta`: alpha's daemon, which
+  Reconnect started, found by its log.
 
 ### 17.6 Detect profiles
 
@@ -2964,9 +2964,8 @@ the sandbox's daemons: alpha as this machine's and beta as a remote one.
    workspace (Ctrl+K p r) on `local`. Select the shell's row and Resume
    agent or shell (Ctrl+K a u).
 9. Quit (Ctrl+K f q). `ls app/target/tui-sandbox/client`.
-10. Stop alpha, which Reconnect started: `scry daemon inspect`, `scry ls`,
-    and `scry daemon stop --rev REV --session ID` with the running shell's
-    ID. Then `scripts/tui-sandbox.sh --stop beta`.
+10. `scripts/tui-sandbox.sh --stop`: it stops alpha, which Reconnect
+    started, as well as beta.
 
 **Expected:**
 - Step 2: the navigator opens on `No workspaces.` with Add workspace… and
@@ -2984,15 +2983,15 @@ the sandbox's daemons: alpha as this machine's and beta as a remote one.
   · checked against the file once connected`.
 - Step 6: `desk` and beta's workspace ID; `ls` prints nothing (beta runs no
   session). `scry login` makes the new profile current, so `scry use local`
-  goes back. The running `scry` shows no `desk` band until it starts again
-  (Phase 13 for the guide); then `desk` (`wss ●`) lists no project, beside
-  `local`.
+  goes back, as the guide says. The running `scry` shows no `desk` band
+  until it starts again, as the guide says too; then `desk` (`wss ●`) lists
+  no project, beside `local`.
 - Step 7: `desk` reads `wss ◌ stale ⊘`, `cannot reach wss://…: Connection
   refused … · retry in N s`; once beta runs again, `●` by itself, at the
   next retry. `local` is untouched.
 - Step 8: `local` reads `no local daemon is running · retry in N s`.
-  Reconnect starts alpha (`Started scryned on this machine`; Phase 13: an
-  open tab's `Shell · atlas: No such session` replaces it at once). The
+  Reconnect starts alpha (`Started scryned on this machine`; the open
+  tab's `Shell · atlas: No such session` waits for the next key). The
   shell reads `○ lost`, under a SHELLS group once Resume adds the new one:
   `Resumed Shell`. The project, its folders and the draft are kept.
 - Step 9: `profiles.json`, `tui.toml`, `tui-state.toml`, `recovery`,

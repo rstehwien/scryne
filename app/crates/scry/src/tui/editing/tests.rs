@@ -664,7 +664,7 @@ fn scripted_dialogs_are_labeled_and_never_produce_an_effect() {
     for scenario in Scenario::ALL {
         // The first choice each time, to the end, then Enter closes it.
         app.open_overlay(Overlay::Scripted(Box::new(Script::new(scenario))));
-        assert!(draw(&mut app).contains("Scripted: this protocol and prototype do not do this yet"));
+        assert!(draw(&mut app).contains("Scripted: Scry and its protocol do not do this yet"));
         let mut steps = 0;
         while let Some(Overlay::Scripted(script)) = app.overlay() {
             let (choice, _) = script.choices()[0];

@@ -53,9 +53,12 @@ fn unsent() -> [String; 4] {
 }
 
 /// The notice for a terminal without the protocol, shown once per terminal
-/// program; About keeps it.
+/// program: the keys alone, so it fits the status line's text at 120
+/// columns, 71 cells beside the Layout button and the keycaps (022
+/// questions 03, 9). About and Keyboard shortcuts keep each key's
+/// alternative and the recommended terminals.
 pub fn notice() -> String {
-    format!("Keys this terminal cannot send: {}. {RECOMMENDED} send them; About keeps this.", unsent().join(", "))
+    "This terminal cannot send Ctrl+Shift+P/Z/F or Shift+Enter · see About".to_string()
 }
 
 /// About's Keyboard line; on `Missing`, the notice's text below it, a
@@ -114,8 +117,9 @@ mod tests {
     }
 
     #[test]
-    fn the_notice_names_each_key_with_its_alternative_from_the_bindings() {
-        let notice = notice();
+    fn the_notice_names_the_keys_and_about_their_alternatives_from_the_bindings() {
+        assert_eq!(notice(), "This terminal cannot send Ctrl+Shift+P/Z/F or Shift+Enter · see About");
+        let about = about_lines(Keyboard::Missing, false).join("\n");
         for named in [
             "Ctrl+Shift+P (Command palette: F1 or Ctrl+P)",
             "Ctrl+Shift+Z (Redo: Ctrl+Y)",
@@ -123,7 +127,7 @@ mod tests {
             "Shift+Enter (previous match: the find bar's back arrow)",
             "Ghostty, kitty, WezTerm and iTerm2",
         ] {
-            assert!(notice.contains(named), "{named}: {notice}");
+            assert!(about.contains(named), "{named}: {about}");
         }
     }
 

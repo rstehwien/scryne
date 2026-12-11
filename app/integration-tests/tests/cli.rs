@@ -138,7 +138,7 @@ fn version_names_retire_when_a_newer_scryned_is_installed() {
     let notes: Vec<&str> = said.lines().filter(|line| line.starts_with("note\t")).collect();
     assert_eq!(notes.len(), 1, "{}", out(&version));
     assert!(notes[0].contains("scryned 0.3.9 is installed and the running daemon is 0.3.0"), "{}", notes[0]);
-    assert!(notes[0].contains("`scry daemon retire`") && !notes[0].contains("stop"), "{}", notes[0]);
+    assert!(notes[0].contains("`scry daemon retire --rev REV`") && !notes[0].contains("stop"), "{}", notes[0]);
 
     let same = world.scry_with(&["version"], "", &[("SCRYNED_BIN", built.as_os_str())]);
     assert_eq!(code(&same), 0, "{}", err(&same));
@@ -175,7 +175,40 @@ fn version_names_retire_and_stop_when_the_daemon_speaks_another_protocol() {
     assert!(said.contains("scryned\tunreachable: this scry speaks protocol 0.3 and the daemon protocol 0.2"), "{said}");
     let note = said.lines().find(|line| line.starts_with("note\t")).unwrap_or_else(|| panic!("no note: {said}"));
     assert!(note.contains("the running scryned speaks protocol 0.2 and this scry 0.3"), "{note}");
-    assert!(note.contains("`scry daemon retire`") && note.contains("`scry daemon stop`"), "{note}");
+    assert!(note.contains("`scry daemon retire --rev REV`") && note.contains("`scry daemon stop --rev REV"), "{note}");
+}
+
+/// The `scry` command lines a `note` line of `said` names in backquotes.
+fn noted_commands(said: &str) -> Vec<String> {
+    let notes = said.lines().filter(|line| line.starts_with("note\t"));
+    let quoted = notes.flat_map(|note| note.split('`').skip(1).step_by(2).map(str::to_string).collect::<Vec<_>>());
+    quoted.filter(|quoted| quoted.starts_with("scry ")).collect()
+}
+
+/// 022 Phase 13, from walkthrough 17.2: every `scry` command a `scry
+/// version` note names, for an older daemon and for one of another
+/// protocol, runs as written: `scry daemon retire` and `stop` with the
+/// `--rev` they require, after the `scry daemon inspect` that shows it.
+#[test]
+fn the_commands_version_notes_name_parse_as_written() {
+    let mut world = World::new();
+    let daemon = serve(&world, settings());
+    assert_eq!(code(&world.scry(&["login"], &format!("{}\n", world.mint()))), 0);
+    let built = scryned();
+    let newer = [("SCRYNED_BIN", built.as_os_str()), ("SCRYNED_TEST_VERSION", std::ffi::OsStr::new("0.3.9"))];
+    let older = out(&world.scry_with(&["version"], "", &newer));
+    drop(daemon);
+    world.paths.test_version = Some(scryne_protocol::types::Version { major: 0, minor: 2 });
+    let _other = serve(&world, settings());
+    let other = out(&world.scry_with(&["version"], "", &[("SCRYNED_BIN", built.as_os_str())]));
+    for said in [older, other] {
+        let commands = noted_commands(&said);
+        assert!(commands.iter().any(|command| command.starts_with("scry daemon retire")), "{said}");
+        for command in commands {
+            let args: Vec<&str> = command.split_whitespace().skip(1).collect();
+            assert_eq!(scry::cli::parses(&args), Ok(()), "{command}");
+        }
+    }
 }
 
 #[test]
