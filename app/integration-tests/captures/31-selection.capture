@@ -1,0 +1,46 @@
+# Selections (020 Phase 10): a mouse selection over two lines of README.md
+# in Source, in Preview (its rendered text, the cursor at the drag's end)
+# and in Diff; a shell's output selected on its live screen, the status
+# line saying Ctrl+C copies; the shell's history view opened by Scroll
+# history, its cursor on the bottom line shown; and a selection dragged
+# there.
+themes tokyo-night catppuccin-latte terminal
+size 140 36
+click "atlas"
+key Right
+# Its one folder's files are at the top of Files.
+wait "· README.md"
+click "README.md"
+key Enter
+wait "A fixture repository for the Scry TUI"
+key Ctrl+K e s
+wait " 1 # Atlas"
+drag "fixture repository" to "Every file here" +10,0
+drop
+capture source
+key Ctrl+K e p
+wait "Following file"
+drag "fixture repository" to "fixture repository" +12,1
+drop
+capture preview
+key Ctrl+K g d
+wait "@@ -1,41 +1,43 @@"
+drag "@@ -1,41 +1,43 @@" +2,2 to "@@ -1,41 +1,43 @@" +24,4
+drop
+capture diff
+click "atlas"
+key Ctrl+K a t
+wait "control free"
+type "echo selected in a terminal"
+key Enter
+wait "control yours"
+drag "echo selected" to "echo selected" +18,1
+drop
+wait "selected: Ctrl+C copies"
+capture terminal
+key Ctrl+K a h
+wait "History view"
+capture history
+drag "echo selected" +5,0 to "echo selected" +14,1
+drop
+capture history-selection

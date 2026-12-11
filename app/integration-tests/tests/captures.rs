@@ -50,6 +50,11 @@ scripts! {
     context_menus => "28-context-menus",
     layout_button_menu_and_maximize => "29-layout",
     tab_overflow_and_tab_commands => "30-tab-overflow",
+    selections_and_the_history_cursor => "31-selection",
+    find_bar_replace_and_line_numbers => "32-find",
+    find_in_files_dialog_and_results => "33-find-in-files",
+    scratch_tabs_and_the_scratch_group => "34-scratches",
+    save_as_location_browser_and_conflict => "35-save-as",
 }
 
 #[test]
@@ -64,9 +69,9 @@ const THEMES: [&str; 3] = ["tokyo-night", "catppuccin-latte", "terminal"];
 /// A widget state and the script and capture that show it.
 type Shown = (&'static str, &'static str, &'static str);
 
-/// Each widget of spec 017's Values table, then each row of spec 018's and
-/// spec 019's, by its name there, with each of its states and the script and capture
-/// that show it.
+/// Each widget of spec 017's Values table, then each row of spec 018's,
+/// spec 019's and spec 020's, by its name there, with each of its states
+/// and the script and capture that show it.
 const WIDGETS: &[(&str, &[Shown])] = &[
     (
         "Panel",
@@ -272,6 +277,41 @@ const WIDGETS: &[(&str, &[Shown])] = &[
         "Maximized group",
         &[("restore mark", "29-layout", "maximized"), ("restore mark hover", "29-layout", "restore-hover")],
     ),
+    (
+        "Selection",
+        &[
+            ("in Source", "31-selection", "source"),
+            ("in Preview", "31-selection", "preview"),
+            ("in Diff", "31-selection", "diff"),
+            ("on a terminal's screen", "31-selection", "terminal"),
+            ("in a terminal's history view", "31-selection", "history-selection"),
+        ],
+    ),
+    ("History view cursor", &[("on the bottom line shown", "31-selection", "history")]),
+    (
+        "Find bar",
+        &[
+            ("query, toggles, count and arrows", "32-find", "find"),
+            ("with Replace", "32-find", "replace"),
+            ("an invalid expression", "32-find", "invalid"),
+            ("in Preview, Replace unavailable", "32-find", "preview"),
+        ],
+    ),
+    (
+        "Line numbers",
+        &[("on", "32-find", "find"), ("current", "32-find", "replace"), ("off", "32-find", "numbers-off")],
+    ),
+    ("Find in files results", &[("headers and hits", "33-find-in-files", "results")]),
+    ("Scratch tab", &[("italic", "34-scratches", "scratches")]),
+    ("Scratch group", &[("rows", "34-scratches", "scratches"), ("a hidden scratch listed", "34-scratches", "hidden")]),
+    (
+        "Location browser",
+        &[
+            ("workspace step", "35-save-as", "workspaces"),
+            ("folder step", "35-save-as", "folder"),
+            ("name step", "35-save-as", "name"),
+        ],
+    ),
 ];
 
 /// What spec 018's acceptance 6 asks review captures to show, the navigator
@@ -372,6 +412,45 @@ const ARRANGEMENT: &[(&str, &[Shown])] = &[
     ("New agent and New shell", &[("no profile: how to add one", "19-overlays", "add-a-profile")]),
 ];
 
+/// What spec 020's acceptance 4 asks review captures to show, a selection
+/// in each view, the history view's cursor, the find bar with Replace,
+/// line numbers, Find in files results, a scratch tab with the Scratch
+/// group and the location browser; and the pickers, menus and dialogs 020
+/// adds, each with the script and capture that show it.
+const EDITING: &[(&str, &[Shown])] = &[
+    (
+        "A selection in each view",
+        &[
+            ("Source", "31-selection", "source"),
+            ("Preview", "31-selection", "preview"),
+            ("Diff", "31-selection", "diff"),
+            ("a terminal's screen", "31-selection", "terminal"),
+            ("a terminal's history view", "31-selection", "history-selection"),
+        ],
+    ),
+    ("The history view's cursor", &[("shown", "31-selection", "history")]),
+    ("The find bar", &[("with Replace", "32-find", "replace"), ("in Preview", "32-find", "preview")]),
+    ("Line numbers", &[("on", "32-find", "find"), ("off", "32-find", "numbers-off")]),
+    ("Go to line and language", &[("Go to line…", "32-find", "go-to-line"), ("Set language…", "32-find", "languages")]),
+    ("Find in files", &[("the dialog", "33-find-in-files", "dialog"), ("results", "33-find-in-files", "results")]),
+    (
+        "Scratches",
+        &[
+            ("a scratch tab with the Scratch group", "34-scratches", "scratches"),
+            ("a Scratch row's menu", "34-scratches", "scratch-menu"),
+            ("Discard scratch…", "34-scratches", "discard"),
+        ],
+    ),
+    (
+        "Save as",
+        &[
+            ("the location browser", "35-save-as", "folder"),
+            ("its name step", "35-save-as", "name"),
+            ("a name in use: Replace or Another name…", "35-save-as", "conflict"),
+        ],
+    ),
+];
+
 /// States no screen draws today, so no capture can show them, with why;
 /// unit tests cover each.
 const NOT_DRAWN: &[(&str, &str, &str)] = &[
@@ -420,7 +499,8 @@ fn every_widget_state_has_review_captures_in_three_themes() {
     let mut tables = values_table("017-visual-design-spec.md", "| Element");
     tables.extend(values_table("018-navigator-spec.md", "| Row"));
     tables.extend(values_table("019-arrangement-spec.md", "| Element"));
-    assert_eq!(tables, widgets, "each row of 017's, 018's and 019's Values tables is mapped to its captures");
+    tables.extend(values_table("020-editing-spec.md", "| Element"));
+    assert_eq!(tables, widgets, "each row of 017's to 020's Values tables is mapped to its captures");
     let missing = uncovered(WIDGETS);
     for (widget, state, _) in NOT_DRAWN {
         assert!(widgets.contains(widget), "{widget} is a Values-table widget");
@@ -445,6 +525,16 @@ fn the_navigators_workspaces_filters_empty_states_and_dialogs_have_review_captur
 #[test]
 fn context_menus_the_layout_button_tab_overflow_and_a_maximized_group_have_review_captures() {
     let missing = uncovered(ARRANGEMENT);
+    assert!(missing.is_empty(), "{}", missing.join("\n"));
+}
+
+/// Spec 020 acceptance 4: review captures show a selection in each view,
+/// the history view's cursor, the find bar with Replace, line numbers, Find
+/// in files results, a scratch tab with the Scratch group and the location
+/// browser, in three themes; so do 020's pickers, menus and dialogs.
+#[test]
+fn selections_the_find_bar_line_numbers_find_in_files_scratches_and_save_as_have_review_captures() {
+    let missing = uncovered(EDITING);
     assert!(missing.is_empty(), "{}", missing.join("\n"));
 }
 

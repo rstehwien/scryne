@@ -720,10 +720,15 @@ impl App {
         bar.put(buf, &close, style, Some(Part::Close));
         if replacing && rect.height > 1 {
             (bar.x, bar.y) = (rect.x, rect.y + 1);
-            bar.put(buf, "   Replace ", styles.of(Role::TextMuted), None);
+            let label = "   Replace ";
+            bar.put(buf, label, styles.of(Role::TextMuted), None);
             let with = replacement.unwrap_or_default();
             let typed = typing && field == Field::Replacement;
-            bar.field(buf, &with, room, typed, (styles.of(Role::Input), Part::Replacement));
+            // The field gives way, down to 8 cells, so both buttons fit.
+            let buttons = 4 + chrome::button_width("Replace") + chrome::button_width("Replace all");
+            let label = u16::try_from(super::glyphs::width(label)).unwrap_or(u16::MAX);
+            let fits = rect.width.saturating_sub(label.saturating_add(buttons)).max(8);
+            bar.field(buf, &with, room.min(fits), typed, (styles.of(Role::Input), Part::Replacement));
             for (part, name) in [(Part::Replace, "Replace"), (Part::ReplaceAll, "Replace all")] {
                 bar.put(buf, "  ", styles.of(Role::Text), None);
                 let width = chrome::button_width(name);

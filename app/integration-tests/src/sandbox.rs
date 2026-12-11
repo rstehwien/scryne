@@ -215,6 +215,26 @@ impl Sandbox {
         std::fs::create_dir_all(&self.alpha.client).unwrap();
         std::fs::write(&path, text).unwrap();
     }
+
+    /// Appends `line` to alpha's client `tui.toml`, which `scry tui` reads
+    /// when it starts, on a line of its own after the file's others.
+    pub fn append_setting(&self, line: &str) {
+        let path = self.alpha.client.join("tui.toml");
+        let text = appended(&std::fs::read_to_string(&path).unwrap_or_default(), line);
+        std::fs::create_dir_all(&self.alpha.client).unwrap();
+        std::fs::write(&path, text).unwrap();
+    }
+}
+
+/// `text` with `line` after its last line, ending in a line break.
+pub fn appended(text: &str, line: &str) -> String {
+    let mut text = text.to_string();
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text.push_str(line);
+    text.push('\n');
+    text
 }
 
 impl Sandbox {

@@ -1,0 +1,31 @@
+# Scratches (020 Phase 08): two scratches made with New scratch in atlas,
+# the second's tab italic and focused; atlas's Scratch group under its
+# sessions and before Files, each row its name then its first line muted;
+# the first closed, hidden and still listed; a Scratch row's menu with
+# Discard scratch…; and its question naming the scratch and its lines.
+themes tokyo-night catppuccin-latte terminal
+size 140 36
+click "atlas"
+key Right
+wait "FILES"
+key Ctrl+N
+wait "Scratch-1 in atlas: no file"
+type "Meeting notes"
+key Enter
+type "Ask about the release date."
+key Ctrl+N
+wait "Scratch-2 in atlas: no file"
+type "Ideas for later"
+wait "Scratch-2  Ideas for later"
+capture scratches
+click "Scratch-1 ×"
+key Ctrl+W
+hover "Agents is empty."
+wait "· Scratch-2 ×"
+capture hidden
+right-click "Scratch-1  Meeting notes"
+wait "Discard scratch…"
+capture scratch-menu
+click "Discard scratch…"
+wait "Scratch-1 in atlas has 2 lines."
+capture discard

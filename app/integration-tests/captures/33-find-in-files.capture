@@ -1,0 +1,16 @@
+# Find in files (020 Phase 07): the dialog over atlas, its query, `Aa`,
+# `.*`, include and exclude fields and scope; then atlas's results tab,
+# one header row per file and `line: text` rows with each match on
+# search.match, its status line counting them; a result row hovered.
+themes tokyo-night catppuccin-latte terminal
+size 140 36
+click "atlas"
+key Right
+wait "FILES"
+key Ctrl+K s p
+wait "Project atlas's folders, in workspace alpha"
+type "route"
+capture dialog
+key Enter
+wait "results in"
+capture results

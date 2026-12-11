@@ -1,0 +1,56 @@
+# Find and replace in a document (020 Phases 05 and 06): the find bar
+# over README.md's Source, its query matched and counted, with line
+# numbers in the gutter; the bar with Replace's second row; an invalid
+# regular expression saying why; find in Preview, Replace drawn
+# unavailable; Go to line… from the palette's `:`; Set language… from the
+# language chip; and, after a restart with `[documents] line-numbers =
+# false`, Source with no gutter.
+themes tokyo-night catppuccin-latte terminal
+size 172 40
+click "atlas"
+key Right
+# Its one folder's files are at the top of Files.
+wait "· README.md"
+click "README.md"
+key Enter
+wait "A fixture repository for the Scry TUI"
+key Ctrl+K e s
+wait " 1 # Atlas"
+key Ctrl+F
+type "fixture"
+wait " of 2"
+capture find
+key Ctrl+K s r
+wait "Replace all"
+type "sample"
+capture replace
+key Tab Alt+r
+type "("
+wait "Invalid"
+capture invalid
+key Backspace Alt+r Alt+a
+wait "Replaced 2 matches"
+key Esc
+key Ctrl+K e p
+key Ctrl+F
+type "sample"
+wait " of 2"
+capture preview
+key Esc
+key Ctrl+K e s
+key Ctrl+P :
+type "12"
+wait "Go to line"
+capture go-to-line
+key Enter
+click "Markdown"
+wait "Auto detect"
+capture languages
+key Esc
+setting "[documents]"
+setting "line-numbers = false"
+restart "sample repository"
+wait "restored from the last run"
+key Ctrl+K e s
+wait "# Atlas"
+capture numbers-off

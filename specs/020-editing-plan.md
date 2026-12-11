@@ -1153,14 +1153,14 @@ recovery record goes with the document; nothing changes until then).
 Goal: captures show 020's widgets in three themes, and the coverage test maps 020's Values rows.
 
 ### Tasks
-- [ ] Scripts `31-selection` (Source, Preview, Diff, a terminal's
+- [x] Scripts `31-selection` (Source, Preview, Diff, a terminal's
       selection, the history cursor), `32-find` (the find bar with Replace,
       line numbers on and off), `33-find-in-files`, `34-scratches` (a
       scratch tab and the Scratch group), `35-save-as` (the location
       browser's name step); each in `tests/captures.rs`.
-- [ ] `WIDGETS` gains 020's eight Values rows; the coverage test reads
+- [x] `WIDGETS` gains 020's eight Values rows; the coverage test reads
       020's table too.
-- [ ] Fix differences from the mockup in 020's elements.
+- [x] Fix differences from the mockup in 020's elements.
 
 ### Acceptance criteria
 - Spec acceptance 4 as the coverage test.
@@ -1173,6 +1173,84 @@ Goal: captures show 020's widgets in three themes, and the coverage test maps 02
 
 ### Notes
 - `SCRYNE_CAPTURES` per `captures/README.md`.
+
+### Evidence
+
+Implemented 2026-12-11 (implement-spec, Phase 10 subagent). Drafts used:
+questions 04, 2 (Save as's captures show the browser and the conflict
+dialog as Phase 09 built them) and 3 (one Find in files tab for atlas).
+
+- Captures added, each in tokyo-night, catppuccin-latte and terminal and
+  checked for RGB under 16 colours and `NO_COLOR`:
+  `31-selection` (`source`, `preview`, `diff`, `terminal`, `history`,
+  `history-selection`: a drag in each view, a shell's live screen with
+  "selected: Ctrl+C copies", the history view's cursor on the bottom
+  line shown, a drag there); `32-find` at 172 × 40 (`find`, `replace`,
+  `invalid`, `preview`, `go-to-line`, `languages`, and `numbers-off`
+  after a restart with `[documents] line-numbers = false`);
+  `33-find-in-files` (`dialog`, `results`); `34-scratches`
+  (`scratches`: two italic scratch tabs and the Scratch group; `hidden`;
+  `scratch-menu`; `discard`); `35-save-as` (`folder`, `workspaces`,
+  `name`, `conflict`: New file's and Save as's shared dialog).
+- Modules changed: `integration-tests/src/capture.rs` (`Step::Setting`,
+  a `setting "LINE"` step appending to the client's `tui.toml` for the
+  next `restart` to read; a script with a setting and no later restart
+  is refused); `integration-tests/src/sandbox.rs` (`append_setting`,
+  `appended`); `captures/README.md` (the step);
+  `integration-tests/tests/captures.rs` (the five scripts; `WIDGETS`
+  gains Selection, History view cursor, Find bar, Line numbers (020's
+  row: on, current, off), Find in files results, Scratch tab, Scratch
+  group and Location browser; the coverage test reads 020's Values
+  table; `EDITING` maps spec acceptance 4 and 020's pickers, menus and
+  dialogs); `tui/find.rs` (Replace's field gives way, down to 8 cells,
+  so Replace and Replace all both fit its row); `tui/screen.rs` (the
+  status line's input destination says "find bar: Enter next ·
+  Shift+Enter previous · Tab next field · Esc closes" while typing goes
+  to the bar).
+- Tests added: `capture::tests::a_setting_is_appended_for_a_later_restart_to_read`;
+  `editing::tests::a_narrow_find_bar_keeps_replace_all_beside_a_shorter_replacement`
+  and `the_status_line_says_typing_goes_to_the_find_bar` (both red before
+  their fix); `tests/captures.rs` `selections_and_the_history_cursor`,
+  `find_bar_replace_and_line_numbers`, `find_in_files_dialog_and_results`,
+  `scratch_tabs_and_the_scratch_group`,
+  `save_as_location_browser_and_conflict` and
+  `selections_the_find_bar_line_numbers_find_in_files_scratches_and_save_as_have_review_captures`
+  (spec acceptance 4). `every_widget_state_has_review_captures_in_three_themes`
+  now reads 020's table. No existing test's expected text changed.
+- Test count: 1067 before, 1076 after (`cargo test --workspace
+  --no-fail-fast`, all pass).
+- Checks: `cargo fmt --check` pass; `cargo clippy --workspace
+  --all-targets -D warnings` pass; `cargo test --workspace` pass; wasm32
+  builds of `scryne-protocol` and `scryne-client` pass; Windows clippy and
+  Windows build pass; `cargo audit` pass (11 allowed warnings only);
+  `cargo deny check licenses` pass.
+- Compared with the mockup (020's elements only): the mockup draws none
+  of 020's elements but Source's gutter, which matches in characters and
+  roles; its two cells between number and text and its change-bar
+  column stay as 017 Phase 13 and questions 01, 13 left them. Each
+  element was checked against 020's Values instead: the selection on
+  `selection` in every view; the history cursor one cell on `cursor`;
+  the find bar on `surface.raised` with its fields on `input`, `Aa` and
+  `.*` as buttons, matches on `search.match`; the gutter on `gutter`
+  with the current line on `line.current`; result headers bold
+  (`title`), hits with the match on `search.match`; scratch tabs italic;
+  Scratch rows the name in `text`, the first line in `text.muted`; the
+  location browser on `surface.raised`, the path so far above its list,
+  the name on `input`. Two differences, fixed: at the default 120–140
+  columns Documents is too narrow for Replace's row, which dropped
+  Replace all; and the status line said "type to edit" while typing
+  went to the find bar.
+- Deviations: `32-find` runs at 172 × 40, since at 140 columns the
+  presentation row has no room for the language chip it clicks. Save
+  as's dialog shows the sandbox's temporary paths, as the status line
+  of other captures does. The harness has no Shift keys, so every
+  selection is made by dragging.
+- Findings for Phase 11 (not changed here): the find bar's query field
+  shrinks to make room for a long "Invalid: …" label, so its row and
+  Replace's no longer line up; a terminal selection that runs on to the
+  next row highlights the first row's blank cells to the view's edge.
+- Developer observations added to Phase 13: none (its captures item
+  covers these scripts).
 
 ## Phase 11 - Walkthrough and docs
 
@@ -1210,6 +1288,9 @@ that are 020's own; tasks are filled in when Phase 11 reports.
 Goal: editing, scratches and Find in files behave as the walkthrough describes.
 
 ### Tasks
+- [ ] A long "Invalid: …" label keeps the find bar's two rows aligned.
+- [ ] A terminal selection that continues onto the next row does not
+      highlight the first row's blank cells to the view's edge.
 - [ ] Save as's pending save is written into the draft's recovery record
       (016 Draft recovery 1: a record keeps any pending save).
 - [ ] Rename workspace does not count hidden scratches as open documents.

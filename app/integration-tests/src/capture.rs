@@ -140,6 +140,9 @@ pub enum Step {
     /// Once a draft holding the text is in the recovery store, `scry tui`
     /// is killed as a crash would and started again at the size it had.
     Restart(String),
+    /// A line appended to the sandbox client's `tui.toml`, which `scry tui`
+    /// reads at its next start, after a later [`Step::Restart`].
+    Setting(String),
     /// Beta's daemon stops, so what `scry tui` shows of it goes stale.
     StopBeta,
     Capture(String),
@@ -240,6 +243,11 @@ pub fn parse(name: &str, source: &str) -> Result<Script, String> {
     }
     if script.captures().next().is_none() {
         return Err(format!("{name}: no capture"));
+    }
+    let last_setting = script.steps.iter().rposition(|step| matches!(step, Step::Setting(_)));
+    let last_restart = script.steps.iter().rposition(|step| matches!(step, Step::Restart(_)));
+    if last_setting.is_some_and(|setting| last_restart.is_none_or(|restart| restart < setting)) {
+        return Err(format!("{name}: a setting is read at the next restart, and none follows it"));
     }
     if script.setup.empty {
         let alone = |step: &Step| matches!(step, Step::StopBeta | Step::Restart(_));
@@ -353,6 +361,7 @@ fn step(word: &str, rest: &str, held: &mut bool, script: &Script) -> Result<Step
         "type" => Ok(Step::Type(only_text(rest)?)),
         "wait" => Ok(Step::Wait(only_text(rest)?)),
         "restart" => Ok(Step::Restart(only_text(rest)?)),
+        "setting" => Ok(Step::Setting(only_text(rest)?)),
         "stop" if rest != "beta" => Err(format!("stop beta: only beta's daemon stops, not {rest:?}")),
         "stop" if script.steps.contains(&Step::StopBeta) => Err("beta is already stopped".into()),
         "stop" => Ok(Step::StopBeta),
@@ -577,6 +586,7 @@ pub fn run(script: &Script, variant: &Variant) -> Vec<Taken> {
                 tty.pointer(Pointer::Release(Button::Left), held.take().expect("the parser checks a drag is held"));
             }
             Step::Wait(text) => drop(tty.wait_for(text)),
+            Step::Setting(line) => sandbox.append_setting(line),
             Step::Restart(text) => {
                 sandbox.wait_for_draft(text);
                 sandbox.crash(&tty);
@@ -830,6 +840,30 @@ capture start
         );
         let plain = parse("plain", "capture start").unwrap();
         assert_eq!((&plain.setup, plain.glyphs()), (&Setup::default(), GLYPHS));
+    }
+
+    #[test]
+    fn a_setting_is_appended_for_a_later_restart_to_read() {
+        let source = "key Enter\nsetting \"[documents]\"\nsetting \"line-numbers = false\"\nrestart \"x\"\ncapture off";
+        let script = parse("32-find", source).unwrap();
+        assert_eq!(
+            script.steps,
+            [
+                Step::Keys(vec![Key::Enter]),
+                Step::Setting("[documents]".into()),
+                Step::Setting("line-numbers = false".into()),
+                Step::Restart("x".into()),
+                Step::Capture("off".into()),
+            ]
+        );
+        let unread = "bad: a setting is read at the next restart, and none follows it";
+        assert_eq!(parse("bad", "setting \"a = 1\"\ncapture start").unwrap_err(), unread);
+        assert_eq!(parse("bad", "restart \"x\"\nsetting \"a = 1\"\ncapture start").unwrap_err(), unread);
+        assert_eq!(parse("bad", "setting a\ncapture start").unwrap_err(), "bad line 1: text goes in double quotes: a");
+        // After `write_theme`'s file, which may not end its last line.
+        let written = crate::sandbox::appended("theme = \"terminal\"\n[documents]", "line-numbers = false");
+        assert_eq!(written, "theme = \"terminal\"\n[documents]\nline-numbers = false\n");
+        assert_eq!(crate::sandbox::appended("", "[documents]"), "[documents]\n");
     }
 
     fn env(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {

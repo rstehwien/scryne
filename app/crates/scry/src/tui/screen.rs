@@ -661,9 +661,12 @@ impl App {
             }
             Some(resource @ Resource::File { workspace, path }) => {
                 let presentation = self.presentation_of(resource);
-                let editable =
-                    self.documents().get(&(workspace.clone(), path.clone())).is_some_and(|doc| doc.editable().is_ok());
-                let keys = if !editable {
+                let doc = self.documents().get(&(workspace.clone(), path.clone()));
+                let editable = doc.is_some_and(|doc| doc.editable().is_ok());
+                let finding = doc.and_then(|doc| doc.find.as_ref()).is_some_and(|find| find.active);
+                let keys = if finding {
+                    "find bar: Enter next · Shift+Enter previous · Tab next field · Esc closes"
+                } else if !editable {
                     "↑↓ PgUp PgDn scroll"
                 } else if super::editing::shows_source(presentation, path) {
                     "type to edit · Ctrl+S saves · Ctrl+Z undoes"

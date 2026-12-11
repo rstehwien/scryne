@@ -1,0 +1,39 @@
+# Save as and the location browser (020 Phase 09): README.md's Save as…
+# opening at its folder (atlas's own), the ✓ row selected; stepped back to the
+# workspaces; on again to the folder and the name step, prefilled with
+# the file's name; and, with CHANGELOG.md typed, the conflict dialog
+# offering another name or Replace.
+themes tokyo-night catppuccin-latte terminal
+size 140 36
+click "atlas"
+key Right
+# Its one folder's files are at the top of Files.
+wait "· README.md"
+click "README.md"
+key Enter
+wait "A fixture repository for the Scry TUI"
+key Ctrl+K f S
+wait "✓ Save here:"
+capture folder
+key Left
+wait "‹ Projects of alpha"
+key Left
+wait "To: alpha › choose a project"
+key Left
+wait "To: choose a workspace"
+capture workspaces
+key Enter
+wait "To: alpha › choose a project"
+key Enter
+wait "To: alpha › atlas › choose a folder"
+key Enter
+wait "✓ Save here:"
+key Enter
+wait "Name: README.md▏"
+capture name
+key Backspace Backspace Backspace Backspace Backspace Backspace Backspace Backspace Backspace
+type "CHANGELOG.md"
+wait "Name: CHANGELOG.md▏"
+key Enter
+wait "Replace"
+capture conflict

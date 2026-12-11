@@ -1221,6 +1221,53 @@ fn the_find_bars_controls_answer_the_mouse() {
     assert_eq!(text_of_find(&app), "alpha x\nBeta gamma x\ndelta\n", "nothing pasted into the text");
 }
 
+/// Find and replace 3 in a narrow Documents group (020 Phase 10, from the
+/// `32-find` captures): the replacement field gives way so Replace and
+/// Replace all both fit its row.
+#[test]
+fn a_narrow_find_bar_keeps_replace_all_beside_a_shorter_replacement() {
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+    let mut app = find_app();
+    ctrl(&mut app, KeyCode::Char('f'));
+    typed(&mut app, "beta");
+    let at = |app: &mut App, part: crate::tui::find::Part| {
+        let mut terminal = Terminal::new(TestBackend::new(140, 36)).unwrap();
+        terminal.draw(|frame| app.render(frame)).unwrap();
+        let drawn = terminal.backend().buffer().clone();
+        let rect = app
+            .hits()
+            .iter()
+            .rev()
+            .find_map(|(rect, hit)| matches!(hit, Hit::Find { part: of, .. } if *of == part).then_some(*rect));
+        (rect, crate::tui::app::text(&drawn).join("\n"))
+    };
+    let (query, _) = at(&mut app, crate::tui::find::Part::Query);
+    let query = query.expect("the query field");
+    assert!(query.right() < 100, "Documents is the narrow middle group at 140 columns: {query:?}");
+    ctrl(&mut app, KeyCode::Char('h'));
+    let (all, shown) = at(&mut app, crate::tui::find::Part::ReplaceAll);
+    assert!(shown.contains("[ Replace ]") && shown.contains("[ Replace all ]"), "{shown}");
+    let (field, _) = at(&mut app, crate::tui::find::Part::Replacement);
+    let (all, field) = (all.unwrap(), field.unwrap());
+    assert!(field.width >= 8 && field.width < query.width, "{field:?} gave way beside {query:?}");
+    assert!(all.x > field.right(), "Replace all after the field: {all:?}");
+}
+
+/// The status line's input destination says typing goes to the find bar
+/// while it does (020 Phase 10, from the `32-find` captures), and to the
+/// text again once the bar closes.
+#[test]
+fn the_status_line_says_typing_goes_to_the_find_bar() {
+    let mut app = find_app();
+    ctrl(&mut app, KeyCode::Char('f'));
+    let shown = draw(&mut app);
+    assert!(shown.contains("Input → document find.txt · atlas · alpha (find bar: Enter next"), "{shown}");
+    press(&mut app, KeyCode::Esc);
+    let shown = draw(&mut app);
+    assert!(shown.contains("(type to edit · Ctrl+S saves") && !shown.contains("find bar:"), "{shown}");
+}
+
 /// 020 Phase 06, Indentation 1 and 2: Enter keeps the line's indentation;
 /// Tab and Shift+Tab indent and outdent selected lines by one level in
 /// the file's own style (tabs, two spaces, else four), each one undo step.

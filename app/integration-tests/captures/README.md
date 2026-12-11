@@ -57,6 +57,7 @@ hyphens.
 | `drop` | The held button released where the drag ended |
 | `wait "TEXT"` | Waits up to 30 s for the text anywhere on the screen |
 | `restart "TEXT"` | Waits up to 30 s for a draft holding the text in the recovery store, kills `scry tui` as a crash would, and starts it again at its size once both workspaces show |
+| `setting "LINE"` | Appends the line to the sandbox client's `tui.toml` (`[documents]`, then `line-numbers = false`), which `scry tui` reads at its next start; a `restart` must follow |
 | `stop beta` | Stops beta's daemon, so what `scry tui` shows of beta goes stale; once per script |
 | `capture NAME` | Waits for the screen to stay the same for 0.3 s (at most 5 s) and captures it as `NAME`: lowercase letters, digits and hyphens, once per script |
 
