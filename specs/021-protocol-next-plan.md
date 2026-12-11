@@ -940,10 +940,10 @@ Linux desktop, the file manager's selection and a daemon started at login).
 Goal: a resize is admitted only from a free terminal or the current holder, and `scry tui` resizes only for deliberate acts.
 
 ### Tasks
-- [ ] `scryne-protocol`: `Resize.expected_generation` becomes
+- [x] `scryne-protocol`: `Resize.expected_generation` becomes
       `Option<U64>` (required, nullable), and `SizeResult` gains
       `control`.
-- [ ] `terminals/session.rs` `resize` works on the daemon's clock:
+- [x] `terminals/session.rs` `resize` works on the daemon's clock:
   - Expire the lease first. Validate readiness and dimensions before
     acquiring.
   - `null` acquires only a free terminal: generation plus one, this
@@ -953,14 +953,14 @@ Goal: a resize is admitted only from a free terminal or the current holder, and 
     is unchanged.
   - An accepted resize renews the five-second lease. A repeated
     operation returns its stored outcome without renewing it.
-- [ ] `tui/attachments.rs` `Command::Resize` sends `null` when not
+- [x] `tui/attachments.rs` `Command::Resize` sends `null` when not
       holding, and takes the returned control.
-- [ ] `scry tui` `terminal.rs` drops `desired`, and `app/keys.rs` stops
+- [x] `scry tui` `terminal.rs` drops `desired`, and `app/keys.rs` stops
       sending a refused resize with the next keys. A refusal shows `Sized
       by another client · Take control` in the status line and is not
       retried. Attach, reconnect, focus, server size events and hidden
       layout send no resize.
-- [ ] Docs: Input, control and leases; `scryned-protocol-next.md` loses
+- [x] Docs: Input, control and leases; `scryned-protocol-next.md` loses
       Deliberate resize admission; `docs/tui-design.md` gets the refused
       resize rule.
 
@@ -991,6 +991,84 @@ Goal: a resize is admitted only from a free terminal or the current holder, and 
 
 ### Notes
 - Passive views already pad and scroll the canonical screen.
+
+### Evidence
+
+Modules changed:
+- `scryne-protocol` `methods.rs`: `Resize.expected_generation` is
+  `Option<U64>` (required, nullable); `SizeResult` gains `control`.
+- `scryned` `terminals/session.rs`: `resize` expires the lease, checks
+  the attachment is ready, the session live, a `null` caller
+  synchronized, and the size within `terminalStateBytes`, then admits
+  `null` only on a free terminal and a generation only from its holder;
+  anything else is `conflict` with `details.control`. The size is applied
+  before the lease changes, so a failed apply acquires nothing; an
+  accepted resize sets the lease to five seconds after admission and
+  replies `{size, control}`. `terminals/calls.rs` returns that reply.
+  Deduplication is the operation store's, so a repeat renews nothing.
+- `scry` `tui/attachments.rs`: `Command::Input` loses `fit`, `Attached`
+  loses `fit`, `flush` only sends input; `resize` sends `null` unless the
+  row says this connection holds control, reads the refusal's control
+  (`resized`, `Resized`), and while the same resize is in progress tries
+  once more with `null` when that control is free (or with its
+  generation when it is this connection's); another holder gives
+  `Term::Occupied`. `tui/link.rs` (the `flush` call).
+- `scry` `tui/terminal.rs`: `Term.desired` and its panel status text
+  gone. `tui/app/keys.rs` `send_input` sends keys only.
+  `tui/app/connection.rs`: `REFUSED_RESIZE`, `Sized by another client ·
+  Take control`, is the notice for `Occupied`; `fit` no longer clears a
+  kept size. `tui/screen.rs` help text; `terminal.rs` (`scry attach`) a
+  comment.
+- Docs: `scryned-protocol.md` `terminal.resize` row, Input, control and
+  leases, a new Resize admission and passive views section, the
+  takeover exchange's refusal shown as the failed operation the daemon
+  returns (with `details.control`), and a `null` resize exchange the
+  golden test decodes; `scryned-protocol-next.md` loses Deliberate
+  resize admission and its four acceptance bullets; `tui-design.md` the
+  refused resize rule.
+
+Tests added:
+- `scryne-protocol`
+  `resize_takes_a_required_nullable_generation_and_returns_size_and_control`.
+- `scryned/tests/terminals.rs` (paused clock):
+  `a_null_resize_acquires_a_free_terminal_and_is_refused_on_an_occupied_one`,
+  `the_holder_renews_its_lease_by_resizing_and_an_old_generation_is_refused_after_takeover`,
+  `after_expiry_a_null_resize_acquires_and_a_repeated_operation_does_not_renew`,
+  `a_resize_before_the_attachment_is_ready_acquires_nothing`.
+- `tui/app/tests.rs`: `fit_and_a_refused_resize_kept_until_typing_here`
+  replaced by `a_refused_resize_shows_the_note_and_typing_sends_no_resize`.
+- `tests/tui.rs`
+  `an_agent_started_here_is_answered_in_its_terminal_and_a_second_client_never_resizes`
+  extended: the watcher attaches, reports focus, reconnects on a new
+  connection (focus reported again) and follows the first client's
+  fit; it sends no resize, the daemon's size and control row stay as
+  before each step, and after the fit control is still the first
+  client's (or lapsed by one generation).
+
+Test count: 1151 before, 1156 after (`cargo test --workspace`, Linux).
+
+Expected text changed, each because the behaviour changed:
+- `tui/app/tests.rs` `input` returns the bytes only (`Command::Input`
+  has no `fit`), so its 14 `[(bytes, None)]` expectations became
+  `[bytes]` and the empty ones `NO_INPUT`.
+- The refused-resize notice: `Sized by another client · Take control`.
+
+Checks: `cargo fmt --check` pass; `cargo clippy` (pedantic, `-D
+warnings`) pass; `cargo test --workspace` pass (1156); wasm32
+`scryne-protocol` pass; wasm32 `scryne-client` pass; Windows clippy
+pass; Windows build pass; `cargo audit` pass (8 allowed warnings);
+`cargo deny check licenses` pass.
+
+Drafts used: none.
+
+Deviations:
+- A `null` resize from a connection that has not synchronized its state
+  is refused `invalidState`, as input from one is refused `notReady`.
+- `scry attach` still takes a free terminal with `terminal.takeControl`
+  and a size; only `scry tui` changed.
+- The capture of the note is Phase 13's `40-resize`.
+
+Developer observations added to Phase 16: none.
 
 ## Phase 08 - Folder completion anywhere on the host
 

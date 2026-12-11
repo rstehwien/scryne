@@ -6,7 +6,7 @@
 //!
 //! Nothing here resizes or takes control by itself: [`Command::Resize`] and
 //! [`Command::TakeControl`] come only from a deliberate user action, and a
-//! deferred fit rides on input the user typed.
+//! refused resize is never retried.
 
 use std::collections::BTreeMap;
 
@@ -18,7 +18,7 @@ use scryne_protocol::events::DaemonEvent;
 use scryne_protocol::frame::Frame;
 use scryne_protocol::methods::{Accepted, Attachment, ScrollbackRows};
 use scryne_protocol::rpc::{ErrorKind, RpcError};
-use scryne_protocol::types::{Id, Location, Operation, OperationState, Size, U64, Version};
+use scryne_protocol::types::{Control as ProtocolControl, Id, Location, Operation, OperationState, Size, U64, Version};
 use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -58,15 +58,13 @@ pub enum Command {
     /// Show a session: attach, or attach again over a broken screen.
     Attach(Id),
     Detach(Id),
-    /// Bytes typed or pasted. `fit`: a refused resize to make once this
-    /// connection holds control, which the input acquires.
+    /// Bytes typed or pasted.
     Input {
         session: Id,
         bytes: Vec<u8>,
-        fit: Option<Size>,
     },
-    /// A deliberate resize: as holder, or taking free control with it.
-    /// Another client's control refuses it.
+    /// A deliberate resize: as holder, or acquiring a free terminal with
+    /// it (`expectedGeneration: null`). Another client's control refuses it.
     Resize {
         session: Id,
         size: Size,
@@ -136,8 +134,6 @@ struct Attached {
     consumed: u64,
     credited: u64,
     input: Input,
-    /// A resize to make once this connection holds control.
-    fit: Option<Size>,
 }
 
 /// Every attachment of one connection, by session.
@@ -216,6 +212,42 @@ pub(super) async fn mutate(
     })
 }
 
+/// How a `terminal.resize` ended.
+enum Resized {
+    Done,
+    /// Refused for control, which the daemon returned as it stands.
+    Held(ProtocolControl),
+    Failed(String),
+}
+
+/// Sends a `terminal.resize` and reads a refusal's control.
+async fn resized(session: &mut Session, mut params: Value) -> Result<Resized, Ended> {
+    params["operationId"] = json!(scryned::server::new_id());
+    params["deadlineMs"] = json!(10_000);
+    let operation = match call(session, "terminal.resize", params).await? {
+        Err(error) if may_have_run(&error) => {
+            return Ok(Resized::Failed(format!("{}; the outcome is unknown", error.message)));
+        }
+        Err(error) => return Ok(Resized::Failed(error.message)),
+        Ok(value) => match serde_json::from_value::<Accepted>(value) {
+            Ok(Accepted { operation }) => operation,
+            Err(error) => return Ok(Resized::Failed(format!("an unreadable reply: {error}"))),
+        },
+    };
+    let held = operation
+        .error
+        .as_ref()
+        .and_then(|error| error.data.as_ref())
+        .filter(|data| data.kind == ErrorKind::Conflict)
+        .and_then(|data| data.details.as_ref()?.get("control").cloned())
+        .and_then(|control| serde_json::from_value::<ProtocolControl>(control).ok());
+    Ok(match (settled(&operation), held) {
+        (Ok(_), _) => Resized::Done,
+        (Err(_), Some(control)) => Resized::Held(control),
+        (Err(why), None) => Resized::Failed(why),
+    })
+}
+
 /// A finished operation's value, or why it has none.
 fn settled(operation: &Operation) -> Result<Option<Value>, String> {
     match operation.state {
@@ -283,13 +315,10 @@ impl Terminals {
                     self.focused = None;
                 }
             }
-            Command::Input { session: id, bytes, fit } => match self.attached.get_mut(&id) {
+            Command::Input { session: id, bytes } => match self.attached.get_mut(&id) {
                 Some(attached) => {
                     if let Some(notice) = attached.input.push(&bytes) {
                         out.term(&id, Term::Notice(notice_text(&notice)))?;
-                    }
-                    if fit.is_some() {
-                        attached.fit = fit;
                     }
                 }
                 None => out.term(&id, Term::Notice("not attached; nothing was sent".into()))?,
@@ -407,7 +436,6 @@ impl Terminals {
                 consumed: 0,
                 credited: 0,
                 input,
-                fit: None,
             },
         );
         Ok(())
@@ -593,44 +621,23 @@ impl Terminals {
         Ok(())
     }
 
-    /// Sends typed input within credit, and makes a deferred fit once this
-    /// connection holds control.
-    pub async fn flush(&mut self, out: &Reporter<'_>, session: &mut Session, view: &View) -> Result<(), Ended> {
-        let connection = session.initialized().connection_id.clone();
-        let ids: Vec<Id> = self.attached.keys().cloned().collect();
-        for id in ids {
-            let Some(attached) = self.attached.get_mut(&id) else { continue };
+    /// Sends typed input within credit.
+    pub async fn flush(&mut self, session: &mut Session) -> Result<(), Ended> {
+        for attached in self.attached.values_mut() {
             for InputFrame { offset, bytes } in attached.input.frames() {
                 let frame = Frame { stream: attached.attachment.input.stream, offset, last: false, payload: &bytes };
                 session.send_frame(frame.encode()).await.map_err(|lost| Ended::Lost(describe(&lost)))?;
-            }
-            let Some(size) = attached.fit else { continue };
-            let row = view.get("session", &id);
-            match terminal::control(row, Some(&connection)) {
-                Control::Mine => {
-                    attached.fit = None;
-                    let generation = row.and_then(terminal::generation).unwrap_or_default();
-                    let params = json!({"attachmentId": attached.attachment.attachment_id,
-                        "expectedGeneration": U64(generation), "size": size});
-                    if let Err(why) = mutate(session, "terminal.resize", params).await? {
-                        out.term(
-                            &id,
-                            Term::ResizeFailed(format!("resizing to {}×{} failed: {why}", size.cols, size.rows)),
-                        )?;
-                    }
-                }
-                Control::Other => {
-                    attached.fit = None;
-                    out.term(&id, Term::Occupied(size))?;
-                }
-                Control::Free | Control::Unknown => {}
             }
         }
         Ok(())
     }
 
-    /// A deliberate resize: as holder, or with free control taken; another
-    /// client's control is reported, never taken.
+    /// A deliberate resize: as holder with its generation, or with `null`
+    /// to acquire a free terminal. When the daemon refuses it, the control
+    /// it returns decides once more, while this resize is in progress: a
+    /// lease that lapsed meanwhile is acquired with `null`. Another
+    /// client's control is reported, never taken, and the resize is not
+    /// kept for later.
     async fn resize(
         &mut self,
         out: &Reporter<'_>,
@@ -646,19 +653,27 @@ impl Terminals {
             return Ok(());
         }
         let connection = session.initialized().connection_id.clone();
-        let method = match terminal::control(Some(row), Some(&connection)) {
-            Control::Free => "terminal.takeControl",
-            Control::Mine => "terminal.resize",
-            Control::Other => return out.term(id, Term::Occupied(size)),
-            Control::Unknown => return out.term(id, Term::ResizeFailed("its control is unknown".into())),
+        let attachment = attached.attachment.attachment_id.clone();
+        let mut expected = match terminal::control(Some(row), Some(&connection)) {
+            Control::Mine => terminal::generation(row),
+            Control::Free | Control::Other | Control::Unknown => None,
         };
-        let generation = terminal::generation(row).unwrap_or_default();
-        let params = json!({"attachmentId": attached.attachment.attachment_id,
-            "expectedGeneration": U64(generation), "size": size});
-        if let Err(why) = mutate(session, method, params).await? {
-            out.term(id, Term::ResizeFailed(format!("resizing to {}×{} failed: {why}", size.cols, size.rows)))?;
+        for attempt in 0..2 {
+            let params = json!({"attachmentId": attachment, "expectedGeneration": expected.map(U64), "size": size});
+            match resized(session, params).await? {
+                Resized::Done => return Ok(()),
+                Resized::Held(control) if attempt == 0 && control.holder.is_none() => expected = None,
+                Resized::Held(control) if attempt == 0 && control.holder.as_ref() == Some(&connection) => {
+                    expected = Some(control.generation.0);
+                }
+                Resized::Held(_) => break,
+                Resized::Failed(why) => {
+                    let failed = format!("resizing to {}×{} failed: {why}", size.cols, size.rows);
+                    return out.term(id, Term::ResizeFailed(failed));
+                }
+            }
         }
-        Ok(())
+        out.term(id, Term::Occupied(size))
     }
 
     /// Explicit Take control.

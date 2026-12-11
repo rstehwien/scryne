@@ -1281,7 +1281,10 @@ pub struct Resize {
     pub operation_id: Id,
     pub deadline_ms: Count,
     pub attachment_id: Id,
-    pub expected_generation: U64,
+    /// The generation this connection holds; `null` asks to acquire a
+    /// free terminal with the resize.
+    #[serde(deserialize_with = "nullable")]
+    pub expected_generation: Option<U64>,
     pub size: Size,
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "optional")]
     pub pixels: Option<Pixels>,
@@ -1290,6 +1293,8 @@ pub struct Resize {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SizeResult {
     pub size: Size,
+    /// Control as the resize left it.
+    pub control: Control,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -2064,6 +2069,27 @@ mod tests {
         let opened = json!({"operation":{"operationId":"o","method":"host.open","state":"succeeded",
             "disposition":"committed","acceptedAt":"2026-12-09T00:00:00.000Z","retainUntil":null,"value":{}}});
         assert!(round_trip_result("host.open", opened).is_ok());
+    }
+
+    #[test]
+    fn resize_takes_a_required_nullable_generation_and_returns_size_and_control() {
+        let size = json!({"cols":80,"rows":24});
+        let free = json!({"operationId":"o","deadlineMs":5,"attachmentId":"a1","expectedGeneration":null,"size":size});
+        let call = Call::decode("terminal.resize", object(free)).unwrap();
+        assert!(matches!(&call, Call::TerminalResize(Resize { expected_generation: None, .. })));
+        let held = json!({"operationId":"o","deadlineMs":5,"attachmentId":"a1","expectedGeneration":"7","size":size});
+        let call = Call::decode("terminal.resize", object(held)).unwrap();
+        assert!(matches!(&call, Call::TerminalResize(Resize { expected_generation: Some(U64(7)), .. })));
+        let missing = json!({"operationId":"o","deadlineMs":5,"attachmentId":"a1","size":size});
+        assert_eq!(Call::decode("terminal.resize", object(missing)).unwrap_err().code, -32602, "required");
+        let resized = json!({"operation":{"operationId":"o","method":"terminal.resize","state":"succeeded",
+            "disposition":"committed","acceptedAt":"2026-12-09T00:00:00.000Z","retainUntil":null,
+            "value":{"size":size,"control":{"generation":"8","holder":"c1","leaseRemainingMs":5000}}}});
+        assert!(round_trip_result("terminal.resize", resized).is_ok());
+        let bare = json!({"operation":{"operationId":"o","method":"terminal.resize","state":"succeeded",
+            "disposition":"committed","acceptedAt":"2026-12-09T00:00:00.000Z","retainUntil":null,
+            "value":{"size":size}}});
+        assert!(round_trip_result("terminal.resize", bare).is_err(), "control is part of the result");
     }
 
     #[test]

@@ -894,6 +894,167 @@ async fn resize_by_the_holder_replaces_checkpoints() {
     assert_eq!(row["value"]["size"], json!({"cols": 60, "rows": 10}));
 }
 
+// ----- resize admission (021 Phase 07) ---------------------------------------
+
+/// A deliberate resize of `attached` to `cols`×`rows`, as operation `id`
+/// when one is given: its operation, settled.
+async fn resize(client: &mut Client, attached: &str, generation: Value, size: (u32, u32), id: Option<&str>) -> Value {
+    let mut params = json!({"attachmentId": attached, "expectedGeneration": generation,
+        "size": {"cols": size.0, "rows": size.1}});
+    if let Some(id) = id {
+        params["operationId"] = json!(id);
+    }
+    client.operation("terminal.resize", params).await
+}
+
+/// The session row's control, read fresh.
+async fn control_of(client: &mut Client, session: &str) -> Value {
+    session_row(client, session).await["value"]["control"].clone()
+}
+
+/// The sizes the fake PTY was given.
+fn pty_sizes(daemon: &Daemon) -> Vec<(usize, usize)> {
+    daemon.fakes.last().sizes.lock().unwrap().iter().map(|size| (size.cols, size.rows)).collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_null_resize_acquires_a_free_terminal_and_is_refused_on_an_occupied_one() {
+    let daemon = daemon();
+    let mut a = connect(&daemon).await;
+    let mut b = connect(&daemon).await;
+    let cwd = a.location(&daemon).await;
+    let session = a.create(&cwd, &["fake-shell"]).await;
+    let at_a = a.attach(&session).await;
+    b.attach(&session).await;
+    let free = control_of(&mut a, &session).await;
+    assert_eq!(free["holder"], Value::Null, "{free}");
+
+    let resized = resize(&mut a, &at_a.id, Value::Null, (50, 8), None).await;
+    assert_eq!(resized["state"], "succeeded", "{resized}");
+    let control = &resized["value"]["control"];
+    assert!(control["holder"].is_string(), "{control}");
+    assert_eq!(control["generation"], "1");
+    assert_eq!(control["leaseRemainingMs"], 5000);
+    assert_eq!(resized["value"]["size"], json!({"cols": 50, "rows": 8}));
+    assert_eq!(pty_sizes(&daemon), [(50, 8)]);
+    assert_eq!(control_of(&mut a, &session).await, *control, "the row holds what the reply said");
+
+    // B's own attachment was replaced by the resize; on its new one, a
+    // null resize meets A's control and changes nothing.
+    b.event("event.terminalReset").await;
+    let at_b = b.attach(&session).await;
+    let refused = resize(&mut b, &at_b.id, Value::Null, (60, 10), None).await;
+    assert_eq!(refused["state"], "failed", "{refused}");
+    assert_eq!(refused["error"]["data"]["kind"], "conflict");
+    assert_eq!(refused["error"]["data"]["details"]["control"]["holder"], control["holder"]);
+    assert_eq!(pty_sizes(&daemon), [(50, 8)], "the size is unchanged");
+    let row = session_row(&mut b, &session).await;
+    assert_eq!(row["value"]["size"], json!({"cols": 50, "rows": 8}));
+    assert_eq!(row["value"]["control"]["holder"], control["holder"], "control is unchanged");
+    assert_eq!(row["value"]["control"]["generation"], "1");
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_holder_renews_its_lease_by_resizing_and_an_old_generation_is_refused_after_takeover() {
+    let daemon = daemon();
+    let mut a = connect(&daemon).await;
+    let mut b = connect(&daemon).await;
+    let cwd = a.location(&daemon).await;
+    let session = a.create(&cwd, &["fake-shell"]).await;
+    let at_a = a.attach(&session).await;
+    let acquired = resize(&mut a, &at_a.id, Value::Null, (50, 8), None).await;
+    let generation = acquired["value"]["control"]["generation"].clone();
+    a.event("event.terminalReset").await;
+
+    // Three seconds on, the holder's resize with its generation renews
+    // the lease: three more seconds on, past the first five, it still holds.
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let at_a = a.attach(&session).await;
+    let renewed = resize(&mut a, &at_a.id, generation.clone(), (52, 8), None).await;
+    assert_eq!(renewed["state"], "succeeded", "{renewed}");
+    assert_eq!(renewed["value"]["control"]["generation"], generation, "no new generation for the holder");
+    assert_eq!(renewed["value"]["control"]["leaseRemainingMs"], 5000);
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let held = control_of(&mut a, &session).await;
+    assert_eq!(held["generation"], generation, "{held}");
+    assert_eq!(held["holder"], acquired["value"]["control"]["holder"]);
+
+    // B takes control; A's resize with its old generation is refused.
+    a.event("event.terminalReset").await;
+    let at_a = a.attach(&session).await;
+    let at_b = b.attach(&session).await;
+    let taken =
+        b.mutate("terminal.takeControl", json!({"attachmentId": at_b.id, "expectedGeneration": generation})).await;
+    let stale = resize(&mut a, &at_a.id, generation, (70, 12), None).await;
+    assert_eq!(stale["state"], "failed", "{stale}");
+    assert_eq!(stale["error"]["data"]["kind"], "conflict");
+    assert_eq!(stale["error"]["data"]["details"]["control"]["generation"], taken["control"]["generation"]);
+    assert_eq!(pty_sizes(&daemon), [(50, 8), (52, 8)], "the old holder resized nothing");
+    let refused = resize(&mut a, &at_a.id, Value::Null, (70, 12), None).await;
+    assert_eq!(refused["error"]["data"]["kind"], "conflict", "nor does null take it from B");
+    assert_eq!(control_of(&mut a, &session).await["holder"], taken["control"]["holder"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn after_expiry_a_null_resize_acquires_and_a_repeated_operation_does_not_renew() {
+    let daemon = daemon();
+    let mut a = connect(&daemon).await;
+    let mut b = connect(&daemon).await;
+    let cwd = a.location(&daemon).await;
+    let session = a.create(&cwd, &["fake-shell"]).await;
+    let at_a = a.attach(&session).await;
+    let acquired = resize(&mut a, &at_a.id, Value::Null, (50, 8), None).await;
+    assert_eq!(acquired["value"]["control"]["generation"], "1");
+    a.event("event.terminalReset").await;
+
+    // A's lease lapses after five seconds; B's null resize then acquires.
+    tokio::time::sleep(Duration::from_millis(5100)).await;
+    let lapsed = control_of(&mut b, &session).await;
+    assert_eq!((lapsed["holder"].clone(), lapsed["generation"].clone()), (Value::Null, json!("2")), "{lapsed}");
+    let at_b = b.attach(&session).await;
+    let taken = resize(&mut b, &at_b.id, Value::Null, (60, 10), None).await;
+    assert_eq!(taken["state"], "succeeded", "{taken}");
+    assert_eq!(taken["value"]["control"]["generation"], "3");
+    let holder = taken["value"]["control"]["holder"].clone();
+    assert!(holder.is_string() && holder != acquired["value"]["control"]["holder"], "{taken}");
+
+    // One second on, B resizes as holder; three seconds after that the
+    // same operation again returns its stored outcome and renews nothing,
+    // so the lease still ends five seconds after the first.
+    b.event("event.terminalReset").await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let at_b = b.attach(&session).await;
+    let first = resize(&mut b, &at_b.id, json!("3"), (62, 10), Some("opRenew")).await;
+    assert_eq!(first["state"], "succeeded", "{first}");
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let again = resize(&mut b, &at_b.id, json!("3"), (62, 10), Some("opRenew")).await;
+    assert_eq!(again["value"], first["value"], "the stored outcome");
+    assert_eq!(pty_sizes(&daemon), [(50, 8), (60, 10), (62, 10)], "resized once");
+    tokio::time::sleep(Duration::from_millis(2100)).await;
+    let ended = control_of(&mut b, &session).await;
+    assert_eq!((ended["holder"].clone(), ended["generation"].clone()), (Value::Null, json!("4")), "{ended}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_resize_before_the_attachment_is_ready_acquires_nothing() {
+    let daemon = daemon();
+    let mut client = connect(&daemon).await;
+    let cwd = client.location(&daemon).await;
+    let session = client.create(&cwd, &["fake-shell"]).await;
+    let attachment = client.result("terminal.attach", json!({"sessionId": session, "credit": "16777216"})).await;
+    let id = attachment["attachmentId"].as_str().unwrap().to_string();
+    let refused = resize(&mut client, &id, Value::Null, (50, 8), None).await;
+    assert_eq!(refused["state"], "failed", "{refused}");
+    assert_eq!(refused["error"]["data"]["kind"], "invalidState");
+    let control = control_of(&mut client, &session).await;
+    assert_eq!((control["holder"].clone(), control["generation"].clone()), (Value::Null, json!("0")), "{control}");
+    assert!(pty_sizes(&daemon).is_empty(), "nothing resized");
+    // Ready, the same resize acquires.
+    let attached = client.ready(&attachment).await;
+    let resized = resize(&mut client, &attached.id, Value::Null, (50, 8), None).await;
+    assert_eq!(resized["value"]["control"]["generation"], "1", "{resized}");
+}
+
 #[tokio::test]
 async fn interrupted_checkpoints_leave_nothing_and_a_third_attach_completes() {
     let daemon = daemon();

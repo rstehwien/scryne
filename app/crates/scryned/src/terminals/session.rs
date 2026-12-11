@@ -11,7 +11,8 @@ use std::time::Duration;
 use alacritty_terminal::event::{Event, WindowSize};
 use alacritty_terminal::term::TermMode;
 use scryne_protocol::methods::{
-    AttachMode, AttachResume, Attachment, Release, Resize, ScrollbackParams, ScrollbackRows, TakeControl, TerminalReady,
+    AttachMode, AttachResume, Attachment, Release, Resize, ScrollbackParams, ScrollbackRows, SizeResult, TakeControl,
+    TerminalReady,
 };
 use scryne_protocol::rows::AttentionValue;
 use scryne_protocol::rpc::{ErrorKind, RpcError};
@@ -111,7 +112,7 @@ pub enum Msg {
     Resize {
         connection: Id,
         params: Resize,
-        reply: Reply<Size>,
+        reply: Reply<SizeResult>,
     },
     Release {
         connection: Id,
@@ -1134,12 +1135,47 @@ impl Session {
         Ok(now)
     }
 
-    fn resize(&mut self, connection: &Id, params: &Resize) -> Result<Size, RpcError> {
+    /// A deliberate resize, admitted on the daemon's clock: with `null`
+    /// only a free terminal, which this connection then holds; with a
+    /// generation only the holder's own. Readiness and the size are
+    /// checked before anything is acquired, and a refusal leaves both
+    /// size and control as they were. An accepted resize renews the lease.
+    fn resize(&mut self, connection: &Id, params: &Resize) -> Result<SizeResult, RpcError> {
         self.mine(connection, &params.attachment_id)?;
-        self.holds(connection, params.expected_generation.0)?;
+        let now = Instant::now();
+        if self.lease.expire(now) {
+            self.publish_control();
+        }
+        if !self.attachments[&params.attachment_id].ready {
+            return Err(invalid_state("The attachment is not ready"));
+        }
+        if self.live.as_ref().is_none_or(|live| live.exit.is_some()) {
+            return Err(invalid_state("The session has exited"));
+        }
+        // A free terminal goes only to a synchronized connection.
+        if params.expected_generation.is_none() && !self.synced(connection) {
+            return Err(invalid_state("The connection has not synchronized its state"));
+        }
+        let size = term::Size { cols: usize_of(params.size.cols), rows: usize_of(params.size.rows) };
+        history(&self.limits, size).ok_or_else(|| state_limit(&self.limits))?;
+        let acquire = match params.expected_generation {
+            None if self.lease.holder.is_none() => true,
+            Some(U64(expected))
+                if self.lease.holder.as_ref() == Some(connection) && self.lease.generation == expected =>
+            {
+                false
+            }
+            _ => return Err(conflict(&self.lease.control(now))),
+        };
         let pixels = params.pixels.as_ref().map(|pixels| (pixels.width, pixels.height));
         self.apply_size(params.size, pixels)?;
-        Ok(params.size)
+        self.lease.until = now + LEASE;
+        if acquire {
+            self.lease.generation += 1;
+            self.lease.holder = Some(connection.clone());
+            self.publish_control();
+        }
+        Ok(SizeResult { size: params.size, control: self.lease.control(now) })
     }
 
     fn apply_size(&mut self, size: Size, pixels: Option<(u32, u32)>) -> Result<(), RpcError> {

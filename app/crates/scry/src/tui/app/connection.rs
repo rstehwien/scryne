@@ -14,6 +14,10 @@ use crate::tui::model::{Link, Message, Term as TermEvent, Update, Workspace};
 use crate::tui::panels::{ProjectRef, Resource};
 use crate::tui::terminal::Attach;
 
+/// What a resize another client's control refused says. It is not
+/// retried: Take control, then Fit, sizes the terminal here.
+pub const REFUSED_RESIZE: &str = "Sized by another client · Take control";
+
 /// What only connection updates use.
 #[derive(Default)]
 pub(super) struct Syncing {
@@ -196,13 +200,9 @@ impl App {
                 }
                 term.floor = term.floor.max(base);
             }
-            TermEvent::Occupied(size) => {
+            TermEvent::Occupied(_) => {
                 term.asked = None;
-                term.desired = Some(size);
-                self.notice = Some(format!(
-                    "Another client has control, so the terminal stays its size; {}×{} applies when you type here, or Ctrl+K a c takes control",
-                    size.cols, size.rows
-                ));
+                self.notice = Some(REFUSED_RESIZE.into());
             }
             TermEvent::ResizeFailed(reason) => {
                 term.asked = None;
@@ -263,7 +263,6 @@ impl App {
             return None;
         }
         term.asked = Some(size);
-        term.desired = None;
         Some(Effect::Link(index, Command::Resize { session: id, size }))
     }
 

@@ -471,21 +471,15 @@ impl App {
         }
     }
 
-    /// Input for a session's program. A refused resize kept for it rides
-    /// along, to apply once this client holds control.
+    /// Input for a session's program. It sends no resize: a refused one
+    /// is never retried.
     pub fn send_input(&mut self, index: usize, workspace: &str, session: &str, bytes: Vec<u8>) -> Vec<Effect> {
-        let resource = Resource::Session { workspace: workspace.to_string(), session: session.to_string() };
-        let pane = self.pane_size(&resource);
         let Ok(id) = Id::new(session) else { return Vec::new() };
         let Some(term) = self.terms.get_mut(&(workspace.to_string(), session.to_string())) else { return Vec::new() };
         term.follow();
         // A key sent to the program ends the selection.
         term.selection = None;
-        let fit = term.desired.take().and(pane).filter(|pane| Some(*pane) != term.size());
-        if fit.is_some() {
-            term.asked = fit;
-        }
-        vec![Effect::Link(index, Command::Input { session: id, bytes, fit })]
+        vec![Effect::Link(index, Command::Input { session: id, bytes })]
     }
 
     /// Pasted text: the focused terminal's, as one paste; a picker's query.

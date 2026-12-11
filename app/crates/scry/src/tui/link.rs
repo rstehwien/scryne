@@ -425,7 +425,7 @@ async fn follow_terminals(
                     }
                 }
             }
-            terminals.flush(&out, session, view).await?;
+            terminals.flush(session).await?;
             if repositories {
                 refresh(worker, session, view, &mut read).await?;
             }

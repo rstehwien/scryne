@@ -534,8 +534,7 @@ enum Fit {
     Leave,
     /// This connection holds control and resizes.
     Resize,
-    /// Control is free: take it with the size, which is how a free
-    /// terminal is resized, as a resize alone needs the holder.
+    /// Control is free: take it with the size.
     Take,
 }
 

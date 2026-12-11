@@ -432,40 +432,88 @@ mod terminals {
             assert!(shown.contains("Continue? [y/n]"), "{shown}");
             let original = term(&app, &session).unwrap().size().unwrap();
 
-            // A second client attaches at another size and sends no resize.
+            // The daemon's size and control as a client's view holds them.
+            let row_of = |app: &App| {
+                let row = app.workspaces()[0].row("session", &session).expect("the session row");
+                (row.value["size"].clone(), row.value["control"].clone())
+            };
+            let resized = |effects: &[Effect]| {
+                effects.iter().any(|effect| matches!(effect, Effect::Link(_, LinkCommand::Resize { .. })))
+            };
+            let daemon_row = row_of(&app);
+            assert_eq!(daemon_row.1["holder"], serde_json::Value::Null, "nothing has control yet: {daemon_row:?}");
+
+            // A second client attaches at another size and focuses the
+            // view: it sends no resize, and size and control stay.
             let (watcher_commands, mut watcher_updates) = scry::tui::connect(vec![dialer()]);
-            drive(&mut watcher, &mut watcher_updates, &watcher_commands, (100, 30), "the session", |app| {
-                app.workspaces()[0].live() && app.workspaces()[0].row("session", &session).is_some()
-            })
-            .await;
+            let mut watched =
+                drive(&mut watcher, &mut watcher_updates, &watcher_commands, (100, 30), "the session", |app| {
+                    app.workspaces()[0].live() && app.workspaces()[0].row("session", &session).is_some()
+                })
+                .await;
             watcher.activate_project("alpha", &project);
             watcher.select_row(Key::Session("alpha".into(), Some(project.clone()), session.clone()));
             send(watcher.key(plain(KeyCode::Enter)), &watcher_commands);
-            let mut watched =
+            watched.extend(
                 drive(&mut watcher, &mut watcher_updates, &watcher_commands, (100, 30), "its screen", |app| {
                     screen_text(app, &session).contains("Continue? [y/n]")
                 })
-                .await;
+                .await,
+            );
             assert_eq!(term(&watcher, &session).unwrap().size(), Some(original), "attaching resized nothing");
+            let focused = |effects: &[Effect]| {
+                effects.iter().any(|effect| matches!(effect, Effect::Link(_, LinkCommand::Focus { focused: true, .. })))
+            };
+            assert!(focused(&watched), "the view's focus was reported: {watched:?}");
+            assert_eq!(row_of(&watcher), daemon_row, "attach and focus left size and control");
 
-            // The first fits it deliberately; the watcher follows the new size.
+            // It reconnects: a new connection attaches and reports focus
+            // again, and still sends no resize.
+            drop((watcher_commands, watcher_updates));
+            let (watcher_commands, mut watcher_updates) = scry::tui::connect(vec![dialer()]);
+            let down = std::cell::Cell::new(false);
+            let again =
+                drive(&mut watcher, &mut watcher_updates, &watcher_commands, (100, 30), "the reconnect", |app| {
+                    down.set(down.get() || !app.workspaces()[0].live());
+                    down.get()
+                        && app.workspaces()[0].live()
+                        && term(app, &session).is_some_and(|term| {
+                            term.attach == scry::tui::terminal::Attach::Ready && term.stale.is_none()
+                        })
+                })
+                .await;
+            assert!(focused(&again), "focus was reported again: {again:?}");
+            watched.extend(again);
+            assert_eq!(row_of(&watcher), daemon_row, "the reconnect left size and control");
+
+            // The first fits it deliberately, acquiring the free terminal;
+            // the watcher follows the new size and leaves control alone.
             app.resized();
             let fitted = drive(&mut app, &mut updates, &commands, (150, 36), "the fit", |app| {
                 term(app, &session).and_then(scry::tui::terminal::Term::size) != Some(original)
+                    && row_of(app).1["holder"].is_string()
             })
             .await;
             let size = term(&app, &session).unwrap().size().unwrap();
-            assert!(fitted.iter().any(|effect| matches!(effect, Effect::Link(_, LinkCommand::Resize { .. }))));
+            assert!(resized(&fitted), "{fitted:?}");
+            let (fitted_size, fitted_control) = row_of(&app);
+            assert_ne!(fitted_size, daemon_row.0);
             watched.extend(
                 drive(&mut watcher, &mut watcher_updates, &watcher_commands, (100, 30), "the new size", |app| {
                     term(app, &session).and_then(scry::tui::terminal::Term::size) == Some(size)
                 })
                 .await,
             );
-            assert!(
-                !watched.iter().any(|effect| matches!(effect, Effect::Link(_, LinkCommand::Resize { .. }))),
-                "{watched:?}"
-            );
+            assert!(!resized(&watched), "{watched:?}");
+            let (watched_size, watched_control) = row_of(&watcher);
+            assert_eq!(watched_size, fitted_size, "the watcher left the first client's size");
+            let generation =
+                |control: &serde_json::Value| -> u64 { control["generation"].as_str().unwrap().parse().unwrap() };
+            let kept = watched_control["holder"] == fitted_control["holder"]
+                && generation(&watched_control) == generation(&fitted_control);
+            let lapsed =
+                watched_control["holder"].is_null() && generation(&watched_control) == generation(&fitted_control) + 1;
+            assert!(kept || lapsed, "the watcher took no control: {fitted_control} then {watched_control}");
             drop(watcher_commands);
 
             // Answering in the terminal clears the question.

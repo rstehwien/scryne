@@ -1060,7 +1060,7 @@ pub fn help_lines(styles: &Styles) -> Vec<Line<'static>> {
             "Ctrl+K Ctrl+K sends one literal Ctrl+K to the focused terminal, which takes every other key, Ctrl+C, Ctrl+Q, F1 and Ctrl+] included. Shift+PageUp/PageDown and the wheel scroll its history; typing returns to the live screen.",
         ),
         Line::from(
-            "Terminals keep their size until you resize the window, drag a divider, finish Resize split or run Fit; with another client in control, the size applies when you type here.",
+            "Terminals keep their size until you resize the window, drag a divider, finish Resize split or run Fit; with another client in control, the size is refused: Take control, then Fit.",
         ),
         Line::from(
             "Mouse: click a tab or view to focus it; click Source, Preview or Diff in a document's header to switch; drag a tab onto a group to move it, onto a group's tabs to place it among them, onto a group's right or bottom edge to split it; click a tab's × or middle-click the tab to close it, and ‹ › to scroll tabs that do not fit; drag a divider to resize; click a scrollbar's track to page and drag its thumb to scroll; the horizontal wheel scrolls sideways what has a bar along its bottom; right-click selects the row or block under the pointer and opens its context actions.",

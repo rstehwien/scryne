@@ -966,7 +966,7 @@ are under [launch profiles](#launch-profiles-and-sessions).
 | `terminal.scrollback` (V) | `attachmentId: Id, from: U64, limit: Count` (≤ 1000) | `{from: U64, rows: [RowData], base: U64, total: Count}`; rows older than `base` return historyLost |
 | `terminal.detach` (V) | `attachmentId: Id` | `{detached: boolean}`; cancels its streams; releases that connection's control when its last session attachment closes; no process termination |
 | `terminal.takeControl` (V) | Mutation fields; `attachmentId, expectedGeneration: U64, size?: Size` | `{control: Control}`; explicit user takeover, compare generation then replace holder atomically |
-| `terminal.resize` (V) | Mutation fields; `attachmentId, expectedGeneration, size, pixels?: {width: Count, height: Count}` | `{size: Size}`; holder only; no lease extension; `pixels` answers later pixel-size queries |
+| `terminal.resize` (V) | Mutation fields; `attachmentId, expectedGeneration: U64\|null, size, pixels?: {width: Count, height: Count}` | `{size: Size, control: Control}`; a deliberate resize, admitted as [resize admission](#resize-admission-and-passive-views) defines: `null` acquires only a free terminal, a generation must be this connection's own; an accepted resize renews the five-second lease; `pixels` answers later pixel-size queries |
 | `terminal.release` (V) | Mutation fields; `attachmentId, expectedGeneration` | `{control: Control}`; conditional release; stale generation conflicts |
 | `terminal.end` | Mutation fields; `sessionId, expectedRevision: Revision, force: boolean` | `{sessionId}` once process termination is confirmed; graceful request waits up to deadline, force is explicit; exit event publishes actual result |
 | `terminal.remove` | Mutation fields; `sessionId, expectedRevision` | `{removed: true}` for exited/lost session only; explicit deletion of metadata/history/attention |
@@ -1022,8 +1022,10 @@ notice and does not resend automatically. Expiry increments the generation; a
 frame arriving after expiry from the former holder simply acquires again if the
 terminal is still free, so a pause longer than five seconds costs nothing but a
 generation. Takeover increments generation and grants five seconds even without
-input; the previous holder's in-flight frames are refused as `held`. Attach,
-view, resize, scrollback and heartbeat neither acquire nor extend. Release,
+input; the previous holder's in-flight frames are refused as `held`. A
+deliberate resize acquires and renews as [resize admission](#resize-admission-and-passive-views)
+defines. Attach, view, scrollback, focus and heartbeat neither acquire nor
+extend. Release,
 expiry, detach, disconnect and revocation increment generation. Bytes already
 admitted before a takeover may still reach the PTY; takeover does not retract
 them. No connected controllers means every terminal is free. Bracketed paste,
@@ -1033,6 +1035,37 @@ A connection loss or `event.terminalReset` ends the input stream. Bytes sent but
 reported neither delivered nor refused are uncertain and are never resent; the
 client shows that uncertainty, since PTY delivery is not proof of command
 execution anyway.
+
+### Resize admission and passive views
+
+`terminal.resize` is serialized with expiry, acquisition and takeover on the
+daemon's monotonic clock, as input frames are:
+
+| Order | Check | Outcome |
+| --- | --- | --- |
+| 1 | The holder's lease has passed | Expiry first: the terminal is free and the generation increments |
+| 2 | The attachment is not ready, the session has exited, or `null` comes from a connection that has not synchronized its state | `invalidState`; nothing is acquired and the size is unchanged |
+| 3 | The size does not fit `terminalStateBytes` | `limit` with `details.resource`; nothing is acquired |
+| 4 | `expectedGeneration: null` and the terminal is free | Admitted: the generation increments and this connection holds it |
+| 5 | A generation that matches, with this connection the holder | Admitted |
+| 6 | Anything else | `conflict` with `details.control`, the control as it stands; size and control are unchanged |
+
+An admitted resize applies the size, which replaces every attachment's
+checkpoint (`event.terminalReset` with `resize`), then sets the lease to five
+seconds after admission and returns the size with the control it left. A
+repeated operation ID returns the stored outcome and neither resizes again nor
+renews the lease. An ordinary resize never takes control from another holder;
+only `terminal.takeControl` does.
+
+A client sends a resize only for a deliberate act: the user resizing its window
+or a divider, or Fit. If the lease lapsed while that resize was in flight, the
+refusal's control shows the terminal free, and the client may send `null` once
+while that same act is in progress. A refusal by another holder offers Take
+control; the refused size is not kept and never retried when control frees.
+Attach, reconnect, focus, a new size from the daemon and layout changes the user
+did not make send no resize. Each client has one view per session and other
+clients may watch it: a viewer anchors the canonical screen at its upper left,
+pads spare space with background and scrolls overflow, without reflowing it.
 Definitely-unsent client-held input is bounded by `clientHeldInputBytes` and
 discarded with a visible notice on connection, checkpoint or control
 invalidation. New input may acquire a free terminal only after synchronization
@@ -1665,13 +1698,13 @@ window:
 ```
 
 Explicit takeover from a fully ready B attachment replaces A; A's resize is then
-rejected:
+refused with the control as it stands, and the size is unchanged:
 
 ```json
 {"jsonrpc":"2.0","id":"b1","method":"terminal.takeControl","params":{"operationId":"opTake","deadlineMs":1000,"attachmentId":"bAttach","expectedGeneration":"9"}}
 {"jsonrpc":"2.0","id":"b1","result":{"operation":{"operationId":"opTake","method":"terminal.takeControl","state":"succeeded","disposition":"committed","acceptedAt":"2026-11-22T10:01:01.000Z","retainUntil":"2026-11-23T10:01:01.000Z","value":{"control":{"generation":"10","holder":"connB","leaseRemainingMs":5000}}}}}
 {"jsonrpc":"2.0","id":"t4","method":"terminal.resize","params":{"operationId":"opSize","deadlineMs":1000,"attachmentId":"a1","expectedGeneration":"9","size":{"cols":100,"rows":30}}}
-{"jsonrpc":"2.0","id":"t4","error":{"code":-32005,"message":"Control changed before admission","data":{"kind":"conflict","retry":"resync","details":{"generation":"10","holder":"connB"}}}}
+{"jsonrpc":"2.0","id":"t4","result":{"operation":{"operationId":"opSize","method":"terminal.resize","state":"failed","disposition":"none","acceptedAt":"2026-11-22T10:01:02.000Z","retainUntil":"2026-11-23T10:01:02.000Z","error":{"code":-32005,"message":"Control changed","data":{"kind":"conflict","retry":"resync","operationId":"opSize","details":{"control":{"generation":"10","holder":"connB","leaseRemainingMs":4000}}}}}}}
 ```
 
 At B's exact lease deadline, expiry increments generation to 11 before any
@@ -1681,6 +1714,16 @@ terminal free and acquires 12; A's would do the same. B then sees
 form a prefix of its stream. If A's connection drops with bytes sent but neither
 delivered nor refused, those bytes are uncertain: A shows that and never
 resends them. PTY delivery does not prove that a command executed.
+
+Five seconds after B's last frame its lease lapses and the generation becomes
+13. The user then fits A's view: A sends `null`, which acquires the free
+terminal as generation 14. Every attachment's
+checkpoint is replaced (`event.terminalReset` with `resize`):
+
+```json
+{"jsonrpc":"2.0","id":"t5","method":"terminal.resize","params":{"operationId":"opFit","deadlineMs":1000,"attachmentId":"a1","expectedGeneration":null,"size":{"cols":100,"rows":30}}}
+{"jsonrpc":"2.0","id":"t5","result":{"operation":{"operationId":"opFit","method":"terminal.resize","state":"succeeded","disposition":"committed","acceptedAt":"2026-11-22T10:01:20.000Z","retainUntil":"2026-11-23T10:01:20.000Z","value":{"size":{"cols":100,"rows":30},"control":{"generation":"14","holder":"connA","leaseRemainingMs":5000}}}}}
+```
 
 A reconnect sends resume cp1/40 only if it has that complete state. When history
 is gone, attach offers cp2 and historyGap true. Loss halfway through cp2 discards

@@ -988,11 +988,14 @@ fn resizes(effects: &[Effect]) -> Vec<Size> {
         .collect()
 }
 
-fn input(effects: &[Effect]) -> Vec<(Vec<u8>, Option<Size>)> {
+/// What [`input`] finds when nothing was sent.
+const NO_INPUT: [Vec<u8>; 0] = [];
+
+fn input(effects: &[Effect]) -> Vec<Vec<u8>> {
     effects
         .iter()
         .filter_map(|effect| match effect {
-            Effect::Link(_, Command::Input { bytes, fit, .. }) => Some((bytes.clone(), *fit)),
+            Effect::Link(_, Command::Input { bytes, .. }) => Some(bytes.clone()),
             _ => None,
         })
         .collect()
@@ -1035,17 +1038,20 @@ fn attaching_focus_and_automatic_collapse_never_resize_only_deliberate_resizes_d
 }
 
 #[test]
-fn fit_and_a_refused_resize_kept_until_typing_here() {
+fn a_refused_resize_shows_the_note_and_typing_sends_no_resize() {
     let mut app = app();
     attached(&mut app, "s2", 20, 5);
     app.reconcile();
     let pane = app.pane_size(&session_resource("s2")).unwrap();
     assert_eq!(resizes(&keys(&mut app, "ctrl+k,a,f")), [pane]);
     terminal_event(&mut app, "s2", TermEvent::Occupied(pane));
-    assert!(app.notice.as_deref().is_some_and(|notice| notice.contains("Another client has control")));
+    assert_eq!(app.notice.as_deref(), Some("Sized by another client · Take control"));
+    assert!(shown(&mut app).contains("Sized by another client · Take control"), "{}", shown(&mut app));
     assert!(resizes(&app.reconcile()).is_empty(), "never retried by itself");
-    assert_eq!(input(&keys(&mut app, "x")), [(b"x".to_vec(), Some(pane))], "typing here applies it");
-    assert_eq!(input(&keys(&mut app, "y")), [(b"y".to_vec(), None)], "once");
+    let typed = keys(&mut app, "x");
+    assert_eq!(input(&typed), [b"x".to_vec()]);
+    assert!(resizes(&typed).is_empty(), "typing here sends no resize: {typed:?}");
+    assert!(resizes(&app.reconcile()).is_empty(), "nor does the next draw");
     assert_eq!(io(keys(&mut app, "ctrl+k,a,c")), [Effect::Link(0, Command::TakeControl(id("s2")))]);
 }
 
@@ -1053,13 +1059,13 @@ fn fit_and_a_refused_resize_kept_until_typing_here() {
 fn a_running_terminal_takes_every_key_but_ctrl_k() {
     let mut app = app();
     attached(&mut app, "s2", 20, 5);
-    assert_eq!(input(&keys(&mut app, "a")), [(b"a".to_vec(), None)]);
-    assert_eq!(input(&keys(&mut app, "ctrl+c")), [(vec![0x03], None)]);
-    assert_eq!(input(&keys(&mut app, "ctrl+q")), [(vec![0x11], None)], "Ctrl+Q is the program's");
-    assert_eq!(input(&keys(&mut app, "ctrl+]")), [(vec![0x1d], None)], "and so is Ctrl+]");
-    assert_eq!(input(&keys(&mut app, "f1")), [(b"\x1bOP".to_vec(), None)]);
-    assert_eq!(input(&keys(&mut app, "ctrl+k,ctrl+k")), [(vec![CTRL_K], None)], "a literal Ctrl+K");
-    assert_eq!(input(&app.paste("one\ntwo")), [(b"one\rtwo".to_vec(), None)]);
+    assert_eq!(input(&keys(&mut app, "a")), [b"a".to_vec()]);
+    assert_eq!(input(&keys(&mut app, "ctrl+c")), [vec![0x03]]);
+    assert_eq!(input(&keys(&mut app, "ctrl+q")), [vec![0x11]], "Ctrl+Q is the program's");
+    assert_eq!(input(&keys(&mut app, "ctrl+]")), [vec![0x1d]], "and so is Ctrl+]");
+    assert_eq!(input(&keys(&mut app, "f1")), [b"\x1bOP".to_vec()]);
+    assert_eq!(input(&keys(&mut app, "ctrl+k,ctrl+k")), [vec![CTRL_K]], "a literal Ctrl+K");
+    assert_eq!(input(&app.paste("one\ntwo")), [b"one\rtwo".to_vec()]);
     assert_eq!(keys(&mut app, "ctrl+k,f,q")[0], Effect::Quit, "Ctrl+K still reaches Scry");
     // History scrolls by page here, and typing returns to the live screen.
     assert_eq!(keys(&mut app, "shift+pageup"), Vec::new());
@@ -1088,11 +1094,11 @@ fn scroll_history_enters_a_history_view_whose_cursor_keys_move_and_typing_or_esc
     assert!(shown(&mut app).contains("History view at the end"), "{}", shown(&mut app));
     // Its keys move the cursor, scrolling to keep it shown, and none
     // reaches the program. A page key scrolls a page, the cursor along.
-    assert_eq!(input(&keys(&mut app, "pageup")), []);
+    assert_eq!(input(&keys(&mut app, "pageup")), NO_INPUT);
     let paged = term_of(&app, "s2").top.unwrap();
     assert!(paged < start, "a page into history");
     assert_eq!(caret(&app).row, paged + 4, "as far from the top as before");
-    assert_eq!(input(&keys(&mut app, "up,up,down,right,right")), []);
+    assert_eq!(input(&keys(&mut app, "up,up,down,right,right")), NO_INPUT);
     assert_eq!(caret(&app), Spot::new(paged + 3, 2));
     assert_eq!(term_of(&app, "s2").top, Some(paged), "the cursor is shown: no scroll");
     assert!(shown(&mut app).contains(&format!("History view −{}", start - paged)));
@@ -1101,18 +1107,18 @@ fn scroll_history_enters_a_history_view_whose_cursor_keys_move_and_typing_or_esc
     keys(&mut app, "end");
     let text = format!("h{}", paged + 3);
     assert_eq!(caret(&app), Spot::new(paged + 3, u32::try_from(text.len()).unwrap()), "after {text}");
-    assert_eq!(input(&keys(&mut app, "ctrl+home")), []);
+    assert_eq!(input(&keys(&mut app, "ctrl+home")), NO_INPUT);
     assert_eq!((caret(&app), term_of(&app, "s2").top), (Spot::new(0, 0), Some(0)), "the oldest row, shown");
     for _ in 0..3 {
         keys(&mut app, "up");
     }
     assert_eq!(caret(&app), Spot::new(0, 0), "never above it");
-    assert_eq!(input(&keys(&mut app, "ctrl+end")), []);
+    assert_eq!(input(&keys(&mut app, "ctrl+end")), NO_INPUT);
     assert_eq!(caret(&app), Spot::new(start + 4, 2), "after the last row's text");
     assert!(term_of(&app, "s2").history && term_of(&app, "s2").top.is_none(), "the end, still in the view");
     // Typing returns to the live screen and goes to the program.
     keys(&mut app, "pageup");
-    assert_eq!(input(&keys(&mut app, "x")), [(b"x".to_vec(), None)]);
+    assert_eq!(input(&keys(&mut app, "x")), [b"x".to_vec()]);
     assert!(!term_of(&app, "s2").history && term_of(&app, "s2").top.is_none());
     assert_eq!(term_of(&app, "s2").caret, None, "no cursor outside the history view");
     assert!(!shown(&mut app).contains("History view"));
@@ -1120,7 +1126,7 @@ fn scroll_history_enters_a_history_view_whose_cursor_keys_move_and_typing_or_esc
     let target = app.capture();
     assert!(only_persist(&app.invoke(Cmd::ScrollHistory, target)));
     keys(&mut app, "pageup");
-    assert_eq!(input(&keys(&mut app, "esc")), []);
+    assert_eq!(input(&keys(&mut app, "esc")), NO_INPUT);
     assert!(!term_of(&app, "s2").history && term_of(&app, "s2").top.is_none());
     // Shift+PageUp enters the same view, where plain PageUp pages on.
     keys(&mut app, "shift+pageup");
@@ -1128,12 +1134,12 @@ fn scroll_history_enters_a_history_view_whose_cursor_keys_move_and_typing_or_esc
     let top = term_of(&app, "s2").top.unwrap();
     let height = u64::from(app.terminal_view(&session_resource("s2")).unwrap().height);
     assert_eq!(caret(&app).row, (top + height - 1).min(start + 4), "on the bottom line shown");
-    assert_eq!(input(&keys(&mut app, "pageup")), []);
+    assert_eq!(input(&keys(&mut app, "pageup")), NO_INPUT);
     assert!(term_of(&app, "s2").top.unwrap() < top);
     // Outside the view, PageUp and the arrows are the program's.
     keys(&mut app, "esc");
-    assert_eq!(input(&keys(&mut app, "pageup")), [(b"\x1b[5~".to_vec(), None)]);
-    assert_eq!(input(&keys(&mut app, "up")), [(b"\x1b[A".to_vec(), None)]);
+    assert_eq!(input(&keys(&mut app, "pageup")), [b"\x1b[5~".to_vec()]);
+    assert_eq!(input(&keys(&mut app, "up")), [b"\x1b[A".to_vec()]);
 }
 
 #[test]
@@ -1230,17 +1236,17 @@ fn a_terminal_selects_with_the_mouse_and_ctrl_c_copies_then_interrupts() {
     assert!(all.contains("selected: Ctrl+C copies"), "{all}");
 
     // Shift with the arrows and End moves its end; nothing is sent.
-    assert_eq!(input(&keys(&mut app, "shift+right")), []);
+    assert_eq!(input(&keys(&mut app, "shift+right")), NO_INPUT);
     assert_eq!(selected_text(&app, "s2").as_deref(), Some("s0\ns1"));
-    assert_eq!(input(&keys(&mut app, "shift+down,shift+end")), []);
+    assert_eq!(input(&keys(&mut app, "shift+down,shift+end")), NO_INPUT);
     assert_eq!(selected_text(&app, "s2").as_deref(), Some("s0\ns1\ns2"));
 
     // Ctrl+C copies and clears it; the next Ctrl+C is the program's.
     let copied = keys(&mut app, "ctrl+c");
     assert_eq!((copies(&copied), input(&copied)), (vec!["s0\ns1\ns2".to_string()], vec![]));
     assert_eq!(term_of(&app, "s2").selection, None);
-    assert_eq!(input(&keys(&mut app, "ctrl+c")), [(vec![0x03], None)], "the second interrupts");
-    assert_eq!(input(&keys(&mut app, "shift+left")), [(b"\x1b[1;2D".to_vec(), None)], "no selection: the program's");
+    assert_eq!(input(&keys(&mut app, "ctrl+c")), [vec![0x03]], "the second interrupts");
+    assert_eq!(input(&keys(&mut app, "shift+left")), [b"\x1b[1;2D".to_vec()], "no selection: the program's");
 
     // A double-click selects the word, a third click the row; Shift+click
     // reaches the click.
@@ -1270,7 +1276,7 @@ fn a_terminal_selects_with_the_mouse_and_ctrl_c_copies_then_interrupts() {
     mouse_with(&mut app, drag, at(2, 0), KeyModifiers::NONE);
     mouse_with(&mut app, up, at(2, 0), KeyModifiers::NONE);
     assert!(term_of(&app, "s2").selected().is_some());
-    assert_eq!(input(&keys(&mut app, "a")), [(b"a".to_vec(), None)]);
+    assert_eq!(input(&keys(&mut app, "a")), [b"a".to_vec()]);
     assert_eq!(term_of(&app, "s2").selection, None);
 
     // None of it reached the program.
@@ -1291,7 +1297,7 @@ fn the_history_view_selects_with_shift_escape_clears_then_leaves_and_the_menu_co
     attached(&mut app, "s2", 20, 5);
     let start = term_of(&app, "s2").screen_start();
     keys(&mut app, "ctrl+k,a,h");
-    assert_eq!(input(&keys(&mut app, "up,up,shift+down,shift+end")), []);
+    assert_eq!(input(&keys(&mut app, "up,up,shift+down,shift+end")), NO_INPUT);
     assert_eq!(term_of(&app, "s2").caret, Some(Spot::new(start + 3, 2)));
     assert_eq!(selected_text(&app, "s2").as_deref(), Some("s2\ns3"));
     // Drawn: the selection on `selection`, the cursor on `cursor`.
@@ -1321,9 +1327,9 @@ fn the_history_view_selects_with_shift_escape_clears_then_leaves_and_the_menu_co
     // Escape clears a selection, then leaves.
     keys(&mut app, "shift+up");
     assert!(term_of(&app, "s2").selected().is_some());
-    assert_eq!(input(&keys(&mut app, "esc")), []);
+    assert_eq!(input(&keys(&mut app, "esc")), NO_INPUT);
     assert!(term_of(&app, "s2").selection.is_none() && term_of(&app, "s2").history);
-    assert_eq!(input(&keys(&mut app, "esc")), []);
+    assert_eq!(input(&keys(&mut app, "esc")), NO_INPUT);
     assert!(!term_of(&app, "s2").history && term_of(&app, "s2").caret.is_none());
 
     // A drag past the view's top scrolls into the history view.
@@ -1381,7 +1387,7 @@ fn a_session_not_running_or_a_lost_connection_sends_no_keys() {
     let term = &app.terms[&("alpha".to_string(), "s2".to_string())];
     assert_eq!(term.attach, Attach::None);
     assert!(term.stale.is_some() && term.replica.is_some(), "the last screen stays, marked stale");
-    assert_eq!(input(&keys(&mut app, "a")), Vec::new());
+    assert_eq!(input(&keys(&mut app, "a")), NO_INPUT);
     assert!(shown(&mut app).contains("not connected"));
     assert!(app.reconcile().iter().all(|effect| !matches!(effect, Effect::Link(_, Command::Attach(_)))));
 }

@@ -411,8 +411,8 @@ pub async fn resize(shared: &Arc<Shared>, context: &Context, operation: Operatio
         .run(operation, |_| async move {
             let handle = handle.map_err(Failure::Error)?;
             let deadline = params.deadline_ms;
-            let size = within(deadline, handle.ask(|reply| Msg::Resize { connection, params, reply })).await?;
-            Ok(json!({"size": size}))
+            let resized = within(deadline, handle.ask(|reply| Msg::Resize { connection, params, reply })).await?;
+            Ok(to_value(&resized))
         })
         .await
 }

@@ -58,9 +58,6 @@ pub struct Term {
     pub left: u32,
     /// A resize to this size is in flight.
     pub asked: Option<Size>,
-    /// A deliberate resize another client's control refused, kept here:
-    /// never retried by itself, applied on the next keys typed here.
-    pub desired: Option<Size>,
     /// What the daemon could not reproduce, as attach reported it.
     pub limitations: Vec<String>,
     /// History below this index is gone from the daemon.
@@ -736,9 +733,6 @@ pub fn status(term: &Term, control: &Control, view: Size) -> String {
             text.push_str(" padded");
         }
         parts.push(text);
-    }
-    if let Some(desired) = term.desired {
-        parts.push(format!("resize to {}×{} refused; it applies when you type here", desired.cols, desired.rows));
     }
     let back = term.top.filter(|top| *top < term.screen_start()).map(|top| term.screen_start() - top);
     if term.history {

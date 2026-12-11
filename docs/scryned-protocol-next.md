@@ -20,46 +20,7 @@ limitations and concurrent non-cooperating-writer limitations remain unchanged.
 application capability. Terminal-emulator keyboard/graphics detection and
 transport compression remain separate from application compatibility.
 
-## Deliberate resize admission
-
-| Method | Parameters | Result and semantics |
-| --- | --- | --- |
-| `terminal.resize` (V) | Mutation fields; `attachmentId, expectedGeneration: U64|null, size, pixels?: {width: Count, height: Count}` | `{size: Size, control: Control}`; null conditionally acquires only a free terminal; non-null requires matching generation and this connection as holder; accepted resize renews the five-second lease; `pixels` answers later pixel-size queries |
-
-### Resize admission and passive views
-
-Serialize deliberate resize with expiry, acquisition and takeover on the daemon
-clock. With `expectedGeneration: null`, require a free terminal after evaluating
-expiry, increment generation and assign this connection. With a generation,
-require that it matches and this connection still holds the lease; otherwise
-return conflict with current control and leave dimensions unchanged. Validate
-readiness and dimensions before acquisition. Successful resize applies dimensions
-and sets expiry to five seconds after admission, returning size and control.
-Operation deduplication does not repeat the resize or renew its lease.
-
-Clients send resize only for deliberate user resizing/fit or sizing associated
-with fresh input/control acquisition. If expiry races a current user resize,
-refresh control and conditionally acquire free control only while that user action
-is active. Refusal due to another holder offers Take control and is not queued
-for later retry. Passive attach, reconnect, focus, server-size events and hidden
-layout adaptation send no resize requests. Each client instance has one view per
-session; other clients can observe it. Viewers anchor the canonical screen at the
-upper left, pad unused space, and scroll overflow without independent reflow.
-
-
-Input and accepted deliberate resize renew the lease for five seconds. Explicit
-Take control can replace another holder; ordinary resize cannot. Refused desired
-sizes may remain local but are never automatically retried when control expires.
-The current operation deadline and deduplication rules apply to resize. Resize
-responses return the newly observed control alongside size. Passive viewers use
-the canonical dimensions, background padding and viewport scrolling.
-
 ## Integration acceptance
 
-- A deliberate resize acquires free control after idle expiry and updates both
-  size and control atomically; occupied control is untouched by refusal.
-- Old-generation requests after takeover cannot resize the terminal.
-- A duplicate resize operation returns its stored outcome without renewing a lease.
-- An idle client receiving a server-size update never resizes it back.
 - The production implementation updates types, descriptors, daemon handlers,
   clients, golden examples, HTML walkthrough and platform tests together.
