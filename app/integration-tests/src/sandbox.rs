@@ -79,6 +79,20 @@ impl Sandbox {
         self.alpha.root.join("bin").join(if cfg!(windows) { "claude.exe" } else { "claude" })
     }
 
+    /// Puts an empty executable file `name` (`name.exe` on Windows) in the
+    /// folder alpha's login `PATH` names in [`Sandbox::with_detected_agent`],
+    /// as an agent installed after its daemon started; returns its path.
+    pub fn install_detected(&self, name: &str) -> std::path::PathBuf {
+        let program = self.alpha.root.join("bin").join(if cfg!(windows) { format!("{name}.exe") } else { name.into() });
+        std::fs::write(&program, "").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        program
+    }
+
     /// [`Sandbox::with_agent`] whose alpha also detects its agents and
     /// shells, as [`Sandbox::with_detected_agent`] does: its settings list
     /// Shell and Fixture agent, and Claude Code is detected at
@@ -428,9 +442,12 @@ enum Profiles {
 }
 
 /// Settings with no launch profile and detection on, whose login `PATH` is
-/// the world's `bin` holding an empty executable `claude`.
+/// the world's `bin` holding an empty executable `claude`, and whose login
+/// shell is a name not there, so no shell of the developer's is listed.
 fn detecting(world: &World) -> String {
-    to_toml(&serde_json::json!({"env": {"PATH": plain(&detected_bin(world))}}))
+    let bin = detected_bin(world);
+    let shell = bin.join("no-login-shell");
+    to_toml(&serde_json::json!({"env": {"PATH": plain(&bin), "SHELL": plain(&shell)}}))
 }
 
 /// The world's `bin`, made holding an empty executable `claude`: the only

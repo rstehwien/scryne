@@ -908,9 +908,9 @@ fn the_first_start_glyph_check_is_recorded_even_when_kept_and_help_lists_command
     assert!(all.contains("Ctrl+K Ctrl+K sends one literal Ctrl+K"), "{all}");
     // Past the part on this terminal's keys (its heading, its lines and a
     // blank line), the Files commands, Export draft among them, and the
-    // Agents commands, Copy settings entry among them.
+    // Agents commands, Copy settings entry and Detect profiles among them.
     let terminal = crate::tui::keyboard::help(app.keyboard(), cfg!(windows)).len() + 2;
-    for _ in 0..58 + terminal {
+    for _ in 0..59 + terminal {
         press(&mut app, KeyCode::Down);
     }
     let all = screen(&mut app, 160, 60).join("\n");

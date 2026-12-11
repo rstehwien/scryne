@@ -23,7 +23,7 @@
 //! | [`screen`] | Drawing groups, tabs, views, the status line with the Layout button and a list's row text and hints, the restore mark, overlays; mouse hits; notices giving way to a list's row; the find bar's place, Find in files' results, scratch tabs, the terminal selection and history cursor | 02, 019/02, 019/04, 019/10, 020/04, 020/07–10 |
 //! | [`layout`] | Named TOML layouts: validation, geometry, compact collapse, resizing, routing; Join, Maximize, closed areas per project | 02, 019/01 |
 //! | [`panels`] | Tabs of one view each, remembered placement, Focus-mode visibility | 02, 020/07 |
-//! | [`commands`] | The command registry: IDs, labels, keys, bindings, targets; the Layout menu; context menus by target kind and their More…; Edit's clipboard commands, Search, Save as… and Discard scratch…; Copy settings entry, Edit workspace settings… | 02, 019/02, 019/03, 019/06, 020/02–09, 021/09, 021/10 |
+//! | [`commands`] | The command registry: IDs, labels, keys, bindings, targets; the Layout menu; context menus by target kind and their More…; Edit's clipboard commands, Search, Save as… and Discard scratch…; Copy settings entry, Edit workspace settings…, Detect profiles | 02, 019/02, 019/03, 019/06, 020/02–09, 021/09, 021/10, 022/09 |
 //! | [`actions`] | Target capture and revalidation, breadcrumbs (an open file under its project), command handlers, pickers; context kinds, the Layout menu, More…, Go to tab; Find file's recent files first; profile pickers and Open and Show on every workspace | 02, 019/02, 019/03, 019/06, 019/07, 019/10, 020/02–09, 021/06, 021/09, 021/10 |
 //! | [`palette`], [`menus`] | Fuzzy pickers; the Ctrl+K menu and context menus: label-and-key rows, separators, More… | 02, 019/04, 019/06, 021/09 |
 //! | [`persist`] | Client state in `tui-state.toml`, with removed workspaces, expansion, filters, Show hidden files and closed areas per project; files' languages and each project's recent files; the terminal programs told about the keyboard | 02, 018/04, 018/05, 018/06, 019/01, 020/06, 022/03 |
@@ -55,7 +55,7 @@
 //! | [`keyboard`] | The keyboard notice once per terminal program, About's Keyboard line and Keyboard shortcuts' part on the protocol, with alternatives from the bindings | 022/03 |
 //! | [`suspend`] | Handing the terminal to `ssh`: the input thread's gate, leaving and taking back the terminal's modes | 018/03 |
 //! | [`projects`] | New project…, Add folder…, Rename, Remove and Remove from project: the dialog, its path field's completion, the question; the worker's calls; completing a path anywhere on the host | 018/07, 021/08 |
-//! | [`sessions`] | An agent's or shell's Rename, Move to project…, End, Resume and Remove: what each state offers, the prompt, the question; the worker's calls; how to add a missing launch profile; settings then detected profiles, Copy settings entry, the no-profile dialog's Edit workspace settings… | 018/08, 019/07, 020/02, 021/09, 021/10 |
+//! | [`sessions`] | An agent's or shell's Rename, Move to project…, End, Resume and Remove: what each state offers, the prompt, the question; the worker's calls; how to add a missing launch profile; settings then detected profiles, Copy settings entry, the no-profile dialog's Edit workspace settings… and Detect profiles; Detect profiles' status line | 018/08, 019/07, 020/02, 021/09, 021/10, 022/09 |
 //!
 //! Connection workers run as tasks and send [`model::Update`]s over a
 //! channel; key input arrives from its own thread. The loop applies what

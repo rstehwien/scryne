@@ -166,6 +166,9 @@ pub enum Update {
         work: Box<super::sessions::Work>,
         outcome: Result<Option<Id>, String>,
     },
+    /// How a Detect profiles ended: the profiles that appeared and went,
+    /// sent once the journal's rows for them are.
+    Detected(Result<super::sessions::Found, String>),
     /// Something the user should read, such as a failed mutation.
     Notice(String),
     /// A file read the TUI asked for by number.
@@ -499,6 +502,7 @@ impl Workspace {
             | Update::Created { .. }
             | Update::Project { .. }
             | Update::Session { .. }
+            | Update::Detected(_)
             | Update::Notice(_)
             | Update::Started
             | Update::Read { .. }

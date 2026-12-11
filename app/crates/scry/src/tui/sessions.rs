@@ -18,6 +18,10 @@
 //! resolved to ([`App::profile_choices`]); changed profile rows update an
 //! open list. A profile row's menu (right-click, or Shift+F10) offers Copy
 //! settings entry, its whole `[profiles.ID]` table ([`settings_entry`]).
+//! Detect profiles asks the daemon to look on its login `PATH` again
+//! (`profile.detect`), so an agent installed since it started is listed;
+//! the status line names what appeared and went ([`detected_text`]). The
+//! no-profile dialog offers it beside Edit workspace settings….
 //!
 //! Each change is a [`Call`] the workspace's connection worker carries
 //! ([`carry`], the only I/O here); its outcome comes back as
@@ -495,6 +499,7 @@ fn how_to_lines(
     let after = vec![
         String::new(),
         "Edit workspace settings… opens that file here; once saved, the daemon applies it.".to_string(),
+        format!("Detect profiles looks again for {kind}s installed since the daemon started."),
     ];
     (before, after)
 }
@@ -511,15 +516,69 @@ impl App {
         let lines = [before, example.lines().map(String::from).collect(), after].concat();
         let copy = Answer::Copy { text: example.to_string(), what: "the example entry".into() };
         let edit = Answer::EditSettings(workspace.to_string());
+        let detect = Answer::DetectProfiles(workspace.to_string());
         self.open_overlay(Overlay::Ask(Box::new(Ask {
             title: if agent { "Add an agent profile" } else { "Add a shell profile" }.into(),
             lines,
             choices: vec![
                 ('\n', "Edit workspace settings…".into(), edit),
+                ('d', Cmd::DetectProfiles.meta().label.into(), detect),
                 ('y', "Copy example".into(), copy),
                 ('c', "Close".into(), Answer::Cancel),
             ],
         })));
+    }
+}
+
+/// What a Detect profiles found: the names of the profiles that appeared
+/// and went.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Found {
+    pub appeared: Vec<String>,
+    pub went: Vec<String>,
+}
+
+/// The status line after Detect profiles on `workspace`.
+pub fn detected_text(workspace: &str, outcome: &Result<Found, String>) -> String {
+    let label = Cmd::DetectProfiles.meta().label;
+    match outcome {
+        Err(why) => format!("{label} on {workspace}: {why}"),
+        Ok(found) if found.appeared.is_empty() && found.went.is_empty() => {
+            format!("{label} on {workspace}: nothing changed")
+        }
+        Ok(found) => {
+            let mut parts = Vec::new();
+            if !found.appeared.is_empty() {
+                parts.push(format!("{} appeared", found.appeared.join(", ")));
+            }
+            if !found.went.is_empty() {
+                parts.push(format!("{} went", found.went.join(", ")));
+            }
+            format!("{label} on {workspace}: {}", parts.join("; "))
+        }
+    }
+}
+
+impl App {
+    /// Detect profiles: asks `workspace`'s daemon to look for its agents
+    /// and shells again (`profile.detect`); the status line says what
+    /// appeared and went once it replies ([`App::detected`]).
+    pub(in crate::tui) fn detect_profiles(&mut self, workspace: &str) -> Vec<Effect> {
+        let label = Cmd::DetectProfiles.meta().label;
+        let Some(index) = self.workspaces().iter().position(|space| space.name == workspace && !space.hidden) else {
+            return Vec::new();
+        };
+        if !self.workspaces()[index].live() {
+            self.notify(format!("{label}: {workspace} is not connected"));
+            return Vec::new();
+        }
+        self.notify(format!("{label} on {workspace}…"));
+        vec![Effect::Link(index, Command::DetectProfiles)]
+    }
+
+    /// How a Detect profiles on `workspace` ended; the rows came first.
+    pub(in crate::tui) fn detected(&mut self, workspace: &str, outcome: &Result<Found, String>) {
+        self.notify(detected_text(workspace, outcome));
     }
 }
 

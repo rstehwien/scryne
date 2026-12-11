@@ -19,6 +19,9 @@
 //! so and waits; Reconnect then hands `ssh` the terminal
 //! ([`Command::ReconnectAsking`]) while `scry tui` is suspended.
 //!
+//! Detect profiles (`profile.detect`) is told once the journal's rows for
+//! what appeared are applied, so the status line can name them.
+//!
 //! Each worker's messages carry its generation: a workspace shown again
 //! gets a new worker with the next one, and the model drops what the old
 //! worker still says.
@@ -30,7 +33,7 @@ use scryne_client::backoff::Backoff;
 use scryne_client::connection::{Config, Lost};
 use scryne_client::sync::{Applied, View};
 use scryne_protocol::events::DaemonEvent;
-use scryne_protocol::methods::{GitStatusItem, Ready, RowsPage, Settings, Subscribed};
+use scryne_protocol::methods::{Detected, GitStatusItem, Ready, RowsPage, Settings, Subscribed};
 use scryne_protocol::rows::KINDS;
 use scryne_protocol::types::{Id, Page, Row, VERSION};
 use scryned::paths::Paths;
@@ -465,6 +468,53 @@ async fn revoke(out: &Reporter<'_>, session: &mut Session, credential: &Id) -> R
     }
 }
 
+/// A Detect profiles the daemon answered: the profiles that appeared, by
+/// ID, and the names of those that went.
+struct Detecting {
+    appeared: Vec<Id>,
+    went: Vec<String>,
+}
+
+impl Detecting {
+    /// What it found, named by `view` once the events that put the rows
+    /// that appeared are applied.
+    fn found(self, view: &View) -> super::sessions::Found {
+        let appeared = self.appeared.iter().map(|id| profile_name(view, id)).collect();
+        super::sessions::Found { appeared, went: self.went }
+    }
+}
+
+/// A profile's name in `view`, or its ID when it has none there.
+fn profile_name(view: &View, id: &Id) -> String {
+    view.get("profile", id)
+        .and_then(|row| row.value.get("name"))
+        .and_then(Value::as_str)
+        .map_or_else(|| id.as_str().to_string(), str::to_string)
+}
+
+/// Detect profiles (`profile.detect`). The daemon puts and removes the
+/// rows through the journal before it replies, in events not yet applied
+/// to `view`: the rows that went are named now, those that appeared once
+/// the events are ([`Detecting::found`]). A refusal is told at once.
+async fn detect(out: &Reporter<'_>, session: &mut Session, view: &View) -> Result<Option<Detecting>, Ended> {
+    let failed = |why: String| out.send(Update::Detected(Err(why)));
+    match session.call("profile.detect", json!({})).await {
+        Ok(Ok(value)) => match serde_json::from_value::<Detected>(value) {
+            Ok(detected) => {
+                let went = detected.removed.iter().map(|id| profile_name(view, id)).collect();
+                Ok(Some(Detecting { appeared: detected.added, went }))
+            }
+            Err(error) => failed(format!("an unreadable reply: {error}")).map(|()| None),
+        },
+        Ok(Err(error)) => failed(error.message).map(|()| None),
+        Err(lost) => {
+            let why = describe(&lost);
+            failed(format!("the connection was lost ({why}); try again once it is back"))?;
+            Err(Ended::Lost(why))
+        }
+    }
+}
+
 async fn follow(
     worker: &mut Worker,
     session: &mut Session,
@@ -490,10 +540,17 @@ async fn follow_terminals(
     let mut read: BTreeMap<Id, Value> = BTreeMap::new();
     let mut terminals = Terminals::default();
     let mut files = Files::default();
+    // A Detect profiles answered, told once its rows' events are applied.
+    let mut detecting: Option<Detecting> = None;
     'subscription: loop {
         sync(session, view).await?;
         backoff.ready(elapsed());
         if !worker.send(Update::Snapshot(view.rows().cloned().collect())) || !worker.send(Update::Link(Link::Connected))
+        {
+            return Err(Ended::Quit);
+        }
+        if let Some(detecting) = detecting.take()
+            && !worker.send(Update::Detected(Ok(detecting.found(view))))
         {
             return Err(Ended::Quit);
         }
@@ -516,6 +573,7 @@ async fn follow_terminals(
                     worker.saves.save_settings(&out, session, request).await?;
                 }
                 Woke::Other(Some(Command::Revoke(credential))) => revoke(&out, session, &credential).await?,
+                Woke::Other(Some(Command::DetectProfiles)) => detecting = detect(&out, session, view).await?,
                 Woke::Other(Some(command)) => terminals.command(&out, session, view, command).await?,
                 Woke::Daemon => {}
             }
@@ -554,6 +612,9 @@ async fn follow_terminals(
                 }
             }
             terminals.flush(session).await?;
+            if let Some(detecting) = detecting.take() {
+                out.send(Update::Detected(Ok(detecting.found(view))))?;
+            }
             if repositories {
                 refresh(worker, session, view, &mut read).await?;
             }

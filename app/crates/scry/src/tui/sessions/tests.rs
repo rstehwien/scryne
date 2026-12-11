@@ -4,7 +4,8 @@
 //! closing its views, the commands on a focused terminal, New agent's
 //! last row, where New file, New agent and New shell act, the dialog
 //! saying how to add a launch profile, settings and detected profiles in
-//! New agent and New shell, Copy settings entry, and a session keeping its
+//! New agent and New shell, Copy settings entry, Detect profiles in the
+//! palette and the no-profile dialog, and a session keeping its
 //! profile's name.
 
 use std::collections::BTreeMap;
@@ -725,4 +726,51 @@ fn a_session_keeps_its_profiles_name_once_the_profile_leaves() {
     assert_eq!(alpha.session_label(row), "Shell");
     let row = alpha.row("session", &id("s8")).unwrap();
     assert_eq!(alpha.session_name(row), "sh", "a session started without the name has only its program");
+}
+
+/// 022 Phase 09 (021 Phase 14's finding): Detect profiles is in the
+/// palette and the no-profile dialog, beside Edit workspace settings…;
+/// either sends `profile.detect` through the workspace's link, and the
+/// status line says what appeared and went, or that nothing changed. A
+/// workspace not connected is refused.
+#[test]
+fn detect_profiles_is_in_the_palette_and_the_no_profile_dialog() {
+    let mut app = app();
+    let project = Target { item: Item::Project("alpha".into(), id("p1")), tab: None, group: None };
+    app.open_palette(project.clone(), None);
+    let Some(Overlay::Picker(picker, _)) = app.overlay() else { panic!("no palette") };
+    let detect = picker.choices.iter().find(|choice| choice.label == "Detect profiles").expect("in the palette");
+    assert_eq!(detect.disabled, None);
+    app.close_overlay();
+
+    assert_eq!(app.invoke(Cmd::DetectProfiles, project.clone()), [Effect::Link(0, Command::DetectProfiles)]);
+    assert_eq!(app.notice(), Some("Detect profiles on alpha…"));
+    let told = |app: &mut App, outcome: Result<Found, String>| {
+        app.apply(Message { workspace: 0, generation: 0, update: Update::Detected(outcome) });
+        app.notice().unwrap_or_default().to_string()
+    };
+    let found = Found { appeared: vec!["Codex".into(), "Qwen Code".into()], went: vec!["Aider".into()] };
+    assert_eq!(told(&mut app, Ok(found)), "Detect profiles on alpha: Codex, Qwen Code appeared; Aider went");
+    assert_eq!(told(&mut app, Ok(Found::default())), "Detect profiles on alpha: nothing changed");
+    let went = Found { appeared: Vec::new(), went: vec!["Aider".into()] };
+    assert_eq!(told(&mut app, Ok(went)), "Detect profiles on alpha: Aider went");
+    assert_eq!(told(&mut app, Err("refused".into())), "Detect profiles on alpha: refused");
+
+    let beta = Target { item: Item::Project("beta".into(), id("p9")), tab: None, group: None };
+    assert_eq!(app.check(Cmd::DetectProfiles, &beta), Err("beta is not connected".into()));
+
+    // The no-profile dialog offers it beside Edit workspace settings….
+    let mut spaces = workspaces();
+    spaces[0].apply(Update::Changes(vec![removed(&profile("fa", "Fixture agent", true))]), Instant::now());
+    let mut app = App::new(spaces, GlyphSet::Unicode, BTreeMap::new(), false, false);
+    app.invoke(Cmd::NewAgentHere, project);
+    let Some(Overlay::Ask(ask)) = app.overlay() else { panic!("no dialog: {:?}", app.overlay()) };
+    let labels: Vec<&str> = ask.choices.iter().map(|(_, label, _)| label.as_str()).collect();
+    assert_eq!(labels, ["Edit workspace settings…", "Detect profiles", "Copy example", "Close"]);
+    let shown = screen(&mut app);
+    assert!(shown.contains("Detect profiles looks again for agents installed since"), "{shown}");
+    let effects = app.key(plain(KeyCode::Char('d')));
+    assert!(effects.contains(&Effect::Link(0, Command::DetectProfiles)), "{effects:?}");
+    assert!(app.overlay().is_none(), "it closes; the status line tells");
+    assert_eq!(app.notice(), Some("Detect profiles on alpha…"));
 }

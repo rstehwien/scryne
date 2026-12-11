@@ -13,7 +13,7 @@ use scryne_client::input::{Frame as InputFrame, Input, Notice};
 use scryne_client::terminal::{Output, Replica};
 use scryne_protocol::events::DaemonEvent;
 use scryne_protocol::frame::Frame;
-use scryne_protocol::methods::Attachment;
+use scryne_protocol::methods::{Attachment, Detected};
 use scryne_protocol::rpc::{ErrorKind, RpcError};
 use scryne_protocol::screen::{Color, RowData, Run, Screen, flags};
 use scryne_protocol::types::{Id, Page, Row, U64};
@@ -72,9 +72,19 @@ fn profile_line(row: &Row) -> String {
 }
 
 /// `scry profiles`: every launch profile, settings ones first, as
-/// `profile.list` gives them.
-pub async fn profiles(context: &Context) -> Result<()> {
+/// `profile.list` gives them. With `detect`, the daemon detects them again
+/// first (`profile.detect`), and each that appeared or went is printed:
+/// `added` or `removed`, then its ID.
+pub async fn profiles(context: &Context, detect: bool) -> Result<()> {
     let mut connected = connect_to(context).await?;
+    if detect {
+        let detected: Detected = connected.query("profile.detect", json!({})).await?;
+        for (change, ids) in [("added", &detected.added), ("removed", &detected.removed)] {
+            for id in ids {
+                println!("{change}\t{}", id.as_str());
+            }
+        }
+    }
     let mut cursor: Option<Id> = None;
     loop {
         let params = match &cursor {

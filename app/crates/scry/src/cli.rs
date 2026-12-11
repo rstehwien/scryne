@@ -175,7 +175,13 @@ enum Command {
     Ls,
     /// Launch profiles: ID, name, kind, origin (`settings` or `detected`)
     /// and the program a detected one resolved to.
-    Profiles,
+    Profiles {
+        /// First ask the daemon to look on its login PATH again for agents
+        /// and shells, and print each profile that appeared (`added`) or
+        /// went (`removed`).
+        #[arg(long)]
+        detect: bool,
+    },
     /// Start a terminal session in a registered root and print its ID.
     New {
         /// The project the session belongs to.
@@ -742,7 +748,7 @@ async fn dispatch(connection: Option<String>, command: Command) -> run::Result<(
             repos::text(&context, &search, &within.scope()).await
         }
         Command::Ls => terminal::ls(&context).await,
-        Command::Profiles => terminal::profiles(&context).await,
+        Command::Profiles { detect } => terminal::profiles(&context, detect).await,
         Command::New { project, profile, cwd, label, argv } => {
             let new = New {
                 project: project.as_deref(),
@@ -872,5 +878,15 @@ mod tests {
         assert!(Cli::try_parse_from(["scry", "frobnicate"]).is_err());
         assert!(Cli::try_parse_from(["scry"]).is_ok_and(|cli| cli.command.is_none()), "no command");
         assert!(Cli::try_parse_from(["scry", "login", "--ssh", "a", "--podman", "b"]).is_err());
+    }
+
+    #[test]
+    fn profiles_detects_first_only_when_asked() {
+        let detect = |line: &[&str]| match Cli::try_parse_from(line).map(|cli| cli.command) {
+            Ok(Some(Command::Profiles { detect })) => detect,
+            other => panic!("{line:?}: {:?}", other.map(|_| ())),
+        };
+        assert!(!detect(&["scry", "profiles"]));
+        assert!(detect(&["scry", "profiles", "--detect"]));
     }
 }

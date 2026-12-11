@@ -127,6 +127,8 @@ pub enum Command {
     Session(super::sessions::Call),
     /// Open in default app or Show in file manager, on the daemon's host.
     Open(Box<super::host::Open>),
+    /// Detect profiles (`profile.detect`), which the worker carries.
+    DetectProfiles,
 }
 
 /// Where a worker's reports go.
@@ -330,7 +332,8 @@ impl Terminals {
             | Command::Lookup { .. }
             | Command::ReadSettings { .. }
             | Command::SaveSettings(_)
-            | Command::Revoke(_) => {}
+            | Command::Revoke(_)
+            | Command::DetectProfiles => {}
             Command::Attach(id) => self.attach(out, session, &id).await?,
             Command::Detach(id) => {
                 if let Some(mut old) = self.attached.remove(&id) {

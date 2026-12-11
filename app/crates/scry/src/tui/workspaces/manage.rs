@@ -141,6 +141,9 @@ impl App {
                     return Err(format!("save or discard {name}'s drafts first: {}", drafts.join(", ")));
                 }
             }
+            Cmd::DetectProfiles if !self.workspace(name).is_some_and(Workspace::live) => {
+                return Err(format!("{name} is not connected"));
+            }
             _ => {}
         }
         Ok(())

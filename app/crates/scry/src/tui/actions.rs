@@ -737,6 +737,11 @@ impl App {
             Cmd::ShowInFileManager => return self.host_open(&target, OpenMode::Show),
             Cmd::NewAgentHere | Cmd::NewShellHere => return self.profile_picker(cmd == Cmd::NewAgentHere, target),
             Cmd::CopySettingsEntry => return self.copy_settings_entry(&target),
+            Cmd::DetectProfiles => {
+                if let Some(workspace) = target.item.workspace().map(str::to_string) {
+                    return self.detect_profiles(&workspace);
+                }
+            }
             Cmd::TakeControl => {
                 if let Item::Session { workspace, session, .. } = &target.item
                     && let Some(index) = self.workspaces().iter().position(|space| space.name == *workspace)

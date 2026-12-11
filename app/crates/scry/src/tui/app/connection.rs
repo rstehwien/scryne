@@ -45,6 +45,7 @@ impl App {
             Update::Created { request, outcome } => self.created(request, outcome),
             Update::Project { request, work, outcome } => self.project_done(message.workspace, request, &work, outcome),
             Update::Session { request, work, outcome } => self.session_done(message.workspace, request, &work, outcome),
+            Update::Detected(outcome) => self.detected(&name, &outcome),
             Update::Notice(text) => self.notice = Some(format!("{name}: {text}")),
             Update::Started => self.daemon_started(),
             Update::Read { request, outcome } => self.read_done(request, outcome),

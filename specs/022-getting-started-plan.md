@@ -894,13 +894,13 @@ Goal: `scry` alone opens the TUI on a terminal, `scry tui` starts a stopped loca
 Goal: `scry tui` and `scry profiles --detect` ask the daemon to detect its profiles again, so an agent installed after the daemon started is listed without a restart.
 
 ### Tasks
-- [ ] Finding (021 Phase 14): `Cmd::DetectProfiles` (Detect profiles,
+- [x] Finding (021 Phase 14): `Cmd::DetectProfiles` (Detect profiles,
       Agents, needs a workspace) sends `profile.detect` through the
       link. The status line says what appeared and went, or that nothing
       changed.
-- [ ] The no-profile dialog (`sessions.rs` `how_to_add_profile`) offers
+- [x] The no-profile dialog (`sessions.rs` `how_to_add_profile`) offers
       Detect profiles beside Edit workspace settings….
-- [ ] `scry profiles --detect`: detect, print what appeared and went,
+- [x] `scry profiles --detect`: detect, print what appeared and went,
       then list as today.
 
 ### Acceptance criteria
@@ -920,6 +920,58 @@ Goal: `scry tui` and `scry profiles --detect` ask the daemon to detect its profi
 
 ### Notes
 - `profile.detect` exists (`methods.rs:1910`); only the clients are new.
+
+### Evidence
+
+- Modules changed: `scry/src/tui/commands.rs` (`Cmd::DetectProfiles`,
+  `profile.detect`, Agents, Ctrl+K a d, `Needs::Workspace`; `ALL` 108);
+  `tui/workspaces/manage.rs` (`check_workspace`: refused when the
+  workspace is not connected); `tui/actions.rs` (runs it);
+  `tui/sessions.rs` (`Found`, `detected_text`, `App::detect_profiles`,
+  `App::detected`; the no-profile dialog offers `d` Detect profiles after
+  Edit workspace settings… and a line saying what it does; module doc);
+  `tui/editing.rs` (`Answer::DetectProfiles`); `tui/attachments.rs`
+  (`Command::DetectProfiles`); `tui/link.rs` (`detect`, `Detecting`,
+  `profile_name`: the worker calls `profile.detect`, names the rows that
+  went from its view at once and those that appeared once the journal
+  events are applied, then sends `Update::Detected`; a pending one after
+  a resync is sent after the snapshot; module doc); `tui/model.rs`
+  (`Update::Detected`); `tui/app/connection.rs`; `tui/mod.rs` (module
+  table); `scry/src/cli.rs` (`Profiles { detect }`); `terminal.rs`
+  (`profiles(.., detect)`: `added`/`removed` and the ID, tab-separated,
+  then the list). Harness: `sandbox.rs` (`Sandbox::install_detected`;
+  `detecting` sets `env.SHELL` to a missing name in its `bin`, so no
+  login shell of the developer's is detected).
+- Tests added: `scry` `cli::tests::profiles_detects_first_only_when_asked`,
+  `tui::commands::tests::detect_profiles_is_an_agents_command_on_a_workspace`,
+  `tui::sessions::tests::detect_profiles_is_in_the_palette_and_the_no_profile_dialog`
+  (palette row enabled; the link command and `Detect profiles on alpha…`;
+  status lines for appeared and went, nothing changed and a refusal;
+  beta not connected refused; the dialog's choices and `d`);
+  `tests/cli.rs` `profiles_detect_prints_what_appeared_and_went_then_lists`
+  (`added\tclaude`, then `removed\tcodex`, then nothing);
+  `tests/arrangement.rs`
+  `an_agent_installed_after_the_daemon_started_is_listed_after_detect_profiles`
+  (Codex absent from New agent here, Detect profiles from the palette,
+  `Detect profiles on alpha: Codex appeared`, then listed).
+- Expected text changed in existing tests: `app::tests::the_first_start_glyph_check_is_recorded_even_when_kept_and_help_lists_commands`
+  scrolls 59 lines, not 58, past Keyboard shortcuts' Agents commands
+  (one more row).
+- Test count: 1270 before, 1275 after (`cargo test --workspace`, Linux).
+- Checks: `cargo fmt --check` pass; clippy (Linux) pass; `cargo test
+  --workspace` pass; wasm32 `scryne-protocol` and `scryne-client` pass;
+  Windows clippy and build pass; `cargo audit` pass (8 allowed
+  warnings); `cargo deny check licenses` pass.
+- Drafts used: none of questions 03.
+- Deviations: the status line names profiles by their rows' names
+  (`Codex`), falling back to the ID; `scry profiles --detect` prints IDs.
+  The dialog's new line reads "Detect profiles looks again for agents
+  (or shells) installed since the daemon started." Detect profiles is
+  not added to any context menu (the plan names the palette and the
+  dialog). The 37 and 38 captures are unchanged as scripts; 38's
+  no-profile capture now shows the new button (Phase 11 adds
+  `44-detect`).
+- Developer observations added to Phase 14: none.
 
 ## Phase 10 - README, the guide and help
 

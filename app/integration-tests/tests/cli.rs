@@ -430,6 +430,61 @@ fn profiles_prints_each_profiles_origin_and_path() {
     }
 }
 
+/// An empty executable file `name` (`name.exe` on Windows) in `bin`.
+fn fixture_program(bin: &Path, name: &str) -> PathBuf {
+    let path = bin.join(if cfg!(windows) { format!("{name}.exe") } else { name.to_string() });
+    std::fs::write(&path, "").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    path
+}
+
+/// 022 Phase 09: `scry profiles --detect` asks the daemon to detect again,
+/// so an agent put on its login `PATH` after it started is printed as
+/// `added`, then listed; one taken away is `removed`. The daemon detects
+/// only in a folder of fixtures.
+#[test]
+fn profiles_detect_prints_what_appeared_and_went_then_lists() {
+    let world = World::new();
+    let bin = world.root.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let codex = fixture_program(&bin, "codex");
+    let text = scryned::settings::to_toml(&json!({
+        "env": {"PATH": bin.display().to_string(), "SHELL": bin.join("no-login-shell").display().to_string()},
+        "profiles": {"shell": {"name": "Shell", "kind": "shell"}},
+    }));
+    let _daemon = serve(&world, scryned::settings::Settings::parse(&text).unwrap());
+    world.login();
+    let shell = "shell\tShell\tshell\tsettings\t-".to_string();
+    let codex_line = format!("codex\tCodex\tagent\tdetected\t{}", codex.display());
+    // Detection at start follows the login environment's capture.
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        let listed = out(&world.scry_ok(&["profiles"], ""));
+        if listed.lines().collect::<Vec<_>>() == [shell.as_str(), codex_line.as_str()] {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "{listed}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+
+    let claude = fixture_program(&bin, "claude");
+    let listed = out(&world.scry_ok(&["profiles"], ""));
+    assert!(!listed.contains("claude"), "not before it detects again:\n{listed}");
+    let claude_line = format!("claude\tClaude Code\tagent\tdetected\t{}", claude.display());
+    let detected = out(&world.scry_ok(&["profiles", "--detect"], ""));
+    assert_eq!(detected.lines().collect::<Vec<_>>(), ["added\tclaude", &shell, &claude_line, &codex_line]);
+
+    std::fs::remove_file(&codex).unwrap();
+    let detected = out(&world.scry_ok(&["profiles", "--detect"], ""));
+    assert_eq!(detected.lines().collect::<Vec<_>>(), ["removed\tcodex", &shell, &claude_line]);
+    let detected = out(&world.scry_ok(&["profiles", "--detect"], ""));
+    assert_eq!(detected.lines().collect::<Vec<_>>(), [&shell, &claude_line], "nothing changed");
+}
+
 /// Another spelling of a root's directory: on Unix a link to it, as macOS's
 /// `/tmp` is to `/private/tmp`; on Windows the path in other case, as an
 /// 8.3 short name is another spelling of a long one.

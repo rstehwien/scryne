@@ -150,6 +150,7 @@ pub enum Cmd {
     ResumeSession,
     RemoveSession,
     CopySettingsEntry,
+    DetectProfiles,
     ShowChanges,
     ShowDiff,
     ChooseDiffTarget,
@@ -282,7 +283,7 @@ pub struct Meta {
 const RETIRED: [(&str, &str); 1] = [("view.close-tab", "view.close")];
 
 impl Cmd {
-    pub const ALL: [Self; 107] = [
+    pub const ALL: [Self; 108] = [
         Self::FindFile,
         Self::ShowAllFiles,
         Self::ShowHiddenFiles,
@@ -353,6 +354,7 @@ impl Cmd {
         Self::ResumeSession,
         Self::RemoveSession,
         Self::CopySettingsEntry,
+        Self::DetectProfiles,
         Self::ShowChanges,
         Self::ShowDiff,
         Self::ChooseDiffTarget,
@@ -1115,6 +1117,17 @@ impl Cmd {
                     "The profile's whole entry for the daemon's settings file",
                 )
             },
+            Self::DetectProfiles => Meta {
+                aliases: "detect find scan look installed new agent shell launch profiles path",
+                ..m(
+                    "profile.detect",
+                    "Detect profiles",
+                    Agents,
+                    'd',
+                    Needs::Workspace,
+                    "Find agents and shells installed since the daemon started",
+                )
+            },
             Self::ShowChanges => Meta {
                 aliases: "git status diff review",
                 ..m(
@@ -1835,6 +1848,18 @@ mod tests {
             assert_eq!(unique.len(), keys.len(), "{category:?} reuses a key: {keys:?}");
         }
         assert_eq!(Cmd::by_id("view.split-right"), Some(Cmd::SplitRight));
+    }
+
+    /// 022 Phase 09: Detect profiles is an Agents command on a workspace,
+    /// which the palette and Ctrl+K a d find
+    /// (`sessions::tests::detect_profiles_is_in_the_palette_and_the_no_profile_dialog`).
+    #[test]
+    fn detect_profiles_is_an_agents_command_on_a_workspace() {
+        let meta = Cmd::DetectProfiles.meta();
+        assert_eq!((meta.id, meta.label, meta.needs), ("profile.detect", "Detect profiles", Needs::Workspace));
+        assert!(Cmd::in_category(Category::Agents).contains(&Cmd::DetectProfiles));
+        assert_eq!(Cmd::by_id("profile.detect"), Some(Cmd::DetectProfiles));
+        assert_eq!(Cmd::DetectProfiles.keys(), "Ctrl+K a d");
     }
 
     #[test]

@@ -107,6 +107,8 @@ pub enum Answer {
     DiscardScratch(DocKey),
     /// Edit workspace settings… on the workspace.
     EditSettings(String),
+    /// Detect profiles on the workspace.
+    DetectProfiles(String),
 }
 
 /// A question with choices, such as closing an unsaved draft.
@@ -1270,6 +1272,7 @@ impl App {
                 self.edit_settings(&workspace);
                 Vec::new()
             }
+            Answer::DetectProfiles(workspace) => self.detect_profiles(&workspace),
         }
     }
 

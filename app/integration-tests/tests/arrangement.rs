@@ -8,7 +8,8 @@
 //! palette and a context menu; a right-click focusing the panel it lands in;
 //! New agent here from a document starting in its folder, New shell with
 //! no shell profile saying how to add one, and New agent here listing an
-//! agent detected on the login `PATH`, whose menu copies its settings entry.
+//! agent detected on the login `PATH`, whose menu copies its settings entry,
+//! and one installed after the daemon started only after Detect profiles.
 
 use scryne_integration_tests::{Button, Key, Pointer, Sandbox, Shot, Tty};
 
@@ -506,4 +507,44 @@ fn new_agent_lists_an_agent_detected_on_the_login_path_and_copies_its_entry() {
     assert!(shot.contains("alpha › Claude Code"), "the menu names the profile:\n{}", shot.text());
     tty.click(shot.locate("Copy settings entry"));
     tty.wait_for("Copied the settings entry through the terminal (OSC 52)");
+}
+
+/// 022 Phase 09 (021 Phase 14's finding): with detection on, a fixture
+/// agent put on alpha's login `PATH` after its daemon started is not in
+/// New agent here until Detect profiles, run from the palette, whose
+/// status line names it as appeared.
+#[test]
+fn an_agent_installed_after_the_daemon_started_is_listed_after_detect_profiles() {
+    let sandbox = Sandbox::with_detected_agent();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        let listed = sandbox.alpha.scry_ok(&["profiles"], "");
+        if String::from_utf8_lossy(&listed.stdout).contains("claude") {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "claude was never detected");
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    sandbox.install_detected("codex");
+    let tty = sandbox.started(160, 32);
+    let new_agent = || {
+        tty.click(tty.shot().locate("atlas"));
+        tty.keys(&[Key::Ctrl('k'), Key::Char('a'), Key::Char('n')]);
+        tty.wait_for("Add an agent")
+    };
+    let shot = new_agent();
+    assert!(shot.contains("Claude Code") && !shot.contains("Codex"), "not detected yet:\n{}", shot.text());
+    tty.key(Key::Esc);
+    tty.wait_gone("Add an agent");
+
+    tty.key(Key::Ctrl('p'));
+    tty.wait_for("Search: >");
+    tty.type_text("detect profiles");
+    tty.wait_for("› Detect profiles");
+    tty.key(Key::Enter);
+    tty.wait_until("the status line names Codex", |shot| {
+        status(shot).contains("Detect profiles on alpha: Codex appeared")
+    });
+    let shot = new_agent();
+    assert!(shot.contains("Claude Code") && shot.contains("Codex"), "{}", shot.text());
 }
