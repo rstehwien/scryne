@@ -13,9 +13,13 @@ Scenario 13 spec 018's navigator
 ([spec](../specs/018-navigator-spec.md), [plan](../specs/018-navigator-plan.md)),
 Scenario 14 spec 019's context menus, Layout button and tabs
 ([spec](../specs/019-arrangement-spec.md), [plan](../specs/019-arrangement-plan.md)),
-and Scenario 15 spec 020's editing: selection, the clipboard, find, Find in
+Scenario 15 spec 020's editing: selection, the clipboard, find, Find in
 files and scratches
-([spec](../specs/020-editing-spec.md), [plan](../specs/020-editing-plan.md)).
+([spec](../specs/020-editing-spec.md), [plan](../specs/020-editing-plan.md)),
+and Scenario 16 spec 021's protocol 0.3: daemon settings, detected launch
+profiles, the Git program, opening on the host, resize admission and folder
+completion
+([spec](../specs/021-protocol-next-spec.md), [plan](../specs/021-protocol-next-plan.md)).
 Terms follow [the TUI design](tui-design.md).
 
 Every scenario starts from `--reset`, so it begins with known fixtures. A part
@@ -131,8 +135,10 @@ terminal). If you used `--keep` or `--no-tui`, run `scripts/tui-sandbox.sh --sto
   - `docs/design.md` with two Mermaid diagrams, a Decision and tasks;
   - an unpushed commit (`CHANGELOG.md`), a staged change (`docs/design.md`),
     an unstaged change (`README.md`) and an untracked `TODO.md`.
-- Both daemons offer two launch profiles: **Shell**, and **Fixture agent**,
-  marked as an agent. The fixture agent prints, asks `Continue? [y/n]`, waits
+- Both daemons offer two launch profiles from their `settings.toml`:
+  **Shell**, and **Fixture agent**, marked as an agent. Profile detection is
+  off, so no agent or shell on this machine's `PATH` is listed; Scenario
+  16.2 turns it on. The fixture agent prints, asks `Continue? [y/n]`, waits
   for an answer and then finishes, reporting each state as an agent's hooks
   would; answered `n`, it reports an error and waits until ended. Resumed, its
   resume rule answers `resumed`.
@@ -429,8 +435,8 @@ Spec area: Terminals and file actions 1–4.
 4. In a second terminal, run `scripts/tui-sandbox.sh --no-tui` and the command
    it prints, at a different window size. Open the same shell from its row
    under `atlas` (select it and press Enter).
-5. In the second TUI, type into the shell, then take control (Ctrl+K a c).
-   Then Fit (Ctrl+K a f) in the first TUI.
+5. In the second TUI, type into the shell, then take control (Ctrl+K a c)
+   and Fit (Ctrl+K a f). Then Fit (Ctrl+K a f) in the first TUI.
 
 **Expected:**
 - Step 2 never changes the size. The view pads or clips the screen at the
@@ -438,8 +444,14 @@ Spec area: Terminals and file actions 1–4.
 - Step 3: each deliberate resize fits the shell once.
 - Step 4: the second TUI observes the same screen at the shell's size,
   padded or scrolled, and sends no resize on attach.
-- Step 5: the footer shows who holds control. Fit never takes another client's
-  control. A refused size applies when you next type in that TUI.
+- Step 5: typing in the second TUI takes control while it is free (`control
+  yours`), and Take control takes it when not; its Fit sizes the shell to
+  its panel. The first TUI's footer then reads `view only: another client
+  has control · W×H padded` (or `clipped`). Fit there never takes the other
+  client's control: it is refused, the status line says `Sized by another
+  client · Take control`, and the size stays the second TUI's. A refused
+  size is dropped: it is not applied when the other client lets go, and
+  typing in that TUI sends no resize with the keys.
 - Afterwards, run `scripts/tui-sandbox.sh --stop`.
 
 ### 4.4 File and folder actions
@@ -450,21 +462,25 @@ Spec area: Terminals and file actions 1–4.
    default app, Show in file manager (the label is Show in Finder on macOS,
    Show in Explorer on Windows).
 3. Right-click `FILES` under `atlas`, and New shell here.
-4. Expand `beacon`, right-click `README.md` in its Files › More…, and point
-   at Open in default app.
+4. Expand `beacon`, right-click `README.md` in its Files › More…, and run
+   Show in file manager.
 5. Repeat Copy path in a session without a system clipboard, such as SSH, tmux
    without `set-clipboard on`, GNU screen or the Linux console.
 
 **Expected:**
-- Step 2: the absolute host path and `README.md` reach the clipboard. The file
-  opens in the default app. The file manager opens with the file selected.
-  A program file is asked about before it is opened.
+- Step 2: the absolute host path and `README.md` reach the clipboard. Open
+  in default app and Show in file manager are asked of alpha's daemon,
+  which opens on its host's desktop, here this machine's: the file opens in
+  the default app (`Opened README.md`), and the file manager opens with the
+  file selected (`Showed README.md in the file manager`). A program file is
+  asked about before it is opened (Scenario 16.4).
 - Step 3: a shell starts in the atlas folder, in the `atlas` project, and opens
   in Terminals.
-- Step 4: Open in default app and Show in file manager are greyed; pointed
-  at, the status line says why, `beta is not on this machine; opening on
-  its host needs the daemon's host open request, which the next protocol
-  adds`, cut with `…` where the window is narrower. Copy path still works.
+- Step 4: beta's daemon shows the file on its own host, which for the
+  sandbox is this machine: the file manager opens with beacon's
+  `README.md` selected. A workspace on another machine opens there, on that
+  machine's desktop; a host with no desktop session says so (Scenario
+  16.4).
 - Step 5: with no clipboard of its own (over SSH, or with no display), Scry
   copies through the terminal: `Copied the path through the terminal (OSC
   52)`. Where the terminal would drop OSC 52 (tmux without `set-clipboard
@@ -953,7 +969,7 @@ long path.
    ```
    export SCRYNE_CLIENT_DIR="$PWD/app/target/tui-sandbox/client" SCRYNE_CREDENTIAL_STORE=file \
      SCRYNED_STATE_DIR="$PWD/app/target/tui-sandbox/alpha/state" \
-     SCRYNED_CONFIG="$PWD/app/target/tui-sandbox/alpha/settings.jsonc" \
+     SCRYNED_CONFIG="$PWD/app/target/tui-sandbox/alpha/settings.toml" \
      SCRYNED_TEST_TRASH_DIR="$PWD/app/target/tui-sandbox/alpha/trash" \
      PATH="$PWD/app/target/debug:$PATH"
    beacon="$PWD/app/target/tui-sandbox/work/beta/beacon"
@@ -1451,10 +1467,10 @@ fit.
   `FILES` with a `+` at its
   right, the filter bar `All │ Changed   ⌕ filter`, atlas's folder's
   entries (Scenario 13.2) and `+ Add folder…` last.
-- Step 3: the picker lists `Fixture agent` and, last, `Add an agent`,
-  greyed; pointed at or selected, it says in the status line `add a launch
-  profile with "agent": true to scryned's settings file on alpha's host`
-  (cut where it does not fit). Enter starts the fixture agent: its row,
+- Step 3: the picker lists `Fixture agent` and, last, `Add an agent`, whose
+  detail reads `Edit workspace settings…: a profile with agent = true in`
+  alpha's settings file (cut where it does not fit); Enter on it would open
+  that file (Scenario 16.2). Enter starts the fixture agent: its row,
   `◆ Fixture agent  atlas  ↻`, stands where the `AGENTS` label would, one
   step under the project, with no label above it: it is the group's only
   row. The two offers are gone. Soon the row ends in `? input`, and `atlas`
@@ -1629,9 +1645,9 @@ fit.
 - Step 2: the band's menu, titled `beta`, lists Add workspace… and New
   project…; Reconnect workspace, Rename workspace… and Edit workspace
   settings…; Remove workspace… and Forget and revoke…; then More…, which
-  adds Reconnect all workspaces. Edit workspace settings… is greyed;
-  pointed at, the status line says why: it `opens the daemon's settings
-  file once protocol 0.3 (021) serves it`.
+  adds Reconnect all workspaces. Pointed at, Edit workspace settings… says
+  in the status line `Open the daemon's settings file: launch profiles,
+  agents, environment` (Scenario 16.2 uses it).
 - Step 3: the prompt reads `Name: beta` and says it renames the connection
   profile on this machine, which `scry --connection` takes; the daemon and
   other clients are unchanged. The band reads `▣ beta-2`.
@@ -1800,7 +1816,7 @@ the status line, and right-click.
 3. Press Esc. Click **Ctrl+P Palette** and type `term`. Point at `Fit
    terminal to panel`, then move the pointer off the palette.
 4. Press Esc. Make the window about 100 columns wide, press Ctrl+K,
-   then `p`, and point at `Edit workspace settings…`.
+   then `a`, and point at `Copy settings entry`.
 
 **Expected:**
 - Step 2: no row holds more than its name and its letter. The status line
@@ -1817,9 +1833,11 @@ the status line, and right-click.
   cannot run (`select a terminal first`); with the pointer off the list,
   the status line names the selected row again: New shell here, and why it
   cannot run here (`select a project, a folder or a file first`).
-- Step 4: Esc closes the palette. The reason (`opens the daemon's settings
-  …`) follows `Input → Ctrl+K menu`, no notice before it, and is cut with
-  `…` before the button and keycaps; nothing is drawn over them.
+- Step 4: Esc closes the palette. The reason (`choose a profile first:
+  right-click it in New agent here or New shell here`) follows `Input →
+  Ctrl+K menu`, no notice before it, and is cut with `…` before the button
+  and keycaps (`choose a profile first: righ…` at 100 columns); nothing is
+  drawn over them.
 
 ### 14.3 The mouse alone
 
@@ -1931,11 +1949,12 @@ the status line, and right-click.
 4. Quit with Files › Quit (Ctrl+K f q). Take the shell profile out of
    alpha's settings, then start again:
    ```
-   sed -i.bak '/"shell":/d' app/target/tui-sandbox/alpha/settings.jsonc
+   sed -i.bak '/^\[profiles.shell\]/,/^$/d' app/target/tui-sandbox/alpha/settings.toml
    scripts/tui-sandbox.sh -- --glyphs unicode
    ```
 5. Select `atlas` and New shell here (Ctrl+K a t). Read the dialog, then
    press Esc. Then New agent here (Ctrl+K a n), and press Esc.
+6. New shell here (Ctrl+K a t) again, and press Enter.
 
 **Expected:**
 - Step 2: the agent starts in the document's folder and project: its row
@@ -1947,12 +1966,16 @@ the status line, and right-click.
   `lost`: the sandbox stopped alpha's daemon when the TUI quit.
 - Step 5: with no shell profile, New shell here opens **Add a shell
   profile**: `alpha has no shell launch profile, so New shell here has
-  nothing to start.` It names scryned's settings file on alpha's host,
-  `~/.config/scryned/settings.toml` on Linux and macOS (or the file
-  `SCRYNED_CONFIG` names there, as the sandbox's does), says to restart scryned after adding the
-  table, and shows the table to copy, `[profiles.shell]` with `name = "Shell"`
-  and `kind = "shell"`, with **Copy example** and **Close**. New agent here still
-  lists Fixture agent, then Add an agent.
+  nothing to start.` It names the settings file alpha's daemon reads, here
+  `…/tui-sandbox/alpha/settings.toml` (`~/.config/scryned/settings.toml` for
+  a daemon of your own on Linux and macOS), and shows the table to add,
+  `[profiles.shell]` with `name = "Shell"` and `kind = "shell"`, with
+  **Edit workspace settings…** (Enter), **Copy example** (`y`) and
+  **Close**, and says `Edit workspace settings… opens that file here; once
+  saved, the daemon applies it.`: no restart is needed. New agent here
+  still lists Fixture agent, then Add an agent.
+- Step 6: Enter opens alpha's `settings.toml` in Documents, in Source
+  (Scenario 16.2), to add the table and save.
 
 ### 14.7 Go to attention and quitting from a terminal
 
@@ -2391,6 +2414,277 @@ selection.
 - Step 7: `README.md` opens in Following file with its own text. `head`
   shows `# Atlas`, `# Atlas (draft)`, `Replaced from a new file.` and
   `Replaced from a new file.`
+
+## 16. Protocol 0.3: daemon settings, profiles, opening on the host and resizing
+
+Spec area: 021 Exact version 1–2, Settings file 1–7, Detected launch
+profiles 1–7, Git program 2, Host open 2, Resize admission 2, Folder
+completion 2; the fixes of plan Phases 11 and 12
+([spec](../specs/021-protocol-next-spec.md), [plan](../specs/021-protocol-next-plan.md)).
+
+Each scenario starts past the Glyph check with `-- --glyphs unicode`, in a
+window about 172 columns by 48 rows. "Another terminal" means a shell at the
+repository root; where it runs `scry`, give it the sandbox's environment as
+Scenario 9.8 step 1 does. Two scenarios set a test variable on one sandbox
+daemon, as the tests do: `SCRYNED_TEST_PROTOCOL_VERSION` makes it claim
+another protocol version, and `SCRYNED_TEST_NO_DESKTOP` with
+`SCRYNED_TEST_OPENER` makes it a host with no desktop session that records
+each open request in a file instead of opening anything.
+
+### 16.1 A workspace of another protocol version
+
+1. `scripts/tui-sandbox.sh --reset --no-tui`. Then start beta again,
+   claiming protocol 0.4:
+   ```
+   scripts/tui-sandbox.sh --stop beta
+   SCRYNED_TEST_PROTOCOL_VERSION=0.4 scripts/tui-sandbox.sh --no-tui
+   ```
+2. From another terminal, with the sandbox's environment:
+   `scry --connection beta ls`, then `scry --connection beta version`,
+   then `scry version`.
+3. `scripts/tui-sandbox.sh -- --glyphs unicode`. Expand `atlas` and open
+   `README.md` from its Files.
+4. About (Ctrl+K ? a). Press Esc, and quit (Ctrl+Q).
+
+**Expected:**
+- Step 2: `ls` exits 1 with `scry: this scry speaks protocol 0.3 and the
+  daemon protocol 0.4: install a scry and scryned that speak the same
+  protocol version`. `version` prints `scry 0.0.0` and then `scryned
+  unreachable:` with the same sentence. `scry version`, against alpha,
+  prints `scryned 0.0.0  protocol 0.3  workspace …`, then `git`, the Git
+  program alpha's daemon found and its version (`/usr/bin/git  git version
+  …` on most Linux hosts).
+- Step 3: beta's band reads `▣ beta  wss ✗`, with the same sentence under
+  it and `Projects not yet known`. Alpha is untouched: atlas expands and
+  `README.md` opens.
+- Step 4: About lists alpha with `scryned 0.0.0 · protocol 0.3`, its route,
+  `live`, and the line `Git /usr/bin/git · git version …`; beta with
+  `scryned version unavailable` and `remote route · incompatible`.
+- The next `--reset` starts beta at protocol 0.3 again.
+
+### 16.2 Detected profiles, Edit workspace settings… and `scry profiles`
+
+1. `scripts/tui-sandbox.sh --reset --no-tui`. From another terminal, make
+   an empty program called `claude`, which stands in for Claude Code:
+   ```
+   mkdir -p app/target/tui-sandbox/bin
+   printf '#!/bin/sh\n' > app/target/tui-sandbox/bin/claude
+   chmod +x app/target/tui-sandbox/bin/claude
+   ```
+   Then `scripts/tui-sandbox.sh -- --glyphs unicode`.
+2. Right-click `alpha`'s band › Edit workspace settings….
+3. Click the end of line 4, `profileDetection.enabled = false`. Replace
+   `false` with `true`, press Enter, and type the line below, with the
+   repository's full path in place of `REPO`. Save (Ctrl+S).
+   ```
+   env.PATH = "REPO/app/target/tui-sandbox/bin:/usr/bin:/bin"
+   ```
+4. Select `atlas` and New agent here (Ctrl+K a n). Right-click `Claude
+   Code` › Copy settings entry. Paste it into a shell with the terminal's
+   own paste.
+5. From another terminal: `scry profiles`.
+6. In the settings document, click the end of the last line, `icon =
+   "agent"`. Press Enter, type `[profiles.claude`, press Enter, type `name =
+   Claude`, and Save.
+7. Add the missing `]` and the quotes around `Claude`, then three lines
+   after it: `kind = "agent"`, `command = "claude"` and `agent = true`.
+   Save. Select `atlas` and New agent here (Ctrl+K a n); press Esc.
+
+**Expected:**
+- Step 2: `settings.toml` opens in Documents, in Source, its state line
+  `Following file · alpha's daemon settings: …/tui-sandbox/alpha/settings.toml`.
+  The status line reads `Input → document settings.toml · no project ·
+  alpha`. It is the daemon's own file, read through alpha's daemon; Open
+  configuration still opens only this client's files.
+- Step 3: typing turns the header to `Editing draft`; Save says `Saved
+  settings.toml` and the header returns to `Following file`. Alpha's
+  daemon applies the file at once and looks for agents and shells on the
+  new `PATH`.
+- Step 4: the picker lists the settings file's profile first, `Fixture
+  agent  program · /bin/sh …`, then the detected one, `Claude Code
+  detected · …/tui-sandbox/bin/claude`, then Add an agent. The right-click
+  replaces the picker with `alpha › Claude Code`: Copy settings entry, Edit
+  workspace settings… and More…. Copy says `Copied the settings entry
+  through the terminal (OSC 52)` over SSH, or that it copied to the
+  clipboard. The pasted entry starts `# Detected at
+  …/tui-sandbox/bin/claude; in settings.toml this entry replaces the
+  detected one`, then `[profiles.claude]` with its `name`, `kind`,
+  `command` and `agent = true` and the resume commands Claude Code
+  documents.
+- Step 5: one line per profile, by ID, name, kind, origin and path:
+  `shell  Shell  shell  settings  -`, `fixture-agent  Fixture agent
+  program  settings  -`, `claude  Claude Code  agent  detected
+  …/tui-sandbox/bin/claude`, and a line for each catalog shell in
+  `/usr/bin` or `/bin`, such as `bash  Bash  shell  detected  /usr/bin/bash`.
+  Nothing on this machine was run to find them.
+- Step 6: Save writes nothing. The status line says `settings.toml was not
+  saved: line 23, column 17: unclosed table, expected `]`; your draft is
+  kept`, and the state line `Editing draft · not saved: line 23, column
+  17: …`. The tab keeps its `●`.
+- Step 7: `Saved settings.toml`. New agent here lists `Claude  agent ·
+  claude` first: a settings profile with a catalog entry's ID replaces the
+  detected one whole. Then Fixture agent and Add an agent.
+
+### 16.3 A hand edit, reloaded
+
+Continues from 16.2, with `scry tui` running.
+
+1. From another terminal:
+   `printf 'oops\n' >> app/target/tui-sandbox/alpha/settings.toml`. Wait
+   five seconds.
+2. Take the line out again and change a limit:
+   ```
+   sed -i.bak '$d' app/target/tui-sandbox/alpha/settings.toml
+   printf '\n[limits]\nsessions = 32\n' >> app/target/tui-sandbox/alpha/settings.toml
+   ```
+   Wait five seconds.
+3. Quit (Ctrl+Q) and run `scripts/tui-sandbox.sh -- --glyphs unicode` (no
+   reset).
+
+**Expected:**
+- Step 1: alpha's band reads `Settings not applied: line 28, column 5: key
+  with no value, expected `=` · Edit workspace settings…`. The daemon keeps
+  its running settings: New agent here still lists Claude. The settings
+  document follows the file and shows `oops` on its last line.
+- Step 2: the error goes, and the band reads `Waiting for scryned's next
+  start: limits`: a limit, like a listener or an allowed origin, applies
+  when the daemon starts again. Beta's band shows no note at any step.
+- Step 3: alpha's band has no note: the daemon started with the new limit.
+
+### 16.4 Opening on the host
+
+1. `scripts/tui-sandbox.sh --reset -- --glyphs unicode`. From another
+   terminal, put a program in atlas:
+   ```
+   printf 'echo built\n' > app/target/tui-sandbox/work/alpha/atlas/build.cmd
+   chmod +x app/target/tui-sandbox/work/alpha/atlas/build.cmd
+   ```
+2. Expand `atlas`. Select `README.md` in its Files, and Show in file
+   manager (Ctrl+K f m).
+3. Select `build.cmd` and Open in default app (Ctrl+K f a). Press Esc. Do it
+   again, and press Enter.
+4. Collapse `atlas`, expand `beacon`, select its `README.md`, and Show in
+   file manager (Ctrl+K f m).
+5. From another terminal, start beta again as a host with no desktop
+   session:
+   ```
+   scripts/tui-sandbox.sh --stop beta
+   SCRYNED_TEST_OPENER="$PWD/app/target/tui-sandbox/beta/opened.jsonl" SCRYNED_TEST_NO_DESKTOP=1 \
+     scripts/tui-sandbox.sh --no-tui
+   ```
+   When beta's band shows `●` again, select beacon's `README.md` and Show
+   in file manager (Ctrl+K f m). Then press Ctrl+K, then `f`, and point at
+   Show in file manager.
+
+**Expected:**
+- Step 2: alpha's daemon, asked through `host.open`, shows the file on its
+  host's desktop, this machine's: the file manager opens with `README.md`
+  selected, and the status line says `Showed README.md in the file
+  manager`. `scry tui` opens nothing itself.
+- Step 3: Open asks first, in **Confirm**: `build.cmd: it is marked
+  executable, so opening it may run it. Enter opens it · Esc cancels`. Esc
+  opens nothing. Enter opens it with the host's default application:
+  `Opened build.cmd`. Show in file manager never asks.
+- Step 4: beta's daemon shows beacon's `README.md` the same way, on its own
+  host. For a workspace on another machine, that machine's desktop opens
+  it.
+- Step 5: nothing opens: `beta: Showing README.md failed: the test opener
+  has no desktop session`. In the Files menu, Open in default app and Show
+  in file manager are greyed for beta's items; pointed at, the status line
+  says `beta opens nothing on its host: the test opener has no desktop
+  session`. They work again for atlas's files. A daemon with no desktop of
+  its own, run as a service or over SSH, gives its own reason, `no desktop
+  session`.
+
+### 16.5 A passive second client
+
+1. `scripts/tui-sandbox.sh --reset --keep -- --glyphs unicode`. Select
+   `atlas` and activate it (Ctrl+K p a). New shell here (Ctrl+K a t),
+   Enter, and run `echo first`.
+2. In a second terminal of a different size, run
+   `scripts/tui-sandbox.sh --no-tui` and the command it prints, with
+   `--glyphs unicode` after `tui`. If the shell's tab is not shown, open it
+   from its row under `atlas`.
+3. In the first TUI, run `echo again` in the shell. Within five seconds,
+   resize the second TUI's window.
+4. In the second TUI, Take control (Ctrl+K a c), then Fit terminal to
+   panel (Ctrl+K a f).
+5. Quit both, then `scripts/tui-sandbox.sh --stop`.
+
+**Expected:**
+- Step 2: the second TUI shows the shell's screen at the first one's size,
+  padded or clipped (`clipped: scroll, or Fit`), and sends no resize: the
+  first TUI's footer keeps its size.
+- Step 3: typing gives the first TUI control (`control yours`). The second
+  TUI's window resize is refused: its status line says `Sized by another
+  client · Take control`, its footer `view only: another client has
+  control · W×H`, and the shell keeps its size. The refused size is not
+  tried again later.
+- Step 4: `you have control`; Fit sizes the shell to the second TUI's
+  panel, and the first TUI's footer reads `view only: another client has
+  control · W×H padded`.
+
+### 16.6 Folder completion anywhere on the host
+
+1. `scripts/tui-sandbox.sh --reset -- --glyphs unicode`.
+2. Select `beta`'s band and New project… (Ctrl+K p p). Type
+   `notes-on-beta` and press ↓. Type the repository's full path, then
+   `/app/target/tui-sandbox/work/alpha/`.
+3. Type `n`, press Tab, then Enter.
+
+**Expected:**
+- Step 2: the Folder field reads `a folder on beta's host; ~ is its home`.
+  Once a `/` is typed, beta's daemon lists that folder's subfolders, though
+  none is under beta's roots: `atlas/`, `atlas-remote.git/` and `notes/`.
+  Typing `~/` lists the daemon user's home the same way.
+- Step 3: Tab completes `…/work/alpha/notes/`. Enter makes the project:
+  `Created project notes-on-beta in beta`, and its Files lists `ideas.md`.
+
+### 16.7 Attention, a project's counts, a lost session and the Files tree
+
+1. `scripts/tui-sandbox.sh --reset -- --glyphs unicode`. Select `atlas` and
+   activate it (Ctrl+K p a).
+2. New agent here (Ctrl+K a n), Enter, and let it ask. New agent here
+   again; when it asks, type `n` and Enter. New agent here a third time;
+   type `y` and Enter.
+3. New shell here (Ctrl+K a t), Enter. End agent or shell… (Ctrl+K a e),
+   and press `e`.
+4. In atlas's Files, expand `docs`. From another terminal:
+   `mkdir app/target/tui-sandbox/work/alpha/atlas/docs/drafts`.
+5. Quit (Ctrl+K f q) and run `scripts/tui-sandbox.sh -- --glyphs unicode`
+   (no reset).
+
+**Expected:**
+- Step 2: the agents' rows end in `? input`, `✗ error` and `○ done` (read,
+  since its tab is in view). atlas's row reads `? 1 ✗ 1`: a badge for each
+  need, counting only its own sessions, the most pressing first; a read
+  completion counts for none, an unread one adds `● 1`. Attention lists
+  the three in that order.
+- Step 3: the shell's row reads `○ ended`, and its Attention line `○ alpha ·
+  atlas · Shell  ended`: the row's word, not `done`.
+- Step 4: `drafts` appears under `docs` within a few seconds, with no key
+  pressed.
+- Step 5: the agent that was asking reads `○ lost`, and Attention no
+  longer lists it: what it waited for went with its process. The others
+  keep `✗ error` and `○ done`, and atlas reads `✗ 1`.
+
+### 16.8 An SSH workspace that needs an answer
+
+This needs an SSH host of your own (Scenario 13.5's SSH route) where `ssh`
+asks something: a key with a passphrase that no agent holds, or a password.
+Not run by the agent: the sandbox has no SSH route; `tests/routes.rs`
+covers it with the harness's `sshd`.
+
+1. Add workspace… (Ctrl+K p n) on the SSH route, answering `ssh` in the
+   terminal. Quit, and start `scry tui` again.
+2. Reconnect workspace (Ctrl+K p r) on its band, and answer `ssh`.
+
+**Expected:**
+- Step 1: nothing is drawn over the screen: the band reads `ssh ✗`, `ssh
+  needs an answer: …` with what `ssh` said, and `Reconnect to answer it in
+  this terminal`.
+- Step 2: `scry tui` hands the terminal to `ssh`, which asks; answered, it
+  takes the terminal back, and the band reads `ssh ●`.
 
 ## Checking without an interactive terminal
 

@@ -1814,7 +1814,7 @@ Developer observations added to Phase 16: none.
 Goal: `docs/tui-walkthrough.md` covers 021 with scenarios that run against a scratch sandbox, and the docs describe protocol 0.3 as shipped.
 
 ### Tasks
-- [ ] Walkthrough Scenario 16 covers:
+- [x] Walkthrough Scenario 16 covers:
   - a mismatched workspace;
   - detected profiles and `scry profiles`;
   - Copy settings entry;
@@ -1825,16 +1825,16 @@ Goal: `docs/tui-walkthrough.md` covers 021 with scenarios that run against a scr
   - a passive second client;
   - folder completion outside the roots;
   - the Phase 11–12 fixes.
-- [ ] Fix stale text in earlier scenarios: `settings.jsonc`, the
+- [x] Fix stale text in earlier scenarios: `settings.jsonc`, the
       refused-resize rule, and local opening.
-- [ ] `docs/scryned-protocol.md` holds all of 0.3. Check it section by
+- [x] `docs/scryned-protocol.md` holds all of 0.3. Check it section by
       section against the code. `docs/scryned-protocol-next.md` keeps
       nothing implemented and says so.
-- [ ] Update `docs/scryned-design.html` (the HTML walkthrough),
+- [x] Update `docs/scryned-design.html` (the HTML walkthrough),
       `docs/tui-design.md`, `docs/platform-testing.md`, `TODO.md`
       (Protocol-next; OSC 26 stays a watch item) and `tui/mod.rs`'s
       module table.
-- [ ] Run every scenario against a scratch sandbox through the terminal
+- [x] Run every scenario against a scratch sandbox through the terminal
       driver, never the developer's own, and list findings.
 
 ### Acceptance criteria
@@ -1850,6 +1850,98 @@ Goal: `docs/tui-walkthrough.md` covers 021 with scenarios that run against a scr
 - Run the scenarios the way 019 Phase 09 and 020 Phase 11 did. The real
   opener is not run: record what is shown, not what opens.
 
+### Evidence
+
+Implemented 2026-12-11 (implement-spec, Phase 14 subagent). Drafts used:
+questions 04, 1 (16.1: a daemon of another version named with both
+versions), 2 (16.3: `limits` waits for the next start), 3 (16.6:
+`host.listFolders` completes outside the roots), 4 (the protocol reference's
+leftover `settings.jsonc`), 5 and 6 (16.7: a badge per need; a lost
+session's attention).
+
+- Walkthrough: new Scenario 16 (16.1 a workspace of another protocol
+  version, CLI and band and About; 16.2 detected profiles, Edit workspace
+  settings… with a save and an invalid save, Copy settings entry and `scry
+  profiles`; 16.3 a hand edit reloaded, an invalid one on the band and a
+  limit waiting for the next start; 16.4 Show in file manager, an
+  executable's confirmation, beta's opening and a host with no desktop;
+  16.5 a passive second client and the refused resize; 16.6 folder
+  completion outside the roots; 16.7 Phase 12's fixes: counts per need,
+  `ended` in Attention, a lost session, the Files tree's watch; 16.8 Phase
+  11's SSH answer, not run: the sandbox has no SSH route). Stale text
+  fixed: the opening (Scenario 16, spec 021); What the sandbox holds
+  (detection off); 4.3 step 5 (the refused resize is dropped, not applied
+  on typing); 4.4 steps 2 and 4 (Open and Show through the daemon, beta's
+  too); 9.8 (`settings.toml`); 13.1 step 3 (Add an agent runs Edit
+  workspace settings…); 13.6 step 2 (the command is available); 14.2 step
+  4 (Copy settings entry's reason, as no Projects command is greyed now);
+  14.6 steps 4–6 (`sed` on `settings.toml`, the dialog's three offers, no
+  restart).
+- Docs: `scryned-protocol.md` checked section by section against
+  `scryne-protocol` and `scryned` (header names 0.3; the deferred features
+  moved in from the next document; state machine "compare protocol
+  versions"; jobs name `git.discover`; `host.listFolders` among the Page and
+  `total` methods; `profile.probe` answers `unsupported`; the consistency
+  note no longer speaks of a negotiated snapshot capability; Contract index
+  rows for profiles, settings, resize admission and host open). All 76
+  methods and every event were already documented. `scryned-protocol-next.md`
+  says 0.3 implemented everything it held and it holds nothing.
+  `scryned-design.html`: 0.3 throughout (title and chips, `settings.toml`
+  paths, the one-`version` descriptor and initialize, `-32002` with both
+  versions, detected profiles and no defaults, no `terminal.startAgent`,
+  the five new methods, settings reload, Git resolution, resize admission,
+  opening on the host; the mockup's initialize, `scry version` and resize).
+  `tui-design.md`: Edit workspace settings… available, the no-profile
+  dialog's offers, the profile pickers and Copy settings entry, the band's
+  settings notes, host open as shipped (same labels, `no-desktop`
+  disabling, the executable rule), protocol 0.3 in Client state, and the
+  `profileName` meta key. `platform-testing.md`: protocol 0.3 in the rows
+  scripts' tables and W04, the test opener and detection off in the suite's
+  worlds, `tests/protocol.rs` and the 018–020 test files in its table.
+  `TODO.md`: 021's entry (questions 04 open, Phases 01–14 done), and
+  Protocol-next says the next document holds nothing; OSC 26 stays.
+  `tui/mod.rs`: 021's phases in the module table; `host` touches only the
+  clipboard.
+- How run: a temporary ignored integration test drove a shell through the
+  harness's `Tty` at 172 × 48 (a second `Tty` for the second client), with
+  `SSH_CONNECTION` set, `DISPLAY` and `WAYLAND_DISPLAY` empty, `HOME` and
+  every world under the scratchpad, and `SCRYNED_TEST_OPENER` set for the
+  sandbox's daemons, so nothing opened on the desktop; it ran
+  `scripts/tui-sandbox.sh --dir` a scratch directory with `--bin`. The
+  developer's own daemons, including the default sandbox's, were left
+  alone. The test, the scratch sandbox and every daemon it started are
+  gone. Two passes: an exploring one, then the scenarios as written.
+  Every new or changed scenario ran, except 16.8 (no SSH route); 16.5 and
+  16.7 ran only in the first pass, 16.7 with its restart before the
+  shell's End and the new folder. Two expected lines were corrected to what
+  ran (4.3 step 5: Fit is refused only at another size; 14.2 step 4: where
+  the reason is cut). OSC 52's copied text is not readable through the
+  driver; 16.2's pasted entry follows `sessions/tests.rs`.
+- Tests added: none. Test count: 1199 before, 1199 after.
+- Findings, 021's own (added to Phase 15): beta's band once read `Waiting
+  for scryned's next start: listeners` right after `--reset`; the
+  `rows.sh` and `rows.ps1` version checks still expect `protocol 0.2`.
+- Outside 021 (not routed here): no client sends `profile.detect`, so an
+  agent installed after the daemon started is listed only after a restart
+  or a settings change; in Focus mode, New shell here on a selected
+  project that is not active starts the shell but leaves its tab hidden
+  (Terminals reads empty, `Started`) until the project is activated; Enter
+  on End agent or shell…'s question did nothing twice (`e` ends it).
+- Checks: `cargo fmt --check` pass; `cargo clippy` (pedantic, `-D
+  warnings`) pass after one repair (a `doc_markdown` lint on `BatchMode`
+  in the new module table); `cargo test --workspace` pass (1199); wasm32
+  `scryne-protocol` pass; wasm32 `scryne-client` pass; Windows clippy pass
+  (after the same repair); Windows build pass; `cargo audit` pass (8
+  allowed warnings); `cargo deny check licenses` pass.
+- Deviations: Scenario 16 uses two test seams on one sandbox daemon
+  (`SCRYNED_TEST_PROTOCOL_VERSION`, and `SCRYNED_TEST_NO_DESKTOP` with
+  `SCRYNED_TEST_OPENER`), as no sandbox daemon can otherwise speak another
+  version or lack a desktop; the walkthrough says so. 14.2 step 4 now
+  points at Copy settings entry, since Edit workspace settings… is no
+  longer greyed.
+- Developer observations added to Phase 16: none (its rows already cover
+  the desktop opener, SSH answers and detection on owner machines).
+
 ## Phase 15 - Findings from Phase 14
 
 Runs before Phase 16, which stays deferred. Takes the Phase 14 findings
@@ -1858,7 +1950,24 @@ that are 021's own; its tasks are filled in when Phase 14 reports.
 Goal: protocol 0.3, settings, profiles, host open and resize behave as the walkthrough describes.
 
 ### Tasks
-- [ ] (filled in from Phase 14's findings)
+- [ ] Phase 14 finding: right after `scripts/tui-sandbox.sh --reset`,
+      beta's band once read `Waiting for scryned's next start: listeners`.
+      The script pins beta's bound port in `settings.toml` after the first
+      start (`127.0.0.1:0` becomes `127.0.0.1:PORT`), and when the
+      settings watcher sees that rewrite the reload counts the listener as
+      changed, though it names the address already bound (seen once in
+      several resets; it depends on when the watcher takes its first
+      stamp). A listener whose address names the port the daemon bound for
+      it is unchanged. Test in `scryned/tests/settings.rs`: a daemon
+      started on `127.0.0.1:0`, its file rewritten with the bound port,
+      reloads and reports no `pendingRestart`; a different port is still
+      named.
+- [ ] Phase 14 finding: `integration-tests/platform/rows.sh` (line 561)
+      and `rows.ps1` (line 668) check `version: protocol 0.2`, but `scry
+      version` prints `protocol 0.3`, so section 2 fails against a 021
+      build. Check the protocol `scryne_protocol::types::VERSION` names.
+      Test in `tests/platform.rs`: each script's expected protocol is
+      that version.
 - [ ] Phase 11 finding: Add workspace…'s check of the new token after the
       bootstrap (`run::sign_in`) dials without BatchMode, so a password-only
       host asks a second time over the screen; dial it in BatchMode.

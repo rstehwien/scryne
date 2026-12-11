@@ -87,10 +87,13 @@ it), then `generate-plan` and `implement-spec`.
    folder completion outside roots, Edit workspace settings… and settings
    reload on change. Questions 01, [questions
    02](specs/021-protocol-next-questions-02.md) and [questions
-   03](specs/021-protocol-next-questions-03.md) are folded; nothing is
-   open. Its plan checks each catalog agent's command, Cursor CLI's
-   `cursor-agent` and resume flags against that CLI's current `--help` and
-   install script.
+   03](specs/021-protocol-next-questions-03.md) are folded; [questions
+   04](specs/021-protocol-next-questions-04.md) (a mismatch with a daemon
+   of another shape, limits on reload, `host.listFolders`'s shape, a
+   leftover `settings.jsonc`, a project row's counts, a lost session's
+   attention) are open, their recommendations the working draft. Phases
+   01–14 are done (Scenario 16 of the [walkthrough](docs/tui-walkthrough.md));
+   Phase 15 takes the walkthrough's findings.
 9. [ ] [022 getting started](specs/022-getting-started-spec.md)
    ([questions](specs/022-getting-started-questions-01.md)): install
    scripts, `scryned service`, `scry tui` starting the local daemon, the
@@ -150,16 +153,13 @@ it), then `generate-plan` and `implement-spec`.
 
 ## Protocol-next
 
-Each item is in [scryned-protocol-next](docs/scryned-protocol-next.md); the
-TUI waits on them ([014 handoff](specs/014-tui-prototype-plan.md#handoff)).
-The first four are drafted as [021 protocol 0.3](specs/021-protocol-next-spec.md).
+Accepted protocol changes wait in
+[scryned-protocol-next](docs/scryned-protocol-next.md) until a coordinated
+runtime cycle implements them. [021 protocol 0.3](specs/021-protocol-next-spec.md)
+implemented everything it held (detected launch profiles, the Git program,
+`host.open`, resize admission, exact-version initialization, daemon settings
+in TOML), so it holds nothing now.
 
-- [ ] Detected launch profiles, so New agent and New shell work without
-  hand-written settings.
-- [ ] The `git` program setting and its resolution on the login `PATH`.
-- [ ] `host.open`, for opening or showing files on a remote daemon's desktop.
-- [ ] Deliberate resize admission and exact-version initialization, in a
-  coordinated runtime cycle.
 - [ ] Watch OSC 26, the proposed terminal agent protocol
   (<https://otty.sh/learn/osc-26-terminal-agent-protocol/>). It is
   informational today; map it to attention if it stabilizes.

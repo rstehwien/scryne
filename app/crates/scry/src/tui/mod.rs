@@ -10,39 +10,39 @@
 //!
 //! | Module | Holds | Phase |
 //! | --- | --- | --- |
-//! | `mod` (here) | Settings, profiles and dialers; the terminal; the event loop; `--snapshot` | 01 |
-//! | [`link`] | One connection worker per profile: connect, sync, follow, reconnect | 01 |
-//! | [`model`] | Per-workspace state: link, daemon, last rows, changed files, projects' folders and sessions | 01, 018/01, 018/05, 018/07 |
-//! | [`summary`] | Counts and adaptive summary layout | 01 |
+//! | `mod` (here) | Settings, profiles and dialers; the terminal; the event loop; `--snapshot`; handing the terminal to `ssh` for Reconnect | 01, 021/11 |
+//! | [`link`] | One connection worker per profile: connect, sync, follow, reconnect; `daemon.settings` and the settings file; `ssh` in `BatchMode` and a worker's generation | 01, 021/01, 021/05, 021/10, 021/11 |
+//! | [`model`] | Per-workspace state: link, daemon, last rows, changed files, projects' folders and sessions; another protocol version, daemon settings, no desktop, listed folders, a session's started name, a worker's generation, folders to list again | 01, 018/01, 018/05, 018/07, 021/01, 021/06, 021/08–12 |
+//! | [`summary`] | Counts and adaptive summary layout; a session's need glyph and word, shared with Attention | 01, 021/12 |
 //! | [`glyphs`] | The glyph table (status marks and chrome icons, the Layout button's and restore marks), sets, overrides, widths | 01, 017/06, 019/02 |
 //! | [`config`] | `tui.toml`: the glyph set and overrides, the theme and role overrides, documents and their line numbers, the keyboard; saves change only their own key | 01, 017/05, 017/16, 020/06 |
-//! | [`navigator`] | The Projects navigator: bands, project rows, the Agents and Shells groups, Files with its filter bar, empty states; disclosure, Focus mode, selection, Reveal in Files, the Scratch group, drawing | 01, 018/01, 018/05, 018/06, 018/09, 019/03, 020/05, 020/08 |
-//! | [`attention`] | The global attention panel; Go to attention's first item needing input | 01, 019/03 |
-//! | [`about`] | About and the event loop's measurements | 01 |
-//! | [`app`] | The model: focus, keys, mouse, opening, moving and splitting panels; Join, Maximize, closed areas, Close others, middle-click close, right-click focusing first, clicks and the wheel in lists; a list's own notice, cleared as it closes; selecting by drag, double and triple click and Shift+click in documents and terminal views; the copy route's outcome | 01, 02, 019/01, 019/03, 019/05, 019/06, 019/10, 020/01–09 |
+//! | [`navigator`] | The Projects navigator: bands, project rows, the Agents and Shells groups, Files with its filter bar, empty states; disclosure, Focus mode, selection, Reveal in Files, the Scratch group, drawing; a band's version, settings and `ssh` notes; a badge per need; unwatched folders | 01, 018/01, 018/05, 018/06, 018/09, 019/03, 020/05, 020/08, 021/01, 021/10–12 |
+//! | [`attention`] | The global attention panel; Go to attention's first item needing input | 01, 019/03, 021/12 |
+//! | [`about`] | About and the event loop's measurements; each daemon's protocol state and Git | 01, 021/01, 021/05 |
+//! | [`app`] | The model: focus, keys, mouse, opening, moving and splitting panels; Join, Maximize, closed areas, Close others, middle-click close, right-click focusing first, clicks and the wheel in lists; a list's own notice, cleared as it closes; selecting by drag, double and triple click and Shift+click in documents and terminal views; the copy route's outcome; a refused resize's note; asking before opening a program; Reconnect asking `ssh` | 01, 02, 019/01, 019/03, 019/05, 019/06, 019/10, 020/01–09, 021/06, 021/07, 021/11 |
 //! | [`screen`] | Drawing groups, tabs, views, the status line with the Layout button and a list's row text and hints, the restore mark, overlays; mouse hits; notices giving way to a list's row; the find bar's place, Find in files' results, scratch tabs, the terminal selection and history cursor | 02, 019/02, 019/04, 019/10, 020/04, 020/07–10 |
 //! | [`layout`] | Named TOML layouts: validation, geometry, compact collapse, resizing, routing; Join, Maximize, closed areas per project | 02, 019/01 |
 //! | [`panels`] | Tabs of one view each, remembered placement, Focus-mode visibility | 02, 020/07 |
-//! | [`commands`] | The command registry: IDs, labels, keys, bindings, targets; the Layout menu; context menus by target kind and their More…; Edit's clipboard commands, Search, Save as… and Discard scratch… | 02, 019/02, 019/03, 019/06, 020/02–09 |
-//! | [`actions`] | Target capture and revalidation, breadcrumbs (an open file under its project), command handlers, pickers; context kinds, the Layout menu, More…, Go to tab; Find file's recent files first | 02, 019/02, 019/03, 019/06, 019/07, 019/10, 020/02–09 |
-//! | [`palette`], [`menus`] | Fuzzy pickers; the Ctrl+K menu and context menus: label-and-key rows, separators, More… | 02, 019/04, 019/06 |
+//! | [`commands`] | The command registry: IDs, labels, keys, bindings, targets; the Layout menu; context menus by target kind and their More…; Edit's clipboard commands, Search, Save as… and Discard scratch…; Copy settings entry, Edit workspace settings… | 02, 019/02, 019/03, 019/06, 020/02–09, 021/09, 021/10 |
+//! | [`actions`] | Target capture and revalidation, breadcrumbs (an open file under its project), command handlers, pickers; context kinds, the Layout menu, More…, Go to tab; Find file's recent files first; profile pickers and Open and Show on every workspace | 02, 019/02, 019/03, 019/06, 019/07, 019/10, 020/02–09, 021/06, 021/09, 021/10 |
+//! | [`palette`], [`menus`] | Fuzzy pickers; the Ctrl+K menu and context menus: label-and-key rows, separators, More… | 02, 019/04, 019/06, 021/09 |
 //! | [`persist`] | Client state in `tui-state.toml`, with removed workspaces, expansion, filters, Show hidden files and closed areas per project; files' languages and each project's recent files | 02, 018/04, 018/05, 018/06, 019/01, 020/06 |
-//! | [`terminal`], [`attachments`] | Terminal panels from screen rows, their selection and the history view's cursor; a worker's attachments, input and control | 03, 020/04 |
-//! | [`host`], [`places`] | The clipboard boundary, the copy route by where `scry tui` runs, Paste, and `host.open` asked of a workspace's daemon; files and folders, relative paths, profiles, where an agent or shell runs | 03, 019/07, 020/02, 021/06 |
-//! | [`document`], [`docview`] | Documents: identity, refresh timing, source mapping; opening, Temporary tabs, views; Preview's and Diff's cursor and selection through the text shown, the gutter | 04, 020/01, 020/03, 020/05–09 |
+//! | [`terminal`], [`attachments`] | Terminal panels from screen rows, their selection and the history view's cursor; a worker's attachments, input and control; resize admission; `host.open`, settings reads and saves | 03, 020/04, 021/06, 021/07, 021/10, 021/11 |
+//! | [`host`], [`places`] | The clipboard boundary, the copy route by where `scry tui` runs, Paste, and `host.open` asked of a workspace's daemon; files and folders, relative paths, profiles, where an agent or shell runs | 03, 019/07, 020/02, 021/06, 021/09 |
+//! | [`document`], [`docview`] | Documents: identity, refresh timing, source mapping; opening, Temporary tabs, views; Preview's and Diff's cursor and selection through the text shown, the gutter; a workspace's daemon settings as a document | 04, 020/01, 020/03, 020/05–09, 021/10 |
 //! | [`markdown`], [`highlight`], [`render`], [`pixels`] | Markdown with source ranges; highlighting; bounded render jobs; pixel sizes | 04, 020/06 |
-//! | [`fetch`] | A worker's file reads, watches and Git diffs | 04, 020/09 |
-//! | [`buffer`], [`editing`] | The shared edit buffer and undo, selections and word motion; Source and Preview edits, Cut, Copy and Paste, comments, Review, close guards, closing several tabs; indentation | 05, 019/03, 020/01–03, 020/05, 020/06 |
+//! | [`fetch`] | A worker's file reads, watches and Git diffs; a folder's subfolders on the host; the Files tree's folder watches | 04, 020/09, 021/08, 021/12 |
+//! | [`buffer`], [`editing`] | The shared edit buffer and undo, selections and word motion; Source and Preview edits, Cut, Copy and Paste, comments, Review, close guards, closing several tabs; indentation; saving daemon settings | 05, 019/03, 020/01–03, 020/05, 020/06, 021/10 |
 //! | [`find`] | A document view's find bar: the query, case and regular expressions, matches in the text shown, Replace and Replace all | 020/05 |
 //! | [`goto`] | Go to line, the palette's `:` mode, and Set language, kept per file; the presentation row's position and language chip | 020/06 |
 //! | [`infiles`] | Find in files: the dialog, the search job's hits in a project's results tab, opening a hit at its line and column | 020/07 |
 //! | [`save`] | A worker's light saves and daemon settings saves, the pending-operation store, lookups after reconnecting | 05, 021/10 |
 //! | [`scripted`] | Labeled scripted dialogs for what the prototype does not do; never any effect | 05, 020/09 |
-//! | [`browse`] | Folder listings for the navigator's Files, Git status and the more-entries row; the Changed and name filters; Find file's name matches | 07, 018/05, 018/06, 020/09 |
+//! | [`browse`] | Folder listings for the navigator's Files, Git status and the more-entries row; the Changed and name filters; Find file's name matches; watching expanded folders | 07, 018/05, 018/06, 020/09, 021/08, 021/12 |
 //! | [`newfile`] | New file here: the name prompt, the folder check, the new file's draft | 07, 020/09 |
-//! | [`jobs`], [`location`], [`entries`] | File operations and Find in files' search off the connection workers; the location browser and its name step; the file commands' dialogs and news, a moved document taking its new project | 016/04, 019/01, 020/07, 020/09 |
+//! | [`jobs`], [`location`], [`entries`] | File operations and Find in files' search off the connection workers; the location browser and its name step; the file commands' dialogs and news, a moved document taking its new project | 016/04, 019/01, 020/07, 020/09, 021/01, 021/11 |
 //! | [`saveas`] | Save as…: the location browser to a name, the save, the document becoming the new file; a name in use, for New file too, offering Replace or another name | 020/09 |
-//! | [`recovery`] | The recovery store of drafts: records, checkpoints, restore, the lock; a closed scratch's record kept hidden | 016/05, 020/02, 020/08, 020/09 |
+//! | [`recovery`] | The recovery store of drafts: records, checkpoints, restore, the lock; a closed scratch's record kept hidden; a settings draft | 016/05, 020/02, 020/08, 020/09, 021/10 |
 //! | [`scratch`] | Scratches: New scratch, hidden when closed, the navigator's Scratch groups, Discard scratch… | 020/08 |
 //! | [`style`] | Style roles; built-in and user themes, role overrides, session colours; `NO_COLOR`; the only module that names a colour | 017/02, 017/04, 017/05 |
 //! | [`theming`] | Theme…: previewing, restoring and keeping a theme | 017/05 |
@@ -50,10 +50,10 @@
 //! | [`chrome`] | Title rows, dividers with the focused group's heavy edges, keycaps, session footers, drop zones and insert marks; fitting text, `...` and `>` in `ascii` | 017/07, 019/04, 019/10 |
 //! | [`tabstrip`] | Which tabs fit a strip, its scrolling and `‹` `›` caps, revealing a chosen tab | 017/09, 019/03 |
 //! | [`scrollbar`] | Scrollbars: thumb size and place, track paging, thumb dragging, drawing | 017/11, 017/12 |
-//! | [`workspaces`] | Add workspace… and Connect to this machine: the dialog, the login job and its news; Rename, Remove, Forget and revoke…, Edit workspace settings… | 018/02, 018/03, 018/04, 021/10 |
+//! | [`workspaces`] | Add workspace… and Connect to this machine: the dialog, the login job and its news; Rename, Remove, Forget and revoke…, Edit workspace settings…; Show again's next generation, Reconnect asking | 018/02, 018/03, 018/04, 021/10, 021/11 |
 //! | [`suspend`] | Handing the terminal to `ssh`: the input thread's gate, leaving and taking back the terminal's modes | 018/03 |
-//! | [`projects`] | New project…, Add folder…, Rename, Remove and Remove from project: the dialog, its path field's completion, the question; the worker's calls | 018/07 |
-//! | [`sessions`] | An agent's or shell's Rename, Move to project…, End, Resume and Remove: what each state offers, the prompt, the question; the worker's calls; how to add a missing launch profile | 018/08, 019/07, 020/02 |
+//! | [`projects`] | New project…, Add folder…, Rename, Remove and Remove from project: the dialog, its path field's completion, the question; the worker's calls; completing a path anywhere on the host | 018/07, 021/08 |
+//! | [`sessions`] | An agent's or shell's Rename, Move to project…, End, Resume and Remove: what each state offers, the prompt, the question; the worker's calls; how to add a missing launch profile; settings then detected profiles, Copy settings entry, the no-profile dialog's Edit workspace settings… | 018/08, 019/07, 020/02, 021/09, 021/10 |
 //!
 //! Connection workers run as tasks and send [`model::Update`]s over a
 //! channel; key input arrives from its own thread. The loop applies what
@@ -61,7 +61,8 @@
 //! [`app::App::reconcile`] brings terminal attachments in line with the
 //! views and documents with their files; workers carry terminal and file
 //! I/O, [`render::Runner`] renders off the input path, and [`host::Host`]
-//! alone touches the clipboard and the desktop. Terminal graphics are
+//! alone touches the clipboard; opening and showing files is asked of the
+//! workspace's daemon (`host.open`), this machine's too. Terminal graphics are
 //! detected once, before the event loop reads any input.
 
 pub mod about;

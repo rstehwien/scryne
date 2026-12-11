@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>scryned 0.2 design</title>
-<meta name="description" content="Human design document for the scryned 0.2 application protocol, with an interactive scry mockup that exercises it.">
+<title>scryned 0.3 design</title>
+<meta name="description" content="Human design document for the scryned 0.3 application protocol, with an interactive scry mockup that exercises it.">
 <style>
 :root {
   --bg: #fbfbf9; --panel: #ffffff; --panel2: #f3f3ef; --ink: #1d1f22; --ink2: #50555c; --ink3: #80868e;
@@ -206,7 +206,7 @@ button:disabled { opacity: 0.45; cursor: default; }
 <button class="themebtn sm" id="themeBtn" title="Switch light or dark">◐ Theme</button>
 <div class="layout">
 <nav class="toc" id="toc">
-  <div class="brand">scryned 0.2</div>
+  <div class="brand">scryned 0.3</div>
   <ol>
     <li><a href="#summary">1. Summary</a></li>
     <li><a href="#words">2. Words</a></li>
@@ -230,12 +230,12 @@ button:disabled { opacity: 0.45; cursor: default; }
 </nav>
 <main>
 <div class="doc">
-<h1>scryned 0.2 design</h1>
+<h1>scryned 0.3 design</h1>
 <div class="chips">
-  <span class="chip k">Protocol 0.2</span>
-  <span class="chip w">Design only: no runtime implements 0.2 yet</span>
-  <span class="chip">Spec 012-scryned-design</span>
-  <span class="chip">2026-11-24</span>
+  <span class="chip k">Protocol 0.3</span>
+  <span class="chip">Implemented by scryned and scry</span>
+  <span class="chip">Specs 012-scryned-design and 021-protocol-next</span>
+  <span class="chip">2026-12-11</span>
 </div>
 <p class="lead">scryned is a persistent, per-user, headless ADE. It keeps your projects, terminals and agents alive on a host or in a container. Thin clients connect to it, show its state and send input. <code>scry</code> is the first client. It tests every daemon service before the desktop UI moves to the new protocol.</p>
 
@@ -247,6 +247,7 @@ button:disabled { opacity: 0.45; cursor: default; }
     <li><a href="daemon-architecture.md">daemon-architecture.md</a>: ownership, routes, security and lifecycle.</li>
     <li><a href="client-editing.md">client-editing.md</a>: editor, recovery and preview rules that clients implement.</li>
     <li><a href="../specs/012-scryned-design-spec.md">012 spec</a> and <a href="../specs/012-scryned-design-final-review.md">final review</a>: requirements, decisions and the acceptance matrix.</li>
+    <li><a href="../specs/021-protocol-next-spec.md">021 spec</a>: what protocol 0.3 added: one exact version, settings in TOML with reload, detected launch profiles, the Git program, host open, resize admission and folder completion.</li>
   </ul>
   <p>The <a href="#play">scry playground</a> at the end is a mockup. Its command names are illustrative. Its wire messages follow the protocol reference.</p>
 </div>
@@ -290,7 +291,7 @@ button:disabled { opacity: 0.45; cursor: default; }
 <tr><td>Project</td><td>A named, ordered list of roots and files, plus sessions that belong to it.</td></tr>
 <tr><td>Root</td><td>A registered native directory. It is the unit of listing, watching and repository discovery. Several projects can share it.</td></tr>
 <tr><td>Session</td><td>One terminal process that the daemon runs, with its screen and attention. A restarted process gets a new session ID.</td></tr>
-<tr><td>Launch profile</td><td>A daemon settings entry that names a shell, command, program or agent.</td></tr>
+<tr><td>Launch profile</td><td>A shell, command, program or agent the daemon can start: an entry in its settings file, or a known agent or shell it detected on the login <code>PATH</code>.</td></tr>
 <tr><td>Client profile</td><td><code>light</code>, <code>editor</code> or <code>preview</code>: how much of the contract a client implements.</td></tr>
 <tr><td>Connection profile</td><td>Client-side settings that bind a route, an expected workspace and endpoint trust.</td></tr>
 <tr><td>Connection</td><td>One authenticated WebSocket. It never survives transport loss.</td></tr>
@@ -364,15 +365,15 @@ button:disabled { opacity: 0.45; cursor: default; }
 <pre><code>{
   "workspaceId": "w-7f3a9c21",
   "incarnation": "inc-41b2e0",
-  "version": {"major": 0, "minor": 2},
+  "version": {"major": 0, "minor": 3},
   "url": "wss://127.0.0.1:7457/rpc",
   "spkiSha256": "9c1e…(64 hex)…"
 }</code></pre>
 <div class="tablewrap"><table>
 <tr><th>Platform</th><th>Daemon settings</th><th>Daemon state</th></tr>
-<tr><td>Linux</td><td><code>~/.config/scryned/settings.jsonc</code></td><td><code>~/.local/state/scryned</code></td></tr>
-<tr><td>macOS</td><td><code>~/.config/scryned/settings.jsonc</code></td><td><code>~/Library/Application Support/scryned</code></td></tr>
-<tr><td>Windows</td><td><code>%APPDATA%\scryned\settings.jsonc</code></td><td><code>%LOCALAPPDATA%\scryned</code></td></tr>
+<tr><td>Linux</td><td><code>~/.config/scryned/settings.toml</code></td><td><code>~/.local/state/scryned</code></td></tr>
+<tr><td>macOS</td><td><code>~/.config/scryned/settings.toml</code></td><td><code>~/Library/Application Support/scryned</code></td></tr>
+<tr><td>Windows</td><td><code>%APPDATA%\scryned\settings.toml</code></td><td><code>%LOCALAPPDATA%\scryned</code></td></tr>
 </table></div>
 <p class="small"><code>SCRYNED_CONFIG</code>, <code>SCRYNED_STATE_DIR</code> and <code>SCRYNED_RUNTIME_DIR</code> override these. Overrides must be absolute. Unix uses mode 0700 directories and 0600 files. Windows uses a protected DACL for the user's SID. Unsafe storage fails closed.</p>
 <div class="box rule"><span class="t">Rule</span>
@@ -394,18 +395,19 @@ button:disabled { opacity: 0.45; cursor: default; }
 
 <h3>Initialize</h3>
 <pre><code>→ {"jsonrpc":"2.0","id":"r1","method":"connection.initialize","params":{
-    "version":{"major":0,"minor":2},
+    "version":{"major":0,"minor":3},
     "workspaceId":"w-7f3a9c21",
     "client":{"installationId":"inst-laptop","instanceId":"run-0193","name":"scry",
-              "version":"0.2","kind":"cli","profile":"light"},
+              "version":"0.3","kind":"cli","profile":"light"},
     "auth":{"kind":"token","secret":"«43-character base64url secret»"}}}
-← {"jsonrpc":"2.0","id":"r1","result":{"version":{"major":0,"minor":2},
+← {"jsonrpc":"2.0","id":"r1","result":{"version":{"major":0,"minor":3},
     "workspaceId":"w-7f3a9c21","incarnation":"inc-41b2e0","connectionId":"conn-A1",
-    "credentialId":"cr-2","daemonVersion":"0.2.0","platform":"linux",
+    "credentialId":"cr-2","daemonVersion":"0.3.0","platform":"linux",
     "state":"running","limits":{…every limit key…}}}</code></pre>
 <ul>
-  <li>Both protocol major and minor must match exactly. A mismatch returns <code>incompatible</code>.</li>
-  <li>There is no application capability negotiation or backward compatibility. Update clients and daemons together when the protocol changes; local recovery remains accessible on mismatch.</li>
+  <li>The descriptor and initialize each carry one protocol <code>version</code>. Its major and minor must match exactly; the programs' own versions are not compared.</li>
+  <li>The daemon authenticates, then reads <code>version</code> before the rest of the params. A mismatch returns <code>-32002 incompatible</code> with <code>details.clientVersion</code> and <code>details.serverVersion</code>, then closes 1008. <code>scry</code> shows both and says to install a <code>scry</code> and <code>scryned</code> that speak the same protocol version.</li>
+  <li>There are no capability lists, in the params or the result, and no backward compatibility. Update clients and daemons together when the protocol changes; local configuration, scratches and recovery stay usable on a mismatch.</li>
   <li>A failed authentication reveals nothing about the workspace.</li>
 </ul>
 
@@ -480,8 +482,9 @@ button:disabled { opacity: 0.45; cursor: default; }
 <p>Every application error has <code>data.kind</code> and <code>data.retry</code>. Clients decide policy from these fields, never from <code>message</code>.</p>
 <div class="tablewrap"><table>
 <tr><th>Code</th><th>kind</th><th>What the client does</th></tr>
+<tr><td>-32602</td><td>invalid</td><td>Settings text <code>daemon.saveSettings</code> refused. <code>details</code> gives the message, line and column. The one -32602 with <code>data</code>.</td></tr>
 <tr><td>-32001</td><td>unauthenticated</td><td>Repair the credential, then reconnect.</td></tr>
-<tr><td>-32002</td><td>incompatible</td><td>Show the versions. Do not retry.</td></tr>
+<tr><td>-32002</td><td>incompatible</td><td>Show both protocol versions (<code>clientVersion</code>, <code>serverVersion</code>). Do not retry.</td></tr>
 <tr><td>-32003</td><td>invalidState</td><td>Reconcile the lifecycle state.</td></tr>
 <tr><td>-32004</td><td>notFound</td><td>The resource is absent. Only a confirmed absent location means a file was deleted.</td></tr>
 <tr><td>-32005</td><td>conflict</td><td>A revision or control check failed. <code>details</code> gives the current value.</td></tr>
@@ -583,16 +586,33 @@ button:disabled { opacity: 0.45; cursor: default; }
 <tr><td><code>project.remove</code></td><td>Sessions: <code>refuse</code>, <code>orphan</code> or <code>end</code> (with the confirmed session list).</td></tr>
 <tr><td><code>session.move</code></td><td>The only way a session changes project.</td></tr>
 <tr><td><code>file.list</code> <span class="tag v">V</span></td><td>Paginated directory entries with optional file versions.</td></tr>
+<tr><td><code>host.listFolders</code> <span class="tag v">V</span></td><td>The readable subfolders of any folder on the daemon's host, root or not, by native path (absolute, or <code>~</code>-led). Paginated, with <code>total</code>. Lists no file and registers nothing. A client completes a typed path with it before <code>root.add</code>.</td></tr>
 </table></div>
 <p>The daemon never prunes a project. A root whose folder vanished stays visible with <code>exists: false</code>.</p>
 
 <h3>Launch profiles and sessions</h3>
-<p>Launch profiles live in daemon settings, because they name programs on the daemon host. At start, the daemon captures one login-shell environment (<code>$SHELL -l -c env</code>). It applies settings <code>env</code> and removes a scrub list such as <code>CLAUDECODE</code>. So a service-started daemon still gives agents <code>PATH</code>, <code>SSH_AUTH_SOCK</code> and locale.</p>
+<p>Launch profiles belong to the daemon, because they name programs on the daemon host. At start, the daemon captures one login-shell environment (<code>$SHELL -l -c env</code>). It applies settings <code>env</code> and removes a scrub list such as <code>CLAUDECODE</code>. So a service-started daemon still gives agents <code>PATH</code>, <code>SSH_AUTH_SOCK</code> and locale.</p>
+<p>A profile comes from one of two places:</p>
+<ul>
+  <li><b>Detected.</b> The daemon carries a built-in catalog of agents (Claude Code, Codex, Copilot CLI, Cursor CLI, Aider and others) and shells (<code>bash</code>, <code>zsh</code>, <code>fish</code>, <code>nu</code>, <code>pwsh</code>, <code>powershell</code>, <code>cmd</code>). At start, on settings reload and on <code>profile.detect</code>, it looks each command up by name on the login <code>PATH</code>, never running it, and lists each one found with <code>origin: "detected"</code> and the <code>path</code> it found. The login shell is listed once, as <code>shell</code>.</li>
+  <li><b>Settings.</b> A <code>[profiles.ID]</code> table in <code>settings.toml</code>, listed first, whether or not its program is found. One with a detected profile's ID replaces it whole. <code>profileDetection</code> turns detection off or excludes IDs. The default settings define no profiles.</li>
+</ul>
+<pre><code>[profileDetection]
+exclude = ["goose"]
+
+[profiles.reviewer]
+name = "Reviewer"
+kind = "agent"
+command = "my-agent --review"
+agent = true</code></pre>
+<p>A session is an agent exactly when its launch profile is marked as one. A launch by <code>argv</code> is a shell. No flag or method makes a running session an agent.</p>
 <div class="tablewrap"><table>
 <tr><th>Method</th><th>Effect</th></tr>
+<tr><td><code>profile.list</code> <span class="tag v">V</span></td><td>Settings profiles in the file's order, then detected ones, with <code>origin</code> and <code>path</code>.</td></tr>
+<tr><td><code>profile.detect</code></td><td>Looks again now. Returns the IDs <code>added</code> and <code>removed</code>; rows change through the journal.</td></tr>
 <tr><td><code>terminal.create</code> <span class="tag v">V</span></td><td>Starts a process from a launch profile or argv. Types the profile's command after the prompt settles (1 s quiet, 5 s at most). Returns <code>sessionId</code> after the launch.</td></tr>
 <tr><td><code>terminal.resume</code></td><td>For an exited or lost session: <code>resume</code>, <code>restart</code>, <code>shell</code> or <code>auto</code>. Always a new session ID.</td></tr>
-<tr><td><code>terminal.rename</code>, <code>terminal.clear</code>, <code>terminal.startAgent</code> <span class="tag v">V</span></td><td>Label, reset screen, mark the next launch as an agent.</td></tr>
+<tr><td><code>terminal.rename</code>, <code>terminal.clear</code> <span class="tag v">V</span></td><td>Label, reset screen.</td></tr>
 <tr><td><code>terminal.end</code>, <code>terminal.remove</code></td><td>End the process (graceful or forced). Remove an exited session and its history.</td></tr>
 </table></div>
 <p>Nothing recreates a session by itself. A client offers <code>terminal.resume</code> for an exited or lost session.</p>
@@ -612,12 +632,28 @@ button:disabled { opacity: 0.45; cursor: default; }
 
 <h3>Git and search</h3>
 <ul>
-  <li>Git in 0.2 is read-only: <code>git.discover</code>, <code>git.refresh</code>, <code>git.status</code>, <code>git.diff</code>, <code>git.log</code>, <code>git.worktrees</code>.</li>
+  <li>Git in 0.3 is read-only: <code>git.discover</code>, <code>git.refresh</code>, <code>git.status</code>, <code>git.diff</code>, <code>git.log</code>, <code>git.worktrees</code>.</li>
+  <li>The daemon resolves its Git program at start and on every settings reload: the <code>git.path</code> setting, else <code>git</code> on the login <code>PATH</code>, else on its own <code>PATH</code>. On macOS <code>/usr/bin/git</code> counts only when the command-line tools are installed. <code>daemon.settings</code> reports the path and <code>git --version</code>. With none, Git requests fail <code>unsupported</code> naming the places searched.</li>
   <li>Status uses <code>git --no-optional-locks status --porcelain=v2</code>. It never changes the index. At most 8 Git processes run at once.</li>
   <li>Writes (stage, commit, worktree add, merge, push) are a future coordinated protocol revision. The first write is worktree creation for a derived project.</li>
   <li><code>search.names</code> serves Quick open from a daemon-side name index.</li>
   <li><code>search.text</code> is a cancellable job. It streams newline-delimited JSON hits. It ends <code>partial</code> when it reaches <code>maxResults</code>.</li>
 </ul>
+
+<h3>Daemon settings</h3>
+<p>The daemon's settings file is <code>settings.toml</code> (see the paths table in <a href="#connect">§5</a>). It reads no other format. The daemon watches the file and reloads it within five seconds of a change.</p>
+<ul>
+  <li>A valid file is applied: profiles and detection, discovery, the launch environment, the Git program and listener certificates. <code>listeners</code>, <code>allowedOrigins</code> and <code>limits</code> wait for the next start, and <code>pendingRestart</code> names each one waiting.</li>
+  <li>An invalid file leaves the running settings in place. <code>daemon.settings</code> reports its <code>error</code> with line and column.</li>
+  <li>Either way, <code>event.settingsChanged</code> follows, so clients read the new state.</li>
+</ul>
+<div class="tablewrap"><table>
+<tr><th>Method</th><th>Effect</th></tr>
+<tr><td><code>daemon.settings</code> <span class="tag v">V</span></td><td>The effective settings, <code>error</code>, <code>pendingRestart</code> and <code>git</code> (the resolved path and version, or null).</td></tr>
+<tr><td><code>daemon.settingsFile</code> <span class="tag v">V</span></td><td>The file's path on the daemon host, its text and revision. A missing file gives a commented example and a null revision.</td></tr>
+<tr><td><code>daemon.saveSettings</code> <span class="tag v">V</span></td><td>A mutation with text and the expected revision. Invalid text fails <code>invalid</code> with line and column; a stale revision fails <code>conflict</code>. Neither changes the file. Valid text is written atomically and applied as a reload is.</td></tr>
+</table></div>
+<p class="small">The settings file stays outside every root. A client edits it only through these methods; <code>scry tui</code> opens it with Edit workspace settings….</p>
 
 <!-- 11 -->
 <h2 id="terminals">11. Terminals</h2>
@@ -642,7 +678,7 @@ button:disabled { opacity: 0.45; cursor: default; }
   {"n":2,"text":"$ "},
   {"n":71}                      ← 71 blank cells: no text, default colours
 ]}</code></pre>
-<p class="small">Output records are a 4-byte big-endian length plus JSON <code>{sequence, changes}</code>. A change is <code>row</code>, <code>scrollback</code>, <code>state</code> or <code>bell</code>. The daemon answers OSC 4/10/11 colour queries and CSI 14/16/18 t size queries itself. Images, sixel, kitty graphics and OSC 52 clipboard are reported limitations in 0.2.</p>
+<p class="small">Output records are a 4-byte big-endian length plus JSON <code>{sequence, changes}</code>. A change is <code>row</code>, <code>scrollback</code>, <code>state</code> or <code>bell</code>. The daemon answers OSC 4/10/11 colour queries and CSI 14/16/18 t size queries itself. Images, sixel, kitty graphics and OSC 52 clipboard are reported limitations in 0.3.</p>
 
 <h3>Input and control</h3>
 <p>Input is a binary stream, not a request. Each attachment has its own input stream. Each key or paste chunk is one frame of at most 4 KiB. There is no round trip before the PTY sees a key.</p>
@@ -663,6 +699,15 @@ button:disabled { opacity: 0.45; cursor: default; }
   <li>Attach, view, scrollback and heartbeat never take or extend control. Deliberate resizing acquires free control or renews the holder’s lease; it never takes an occupied lease. Passive views pad or scroll the canonical screen without competing.</li>
   <li>When no client is connected, every terminal is free.</li>
 </ul>
+<h3>Resize admission</h3>
+<p><code>terminal.resize</code> carries <code>expectedGeneration</code>. It is serialized with expiry and takeover, as input frames are.</p>
+<div class="tablewrap"><table>
+<tr><th>Request</th><th>Result</th></tr>
+<tr><td><code>null</code>, terminal free</td><td>Admitted. Generation +1. This connection holds control for 5 s.</td></tr>
+<tr><td>The current generation, from the holder</td><td>Admitted. The lease renews to 5 s.</td></tr>
+<tr><td>Anything else</td><td><code>conflict</code> with <code>details.control</code>. Size and control are unchanged.</td></tr>
+</table></div>
+<p class="small">A repeated operation ID returns the stored outcome and does not renew the lease. A client resizes only for a deliberate act: a window or divider resize, or Fit. Attach, reconnect, focus and a size the daemon reports send none. A refused size is not retried later; <code>scry tui</code> shows <code>Sized by another client · Take control</code>.</p>
 <div class="box why"><span class="t">Why a five-second lease</span><p>Two people at two screens must not type into one prompt by accident. The lease makes the first typist the owner. A pause longer than 5 s costs only a generation number, never a prompt. The second typist sees "held" and must choose Take control.</p></div>
 <p>Exited sessions keep their exit status and attention until you dismiss or remove them. Their final screen stays for 24 hours within a 1 GiB workspace budget. Eviction leaves <code>history: "unavailable"</code>.</p>
 
@@ -676,7 +721,7 @@ button:disabled { opacity: 0.45; cursor: default; }
 <tr><td><code>sha256</code>, <code>length</code></td><td>Exact stored bytes: BOM, line endings and final newline included. No decoding.</td></tr>
 <tr><td><code>nativeId</code></td><td>Inode or file index. Advisory. A change means "replaced in place".</td></tr>
 <tr><td><code>kind</code>, <code>encodingHint</code>, <code>lineEndings</code></td><td>From an 8 KiB sniff. Hints for routing, not authority.</td></tr>
-<tr><td><code>consistency</code></td><td><code>checked</code> only in 0.2. Stronger snapshot reads require a future protocol revision.</td></tr>
+<tr><td><code>consistency</code></td><td><code>checked</code> only in 0.3. Stronger snapshot reads require a future protocol revision.</td></tr>
 </table></div>
 <div class="box why"><span class="t">Why "replaced" is treated like "changed"</span><p>Agents, formatters, <code>git checkout</code> and most editors write a temporary file and rename it into place. That changes the inode. The design treats it as an ordinary change: a Following file document reloads, an Editing draft document gets a merge preview. Nobody gets an identity prompt.</p></div>
 
@@ -688,6 +733,14 @@ button:disabled { opacity: 0.45; cursor: default; }
   <li>Ranges of up to 4 MiB all bind to one whole-file revision.</li>
   <li><code>file.watch</code> sends <code>changed</code>, <code>replaced</code>, <code>deleted</code>, <code>renamed</code> and child events. Watches are hints. Re-stat after reconnect, wake, a gap and before a save.</li>
   <li>A permission error is <code>unknown</code>, never <code>deleted</code>.</li>
+</ul>
+
+<h3>Opening on the host</h3>
+<p><code>host.open</code> opens a file or folder with its host's default application (<code>mode: "default"</code>), or shows it selected in the host's file manager (<code>"show"</code>). A client opens a workspace's files only this way, on its own machine too. The location must resolve inside a registered root.</p>
+<ul>
+  <li>The daemon runs <code>open</code> or <code>open -R</code> on macOS, <code>ShellExecute</code> or <code>explorer /select,</code> on Windows, and <code>xdg-open</code> or the freedesktop file manager elsewhere. The path is one argument, never a shell command.</li>
+  <li>Without a desktop session for the daemon user, it opens nothing and fails <code>unsupported</code> with <code>reason: "no-desktop"</code>.</li>
+  <li>An item the host would run (an execute bit, <code>.app</code>, <code>.desktop</code>, a <code>PATHEXT</code> extension, a shortcut or an installer) fails <code>conflict</code> with <code>reason: "executable"</code> unless <code>allowExecutable</code> is true. The client asks first. <code>show</code> never runs the item.</li>
 </ul>
 
 <h3>Save</h3>
@@ -795,7 +848,7 @@ button:disabled { opacity: 0.45; cursor: default; }
 
 <!-- 17 -->
 <h2 id="acceptance">17. Acceptance and the role of scry</h2>
-<p><code>scry</code> exercises daemon services before any desktop client is built on them. An independent client in TypeScript on Node implements the light profile from the protocol reference alone. Both must agree on the same observations. All acceptance rows are <b>not run</b> for 0.2.</p>
+<p><code>scry</code> exercises daemon services before any desktop client is built on them. An independent client in TypeScript on Node implements the light profile from the protocol reference alone. Both must agree on the same observations. For 0.3, the integration tests (<code>tests/conformance.rs</code>) run that TypeScript client and the WebAssembly client core against a temporary daemon. The playground below is a simulation; each row names the acceptance scenarios it illustrates.</p>
 <div class="tablewrap"><table>
 <tr><th>Playground scenario</th><th>Acceptance rows</th><th>What it shows</th></tr>
 <tr><td>First token and login</td><td>A03, A05, A07</td><td>One bootstrap path. Secrets print once.</td></tr>
@@ -1026,9 +1079,9 @@ function createSim(hooks) {
     S.roots = { "root-api": { displayPath: "/home/dev/src/api", platform: "unix", caseSensitive: true, exists: true, repositoryId: "repo-api", rev: "rv-1" } };
     S.projects = { "p-api": { name: "api", items: [{ kind: "root", rootId: "root-api" }], meta: {}, createdAt: iso(-86400000), rev: "rv-2" } };
     S.profiles = {
-      shell: { name: "Shell", kind: "shell" },
-      claude: { name: "Claude Code", kind: "agent", command: "claude --session-id {agent_session}", resume: "claude --resume {agent_session}" },
-      codex: { name: "Codex", kind: "agent", command: "codex", resume: "codex resume --last" }
+      shell: { name: "Shell", kind: "shell", origin: "detected", path: "/usr/bin/zsh" },
+      claude: { name: "Claude Code", kind: "agent", agent: true, command: "claude --session-id {agent_session}", resume: "claude --resume {agent_session}", origin: "detected", path: "/home/dev/.local/bin/claude" },
+      codex: { name: "Codex", kind: "agent", agent: true, command: "codex", resume: "codex resume --last", origin: "detected", path: "/home/dev/.local/bin/codex" }
     };
     S.sessions = {
       "s-1": newSession("s-1", "claude", "claude · split lexer", "7c1e0f52", -3600000, 1200, [
@@ -1172,8 +1225,8 @@ function createSim(hooks) {
     note(p, "TLS pin spkiSha256 9c1e…f04a verified · Sec-WebSocket-Protocol: scryne.rpc");
     const tok = P.tokens[P.profile];
     const id = send(conn, "connection.initialize", {
-      version: { major: 0, minor: 2 }, workspaceId: S.workspaceId,
-      client: { installationId: P.inst, instanceId: "run-" + hex(4), name: "scry", version: "0.2", kind: "cli", profile: "light" },
+      version: { major: 0, minor: 3 }, workspaceId: S.workspaceId,
+      client: { installationId: P.inst, instanceId: "run-" + hex(4), name: "scry", version: "0.3", kind: "cli", profile: "light" },
       auth: { kind: "token", secret: "«" + P.profile + " token, 43 chars, masked in logs»" } });
     const cred = S.credentials.find(c => c.secret === tok);
     if (!cred || cred.revoked) {
@@ -1183,8 +1236,8 @@ function createSim(hooks) {
       return null;
     }
     conn.credentialId = cred.credentialId;
-    reply(conn, id, { version: { major: 0, minor: 2 }, workspaceId: S.workspaceId, incarnation: S.incarnation,
-      connectionId: conn.id, credentialId: cred.credentialId, daemonVersion: "0.2.0", platform: "linux",
+    reply(conn, id, { version: { major: 0, minor: 3 }, workspaceId: S.workspaceId, incarnation: S.incarnation,
+      connectionId: conn.id, credentialId: cred.credentialId, daemonVersion: "0.3.0", platform: "linux",
       state: "running", limits: limitsObject() }, "token " + cred.credentialId);
     S.conns.push(conn);
     if (sync) syncRows(conn);
@@ -1518,7 +1571,7 @@ function createSim(hooks) {
       P.profile = args[0]; say(p, "Using profile " + args[0] + ".", "d");
     },
     version(p) {
-      oneShot(p, false, () => say(p, `scry 0.2 (protocol 0.2) · scryned 0.2.0 on linux · workspace ${S.workspaceId} · ${S.incarnation}`));
+      oneShot(p, false, () => { say(p, `scry 0.3 · scryned 0.3.0 on linux · protocol 0.3 · workspace ${S.workspaceId} · ${S.incarnation}`); say(p, "git /usr/bin/git · git version 2.43.0", "d"); });
     },
     ls(p) {
       oneShot(p, true, () => {
@@ -1932,8 +1985,8 @@ function createSim(hooks) {
     const m = /^:resize\s+(\d+)x(\d+)$/.exec(line);
     if (m) {
       const size = { cols: +m[1], rows: +m[2] };
-      const r = mutate(conn, "terminal.resize", { attachmentId: att.attId, expectedGeneration: s.control.holder ? u64(s.control.generation) : null, size }, () => {
-        if (s.control.holder && s.control.holder !== conn.id) return { reject: errObj(-32005, "conflict", "resync", "Another connection holds control", { generation: u64(s.control.generation), holder: s.control.holder }) };
+      const r = mutate(conn, "terminal.resize", { attachmentId: att.attId, expectedGeneration: s.control.holder === conn.id ? u64(s.control.generation) : null, size }, () => {
+        if (s.control.holder && s.control.holder !== conn.id) return { reject: errObj(-32005, "conflict", "resync", "Another connection holds control", { control: ctl(s) }) };
         if (!s.control.holder) { s.control.generation++; s.control.holder = conn.id; }
         s.control.leaseUntil = S.clock + 5000;
         s.size = size; touchSession(s);

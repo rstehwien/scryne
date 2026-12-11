@@ -1,8 +1,9 @@
 # scryned application protocol
 
-> Implemented 013 protocol reference and executable examples. The accepted
-> post-013 target changes are in [scryned-protocol-next.md](scryned-protocol-next.md);
-> they do not redefine the runtime currently undergoing platform acceptance.
+> Implemented protocol 0.3 reference and executable examples. Protocol 0.3
+> (spec 021) implemented every change the
+> [next coordinated contract](scryned-protocol-next.md) recorded; that document
+> holds no implemented contract, and records the next accepted changes.
 
 ## Status and normative scope
 
@@ -142,8 +143,13 @@ workspace cannot connect. The 0.3 baseline includes operations, synchronization,
 workspace services (projects, roots, profiles, attention, Git reads, search),
 files, scopes and the `terminal.screen-v1` encoding, which is an encoding name,
 not a capability. `file.snapshot-v1`, `git.write-v1` and `terminal.clipboard-v1`
-below name features deferred to a later protocol version. No `rpc.*` method
-exists.
+below name features deferred to a later protocol version: Git writes, stronger
+coherent snapshot reads, terminal clipboard operations and vendor methods need a
+defined future coordinated revision, never optional capability negotiation.
+`unsupported` describes actual platform or adapter limits, not a missing
+optional application capability. Terminal-emulator keyboard and graphics
+detection and transport compression are separate from application
+compatibility. No `rpc.*` method exists.
 
 ## Discovery, transport and authentication
 
@@ -310,7 +316,7 @@ bytes and the daemon bounds inflation before allocation.
 | --- | --- |
 | Connecting | Route/TLS/upgrade complete within 10 seconds per attempt; failure → disconnected |
 | Unauthenticated | One `connection.initialize` request within 5 seconds of upgrade; no batches, streams or other work; failure → error then close 1008 |
-| Initialized | Authenticate and negotiate; initialize response precedes events; synchronize required resources |
+| Initialized | Authenticate, then compare protocol versions; initialize response precedes events; synchronize required resources |
 | Ready | Synced resource operations; heartbeat active; terminal input additionally requires a completed attachment |
 | Stale | Missing event/output history, wake or transport loss disables dependent mutations/input until reconciled |
 | Draining | Existing reads, attach, input, reconciliation and termination allowed; reject new processes, jobs, saves, folder, rename, copy and delete changes, and token issuance |
@@ -475,7 +481,7 @@ internal errors or a lost connection after a mutation require operation lookup.
 
 Mutation methods carry `Mutation fields`: `operationId: Id, deadlineMs: Count`.
 Deadline is relative to receipt. Ordinary mutations accept 1..`deadlineMaxMs`
-(120 s); methods marked as jobs (`git.*` commands, `search.text`, `file.copy`,
+(120 s); methods marked as jobs (`git.discover`, `search.text`, `file.copy`,
 `file.rename`, `project.remove` with `sessions: "end"`) accept
 1..`jobDeadlineMaxMs` (1 h). Queries default to
 10000 ms and accept optional `deadlineMs` up to `deadlineMaxMs`. A deadline
@@ -658,13 +664,14 @@ initial `project`/`root`/`session`/`attention` sync before shared mutations and
 terminal input; a light client may omit `repository` and `profile` until it shows them.
 Read-only file discovery may run earlier.
 
-Page fields for `credential.list`, `file.list`, `git.status`, `git.log`,
-`profile.list` and future services are `cursor?: Id, limit?: Count`; response
+Page fields for `credential.list`, `file.list`, `host.listFolders`,
+`git.status`, `git.log`, `profile.list` and future services are `cursor?: Id, limit?: Count`; response
 `{items: [object], nextCursor: Id|null, snapshotId: Id, total?: Count}`. Cursors bind original
 query/authority/incarnation; additional arguments cannot change between pages.
 Same 60-second/200-item/byte rules apply. `total`, added in 0.2 without a
 version change, is the whole list's item count on every page of a method that
-says it gives one (`file.list`); clients read its absence as unknown.
+says it gives one (`file.list`, `host.listFolders`); clients read its absence
+as unknown.
 
 ## Workspace services
 
@@ -799,7 +806,7 @@ detected rows follow through the journal.
 | Method | Params | Result / effect |
 | --- | --- | --- |
 | `profile.list` (V) | Page fields | `profile` rows |
-| `profile.probe` | `{}` | `{available: [string]}`; runs the daemon-environment login-shell `command -v` probe for each profile's program |
+| `profile.probe` | `{}` | `{available: [string]}`; this daemon answers `unsupported`: detection uses its own lookup on the captured `PATH`, and `profile.detect` asks for it again |
 | `profile.detect` | `{}` | `{added: [Id], removed: [Id]}`; detects again now, waiting for the launch environment's capture; the detected profiles that appeared and went; rows update through the journal first |
 | `terminal.create` (V) | Mutation fields; `projectId: Id\|null, cwd: Location, size: Size, meta: Meta`, exactly one of `profileId: Id` or `argv: [string]`; optional `env: object` (additions), `command: string\|null`, `watch: [WatchRule]`, `monitor: boolean`, `label: string\|null` | `{sessionId: Id}` after successful process launch; accepted/running while launching; failed/unknown if spawn cannot be proved; deduplicates by operation ID |
 | `terminal.resume` | Mutation fields; `sessionId` (exited or lost), `mode: "resume"\|"restart"\|"shell"\|"auto"`, `projectId?: Id` | `{sessionId: Id}` of a new session; `auto` applies the profile's `restore`/`resume*` rules with the recorded `agentConversationId`; result details say which command line was typed; never reuses the old session ID |
@@ -1309,10 +1316,12 @@ mismatch or on any conflict. A watch event or remembered mtime alone never
 stands in for these checks.
 
 `consistency: checked` cannot exclude undetected in-place racing writes, including
-mixed reads; the digest still describes precisely the observed bytes. Only the
-negotiated snapshot capability may report `snapshot`, which promises coherent
-bytes from one filesystem snapshot. No universal atomic filesystem guarantee is
-implied. Symlink/reparse traversal is checked on opened handles; a location whose
+mixed reads; the digest still describes precisely the observed bytes. In 0.3
+`consistency` is always `checked`, and no snapshot guarantee is inferred;
+`snapshot`, which would promise coherent bytes from one filesystem snapshot, is
+reserved for `file.snapshot-v1` in a later protocol version. Checked-read
+limitations and those of concurrent writers that do not cooperate stay as
+stated. No universal atomic filesystem guarantee is implied. Symlink/reparse traversal is checked on opened handles; a location whose
 final component is a symlink or reparse point reports the target's bytes and the
 link's own `nativeId`, and retargeting shows up as `replaced`.
 
@@ -1920,9 +1929,11 @@ This index locates the R5 contracts; it is not an implementation acceptance clai
 | Requests | [JSON-RPC profile, errors and operations](#json-rpc-profile-errors-and-operations) |
 | State synchronization | [Snapshots, subscriptions and shared services](#snapshots-subscriptions-and-shared-services) |
 | Workspace services | [Workspace services](#workspace-services) |
-| Terminal lifecycle | [Lifecycle and control](#lifecycle-and-control), [input, control and leases](#input-control-and-leases) |
+| Launch profiles and detection | [Launch profiles and sessions](#launch-profiles-and-sessions) |
+| Daemon settings, reload and the Git program | [Daemon settings and environment](#daemon-settings-and-environment), [Git](#git) |
+| Terminal lifecycle | [Lifecycle and control](#lifecycle-and-control), [input, control and leases](#input-control-and-leases), [resize admission](#resize-admission-and-passive-views) |
 | Terminal reconstruction | [Reconstruction and output](#reconstruction-and-output) |
-| Files | [Files and conditional saves](#files-and-conditional-saves) |
+| Files | [Files and conditional saves](#files-and-conditional-saves), [opening on the host](#opening-on-the-host), [`host.listFolders`](#roots-and-projects) |
 | Confined read scopes | [Confined read scopes](#confined-read-scopes) |
 | Streams and resources | [Binary streams and bounded scheduling](#binary-streams-and-bounded-scheduling), [limits](#availability-and-resource-limits) |
 | Availability | [Connection state machine](#connection-state-machine), [availability](#availability-and-resource-limits) |

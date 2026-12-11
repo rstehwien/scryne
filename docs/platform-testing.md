@@ -62,7 +62,10 @@ Its tests start the built `scry`, `scry tui` and `scryned` in temporary
 worlds (their own daemon, settings and client directories), so a daemon,
 profile or credential already on the machine is never touched, nor the
 Trash, the clipboard or the opener. A world's daemons, in the test process
-or not, get `SCRYNED_TEST_TRASH_DIR`, a folder in the world, as their Trash.
+or not, get `SCRYNED_TEST_TRASH_DIR`, a folder in the world, as their Trash,
+and `SCRYNED_TEST_OPENER`, a file in the world where each `host.open` is
+recorded and nothing opens; their settings turn profile detection off
+unless a test detects fixture programs on a `PATH` of its own.
 
 | File | Covers |
 | --- | --- |
@@ -71,6 +74,8 @@ or not, get `SCRYNED_TEST_TRASH_DIR`, a folder in the world, as their Trash.
 | `tests/lifecycle.rs` | `scryned start` and a second start, a killed client or attach, a crash and the next command, `daemon stop` and `retire`, SIGTERM, pipes a launcher passes |
 | `tests/tui.rs` | `scry tui` end to end in a terminal session of a temporary daemon: the first screen, the palette, menus, mouse, editing and saving, a shell panel, resizing, quitting; and what spec 014's developer observations could check: the glyph check, a stopped workspace, restoring the layout, named keys, keys in a focused terminal, the copy dialog, terminal history, undo and redo, attention, Preview's context menu, Find file, a large folder |
 | `tests/captures.rs` | The review captures, below |
+| `tests/navigator.rs`, `tests/arrangement.rs`, `tests/editing.rs` | `scry tui`'s navigator, context menus and layout, and editing (specs 018–020), end to end as `tests/tui.rs` runs it |
+| `tests/protocol.rs` | Protocol 0.3 end to end (spec 021): a daemon of another version named on its band and by the CLI, Edit workspace settings… saving and refusing, a settings error on the band, Show in file manager and an executable's confirmation through another daemon's opener seam |
 | `tests/conformance.rs` | The Node clients in `app/node/` against `scryned` over private WSS with a throwaway CA: A04 (macOS and Linux), where the independent TypeScript light client and `scry` run the same scenario and their observations must agree, and the WebAssembly core's Node host connecting, synchronizing, attaching, typing and resolving a save conflict. They need Node 24 |
 | `tests/platform.rs` | The scripts parse: `rows.sh` and the bundle's `make.sh` and `run-suite.sh` in `bash` and `shellcheck`, `rows.ps1` and `run-suite.ps1` in PowerShell. `scripts/tui-sandbox.sh` (macOS, Linux) or `tui-sandbox.ps1` (Windows) builds the TUI sandbox, its fixture agent asks its question, and options after the script's own reach `scry tui` |
 
@@ -224,7 +229,7 @@ never changes `~/.ssh`.
 | Section | Rows | Checks | Routes |
 | --- | --- | --- | --- |
 | 1 | M1, A1 | The integration suite against `<bin>` | all, with `scryned` in `<bin>` |
-| 2 | A03; M7, M9, L3, L4 | `scryned start` (local) or login through the route; on macOS's local route, the token is in the Keychain; `version` at protocol 0.2 with the same workspace | all |
+| 2 | A03; M7, M9, L3, L4 | `scryned start` (local) or login through the route; on macOS's local route, the token is in the Keychain; `version` at protocol 0.3 with the same workspace | all |
 | 3 | A05 | The daemon host's state and run directories `0700` and its descriptor `0600`, all the daemon user's | SSH, Podman |
 | 4 | A03, A19 | `root add`, `new` with the host's shell, `ls` running and free; through `scry attach`, the screen and typed input; on a route, `uname -s` in the session names the daemon's system; `Ctrl+]` exits 0 | all |
 | 5 | A10 | The route helper (`ssh`, `podman`) killed under an attach: exit 1, the session keeps running, a new attach works | SSH, Podman exec |
@@ -280,7 +285,7 @@ runs on the host, so it is skipped unless `-Agent` is given.
 | Section | Steps | Checks | Routes |
 | --- | --- | --- | --- |
 | 1 | | The integration suite against `<bin>` | both |
-| 2 | W03, W04, W19 | `scryned start` returns and one daemon runs (local); login; the token in Credential Manager; `version` at protocol 0.2 | both |
+| 2 | W03, W04, W19 | `scryned start` returns and one daemon runs (local); login; the token in Credential Manager; `version` at protocol 0.3 | both |
 | 3 | W06, W07, W19 | `root add`, `new` (Windows PowerShell; `bash -l` over SSH), `ls` running and free; through pipes, the prompt and typed input; `uname -s` over SSH names the host's system; Ctrl+] exits 0 | both |
 | 4 | W19 | The route's `ssh.exe` ended: exit 1, the session keeps running, a new attach works | SSH |
 | 5 | W19, W20 | The host's volume: on ext4 another spelling is another file, and `ls-files` lists both; on APFS a create through an alias is refused | SSH |
@@ -636,7 +641,8 @@ app\integration-tests\platform\rows.ps1 -Manual $HOME\scryne-bin`. Expect
 **W04. Connect.** `scryned token new --label windows-manual` prints an ID
 and a secret. `scry login win`, and paste the secret at the prompt: it
 prints `win`, a tab and the workspace ID. `cmdkey /list:win.scryne` shows
-one entry. `scry version` shows `protocol 0.2` and the same workspace.
+one entry. `scry version` shows `protocol 0.3` and the same workspace,
+and the line `git` with the Git the daemon resolved and its version.
 
 **W05. Descriptor protection (A05).** `icacls
 "$env:LOCALAPPDATA\scryned\run\endpoint.json"` lists only your user, with

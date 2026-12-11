@@ -154,7 +154,7 @@ Decision: multiple workspaces may be expanded simultaneously, but only one proje
 
 Decision: Add workspace… asks in one dialog for a route (this machine, an SSH host, a Podman or Docker container, or a WSS URL) and a name, and logs in from inside `scry tui`. This machine starts the local daemon when none runs and mints a token, asking nothing; Connect to this machine does the same, and the empty navigator offers it. Podman and Docker mint the token in the background. WSS asks for the URL, workspace ID, certificate pin or CA, and the token secret in a masked field. SSH runs `ssh` in batch mode first, and only when it needs a password, passphrase or host-key answer suspends `scry tui`, reruns it in the same terminal and returns. A failed login shows its message and keeps the dialog's values. Installing a daemon on another host stays a later setup workflow. Add workspace… naming a removed workspace's route shows it again with its stored token, without a login. New project… asks for a name and a first folder, typed as a path on the workspace's host with `~` for its home; Add folder… adds another. The navigator never shows roots or asks about them.
 
-Workspace commands are Add workspace…, Rename workspace…, Remove workspace… (hides it from this client; its profile, token, daemon, projects and sessions stay), Forget and revoke… (revokes the connection's token on the daemon, then deletes the profile and token here), Reconnect workspace, Reconnect all workspaces and Edit workspace settings…, which is listed unavailable until protocol 0.3 (021) serves the daemon's settings file. None of them stops the daemon or its sessions. Stop daemon, Disconnect client and collections stay later work.
+Workspace commands are Add workspace…, Rename workspace…, Remove workspace… (hides it from this client; its profile, token, daemon, projects and sessions stay), Forget and revoke… (revokes the connection's token on the daemon, then deletes the profile and token here), Reconnect workspace, Reconnect all workspaces and Edit workspace settings… (the daemon's own settings file, below). None of them stops the daemon or its sessions. Stop daemon, Disconnect client and collections stay later work.
 
 ## Adaptive summaries
 
@@ -281,7 +281,7 @@ A right-click selects its target and focuses its panel, as a click does, then op
 | Empty panel area | New file here, New agent here, New shell here · Layout… |
 | Filter bar | Show all files, Show changes, Show hidden files · New file here, New folder |
 
-Each menu ends in More…. A tab's More… adds Switch layout…, Join, Maximize and Reset layout and its resource's commands, Rename among them (019 questions 03, 2, draft); a file's adds Copy to…, Duplicate, Copy relative path, Open in default app and Show in file manager. Cut, Copy, Paste and Copy as Markdown head the text and session menus (spec 020); with nothing selected they are greyed with `select text first`. New file here, New agent here and New shell here from a document, agent, shell or text act in that item's project and folder, and from an empty area in the active project's first folder; with no launch profile of the kind, New agent here or New shell here opens a dialog naming the settings file on the workspace's host and an example entry to copy.
+Each menu ends in More…. A tab's More… adds Switch layout…, Join, Maximize and Reset layout and its resource's commands, Rename among them (019 questions 03, 2, draft); a file's adds Copy to…, Duplicate, Copy relative path, Open in default app and Show in file manager. Cut, Copy, Paste and Copy as Markdown head the text and session menus (spec 020); with nothing selected they are greyed with `select text first`. New file here, New agent here and New shell here from a document, agent, shell or text act in that item's project and folder, and from an empty area in the active project's first folder; with no launch profile of the kind, New agent here or New shell here opens a dialog naming the settings file `daemon.settingsFile` gives for the workspace's host, with an example entry, offering Edit workspace settings… (Enter), Copy example (Y) and Close. New agent here and New shell here list the settings file's profiles first, then the detected ones, each detected row with `detected · PATH`; a profile row's menu (right-click, or Shift+F10 in the picker) offers Copy settings entry, which copies its whole `[profiles.ID]` entry, and Edit workspace settings….
 
 Right-click and keyboard Context actions open the same menu. Right-click captures a target without destroying editor selection; the menu explicitly identifies it. Never use a generic Delete label where Remove membership, Delete file, Close, or End have different consequences. Decision: defer general multi-selection in the Projects navigator; initial context commands target one resource. Allow explicit aggregate commands such as Close others and repository-scoped Git actions, with their scope clearly stated. They retain normal draft protection, process-lifetime rules, and per-target failure reporting. Future general batch actions must name counts and targets, expose only applicable operations, avoid silently skipping incompatible resources, and report partial failures.
 
@@ -301,7 +301,7 @@ Where `scry tui` runs decides the route, not the workspace (020 questions 04, 1,
 
 Show in file manager is labeled Show in Finder on macOS, Show in Explorer on Windows and Show in file manager elsewhere; the palette matches all three plus reveal and folder. Scry sends both to the workspace's daemon as a [host open request](scryned-protocol.md#opening-on-the-host), for a workspace on this machine too, and the daemon carries it out on its host with `open -R`, `explorer /select,` or the freedesktop `FileManager1.ShowItems` call, opening the parent folder when that call is unavailable; Open in default app uses `open`, `ShellExecute` or `xdg-open`.
 
-For a remote workspace the labels name the host, such as Open on build-host. The daemon refuses when its host has no desktop session, and the action shows that reason. Opening a file whose type the host would execute asks for confirmation first, naming the program it would run. Opening a separate terminal-emulator window at a location is outside the initial release.
+The labels are the same for every workspace, this machine's included; the item opens on its workspace's host. The daemon refuses when its host has no desktop session: the action shows that reason, and Open in default app and Show in file manager stay disabled with it for that workspace until its connection changes. Opening an item the host would run (an execute bit or a launcher on Unix, a `PATHEXT` extension, shortcut or installer on Windows) asks first (`build.cmd: it is marked executable, so opening it may run it`); Show in file manager never asks. Opening a separate terminal-emulator window at a location is outside the initial release.
 
 # Command discovery and proposed keybindings
 
@@ -569,13 +569,14 @@ preserve connections, credentials, drafts, scratches, Trash, projects and sessio
 
 Decision: a workspace daemon's own settings are not client configuration. Edit
 workspace settings…, on the workspace band's context menu and in the palette
-(listed unavailable in 018 until protocol 0.3 serves the file),
 opens that daemon's `settings.toml` through `daemon.settingsFile` as a Source
 document of that workspace with the normal draft protection. Save sends `daemon.saveSettings`, which validates before
 writing; an invalid save keeps the draft and shows the error's line and column.
 The daemon reloads its file within five seconds of an outside change; a reload
-error shows on the workspace band, and settings that wait for the daemon's next
-start are named there. Open configuration, Reload configuration and Restore
+error shows on the workspace band with its line and column
+(`Settings not applied: line L, column C: …`), and settings that wait for the
+daemon's next start are named there (`Waiting for scryned's next start:
+limits`). Open configuration, Reload configuration and Restore
 defaults never touch daemon settings, and neither component rewrites the
 other's settings.
 
@@ -717,10 +718,19 @@ Every empty panel says what goes there and offers its action as a button. `scrip
 
 # Client state and implementation boundaries
 
-The [target protocol draft](scryned-protocol-next.md) captures accepted changes
-not yet implemented by the 013 runtime; its executable reference remains separate.
-It includes detected launch profiles, which give New agent here and New shell here
-their choices without hand-written settings, and the daemon's configurable Git program.
+Scry speaks protocol 0.3 ([reference](scryned-protocol.md)), which spec 021
+completed: detected launch profiles, which give New agent here and New shell
+here their choices without hand-written settings, the daemon's Git program
+(shown in About), daemon settings in TOML edited from Scry and reloaded,
+opening on any workspace's host, resize admission and folder completion
+anywhere on the host. The [next-contract document](scryned-protocol-next.md)
+records accepted changes not yet implemented; it holds none today.
+
+A session's name is its label when it has one, else its launch profile's name.
+`scry tui` writes that name into the session's `meta` as `profileName` when it
+creates the session, so a session whose profile has since left the settings
+keeps the name it started with (rows read `❯ Shell`, not the program). Sessions
+started by `scry new`, or by builds before 021, fall back to the program.
 
 Decision: require exact matching client/server protocol versions (both major and
 minor). No application capability negotiation, version fallback or backward
