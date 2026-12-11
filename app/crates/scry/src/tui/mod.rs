@@ -903,7 +903,7 @@ async fn event_loop(
     // document refresh coming due. A pointer move that keeps the hovered
     // target is the one exception: it changes nothing drawn.
     let mut tick = tokio::time::interval(Duration::from_secs(1));
-    let mut host = Host::default();
+    let mut host = Host::detect();
     let mut mouse = true;
     let mut draw = true;
     loop {
@@ -1052,7 +1052,7 @@ mod tests {
         let paths = Paths { settings: dir.join("settings.toml"), state: dir.join("state.json") };
         let (runner, _done) = Runner::new(render::Limits::default());
         let mut loops = Loops { commands: Vec::new(), dialers: Vec::new(), runner: &runner, jobs: None, adding: None };
-        let mut host = Host::default();
+        let mut host = Host::without_clipboard(host::Terminal::default());
         let mut app = docview::tests::app();
         let mut walked = 0;
         // Each path is a list of choice indexes; a path ends when the script does.

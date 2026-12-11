@@ -383,7 +383,7 @@ fn with_no_profile_of_a_kind_new_shell_or_new_agent_says_how_to_add_one() {
     assert!(shown.contains("Copy example") && shown.contains("Close"), "{shown}");
     let copied = app.key(plain(KeyCode::Enter));
     let example = example_profile(false).to_string();
-    let copy = crate::tui::host::Action::Copy { text: example, local: true, what: "the example entry".into() };
+    let copy = crate::tui::host::Action::Copy { text: example, what: "the example entry".into() };
     assert!(copied.contains(&Effect::Host(copy)), "{copied:?}");
     assert!(app.overlay().is_none(), "copied, it closes");
 

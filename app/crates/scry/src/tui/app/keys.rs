@@ -143,7 +143,6 @@ pub enum Pick {
     Context(Item),
     Copy {
         text: String,
-        local: bool,
         what: String,
     },
     /// Start a session with a profile.

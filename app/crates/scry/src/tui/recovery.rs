@@ -779,10 +779,9 @@ impl App {
     /// Export draft: the draft's text copied out, to this machine's
     /// clipboard or through the terminal, as when recovery cannot keep it.
     pub(super) fn export_draft(&mut self, key: &DocKey) -> Vec<Effect> {
-        let local = self.workspace(&key.0).is_some_and(|space| space.local);
         let Some(text) = self.documents().get(key).and_then(Document::text) else { return Vec::new() };
         let what = format!("the draft of {}", name_of(&key.1));
-        vec![Effect::Host(Action::Copy { text: text.to_string(), local, what })]
+        vec![Effect::Host(Action::Copy { text: text.to_string(), what })]
     }
 }
 

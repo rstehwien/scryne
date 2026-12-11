@@ -7,148 +7,29 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::process::Output;
 use std::time::Duration;
 
-use ratatui::Terminal;
-use ratatui::backend::TestBackend;
 use scry::profiles::{Profile, Route, Trust};
-use scry::tui::app::{App, text};
+use scry::tui::app::App;
 use scry::tui::glyphs::GlyphSet;
 use scry::tui::jobs::Jobs;
 use scry::tui::link::{Command as LinkCommand, Dialer};
-use scry::tui::model::{Link, Message, RouteKind, Workspace};
+use scry::tui::model::{Link, RouteKind, Workspace};
 use scry::tui::summary;
-use scryne_client::connection::Config;
+use scryne_integration_tests::inprocess::{
+    config, drive, drive_with, first_field, perform, perform_with, project, screen, until,
+};
 use scryne_integration_tests::{Key, Sandbox, Shot, World, git, serve};
-use scryne_protocol::methods::{ClientInfo, ClientKind, ClientProfile};
 use scryne_protocol::screen::{Color, Mouse, MouseEncoding, ScreenName, flags};
 use scryne_protocol::types::Id;
 use scryned::settings::Settings;
-use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
+use tokio::sync::mpsc::UnboundedSender;
 
 /// The navigator's text on the row of `shown` holding `needle`: left of
 /// the column's divider, trimmed.
 fn nav_line(shown: &str, needle: &str) -> String {
     let line = shown.lines().find(|line| line.contains(needle)).unwrap_or_default();
     line.split(['│', '┃', '|']).next().unwrap_or_default().trim().to_string()
-}
-
-fn first_field(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stdout).split('\t').next().unwrap().trim().to_string()
-}
-
-/// Logs in, registers `dir` as a root and makes a project of it.
-fn project(world: &World, secret: &str, name: &str, dir: &Path) {
-    world.scry_ok(&["login"], &format!("{secret}\n"));
-    // Without the `\\?\` prefix Windows canonical paths carry.
-    let root = first_field(&world.scry_ok(&["root", "add", dir.to_str().unwrap().trim_start_matches(r"\\?\")], ""));
-    world.scry_ok(&["git", "discover", &root], "");
-    world.scry_ok(&["project", "add", name, "--root", &root], "");
-}
-
-fn config(workspace_id: Id, secret: String) -> Config {
-    Config {
-        workspace_id,
-        client: ClientInfo {
-            installation_id: scryned::server::new_id(),
-            instance_id: scryned::server::new_id(),
-            name: "scry tui test".into(),
-            version: "0".into(),
-            kind: ClientKind::Native,
-            profile: ClientProfile::Light,
-        },
-        secret,
-        required_capabilities: Vec::new(),
-        optional_capabilities: Vec::new(),
-    }
-}
-
-/// Applies updates until `done` holds; panics after 30 seconds.
-async fn until(app: &mut App, updates: &mut UnboundedReceiver<Message>, what: &str, done: impl Fn(&App) -> bool) {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
-    while !done(app) {
-        match tokio::time::timeout_at(deadline, updates.recv()).await {
-            Ok(Some(message)) => app.apply(message),
-            Ok(None) => panic!("the workers ended before {what}"),
-            Err(elapsed) => panic!(
-                "no {what} within 30 s ({elapsed}): {:?}",
-                app.workspaces().iter().map(|w| &w.link).collect::<Vec<_>>()
-            ),
-        }
-    }
-}
-
-/// Sends what the TUI asks and runs render jobs inline, as the runner
-/// would.
-fn perform(app: &mut App, commands: &[UnboundedSender<LinkCommand>], effects: Vec<scry::tui::app::Effect>) {
-    perform_with(app, commands, None, effects);
-}
-
-/// As [`perform`], starting file operations with `jobs`.
-fn perform_with(
-    app: &mut App,
-    commands: &[UnboundedSender<LinkCommand>],
-    jobs: Option<&Jobs>,
-    effects: Vec<scry::tui::app::Effect>,
-) {
-    use scry::tui::app::Effect;
-    use scry::tui::render::{Done, Limits, run};
-    for effect in effects {
-        match effect {
-            Effect::Link(index, command) => commands[index].send(command).unwrap(),
-            Effect::File(job) => jobs.expect("this test starts no file operations").start(*job),
-            Effect::Render(job) => {
-                let job = *job;
-                let outcome = run(job.work, &job.cancel, &Limits::default());
-                app.rendered(Done { doc: job.doc, what: job.what, stamp: job.stamp, outcome });
-            }
-            Effect::Host(action) => panic!("a test never performs {action:?}"),
-            _ => {}
-        }
-    }
-}
-
-/// Draws, carries out what the TUI asks, and applies updates until `done`
-/// holds; the clock is real, so refresh timings come due as they would.
-async fn drive(
-    app: &mut App,
-    updates: &mut UnboundedReceiver<Message>,
-    commands: &[UnboundedSender<LinkCommand>],
-    what: &str,
-    done: impl FnMut(&mut App) -> bool,
-) {
-    drive_with(app, updates, (commands, None), what, done).await;
-}
-
-/// As [`drive`], starting file operations with `jobs`.
-async fn drive_with(
-    app: &mut App,
-    updates: &mut UnboundedReceiver<Message>,
-    (commands, jobs): (&[UnboundedSender<LinkCommand>], Option<&Jobs>),
-    what: &str,
-    mut done: impl FnMut(&mut App) -> bool,
-) {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
-    loop {
-        let shown = screen(app);
-        let effects = app.reconcile();
-        perform_with(app, commands, jobs, effects);
-        if done(app) {
-            return;
-        }
-        assert!(tokio::time::Instant::now() < deadline, "no {what} within 30 s:\n{shown}");
-        if let Ok(Some(message)) = tokio::time::timeout(Duration::from_millis(100), updates.recv()).await {
-            app.apply(message);
-        }
-    }
-}
-
-fn screen(app: &mut App) -> String {
-    let mut terminal = Terminal::new(TestBackend::new(110, 20)).unwrap();
-    app.set_now(std::time::Instant::now());
-    terminal.draw(|frame| app.render(frame)).unwrap();
-    text(terminal.backend().buffer()).join("\n")
 }
 
 #[test]
@@ -390,6 +271,11 @@ fn closing_a_live_session_view_or_switching_layouts_leaves_the_session_running()
 /// Live terminals with the sandbox's fixture agent, a POSIX shell script.
 #[cfg(unix)]
 mod terminals {
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+    use scry::tui::model::Message;
+    use tokio::sync::mpsc::UnboundedReceiver;
+
     use super::*;
 
     /// Sends what the TUI asks of its workers; host actions never run here.

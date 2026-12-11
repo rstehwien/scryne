@@ -1203,10 +1203,7 @@ fn change_target() -> Target {
 fn file_actions_copy_open_and_reveal_through_the_host_boundary() {
     let mut app = app();
     let copy = app.invoke(Cmd::CopyPath, change_target());
-    assert_eq!(
-        copy,
-        [Effect::Host(HostAction::Copy { text: "/s/atlas/README.md".into(), local: true, what: "the path".into() })]
-    );
+    assert_eq!(copy, [Effect::Host(HostAction::Copy { text: "/s/atlas/README.md".into(), what: "the path".into() })]);
     let relative = app.invoke(Cmd::CopyRelativePath, change_target());
     assert!(
         matches!(&relative[..], [Effect::Host(HostAction::Copy { text, .. })] if text == "README.md"),
@@ -1250,10 +1247,7 @@ fn a_remote_workspace_disables_open_and_show_with_the_reason() {
         assert!(reason.contains("not on this machine") && reason.contains("next protocol"), "{reason}");
     }
     let copy = app.invoke(Cmd::CopyPath, root);
-    assert_eq!(
-        copy,
-        [Effect::Host(HostAction::Copy { text: "/home/me/remote".into(), local: false, what: "the path".into() })]
-    );
+    assert_eq!(copy, [Effect::Host(HostAction::Copy { text: "/home/me/remote".into(), what: "the path".into() })]);
 }
 
 #[test]

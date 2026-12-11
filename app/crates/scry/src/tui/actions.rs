@@ -619,23 +619,21 @@ impl App {
             }
             Cmd::CopyPath => {
                 if let Some(place) = self.place(&target.item) {
-                    let local = self.workspace(&place.workspace).is_some_and(|space| space.local);
-                    return vec![Effect::Host(Action::Copy { text: place.path, local, what: "the path".into() })];
+                    return vec![Effect::Host(Action::Copy { text: place.path, what: "the path".into() })];
                 }
             }
             Cmd::CopyRelativePath => {
                 if let Some(place) = self.place(&target.item) {
-                    let local = self.workspace(&place.workspace).is_some_and(|space| space.local);
                     let mut paths = self.relative_paths(&place);
                     if paths.len() == 1 {
                         let (_, text) = paths.remove(0);
-                        return vec![Effect::Host(Action::Copy { text, local, what: "the relative path".into() })];
+                        return vec![Effect::Host(Action::Copy { text, what: "the relative path".into() })];
                     }
                     let choices = paths
                         .into_iter()
                         .map(|(root, text)| {
                             let mut choice =
-                                Choice::new(text.clone(), Pick::Copy { text, local, what: "the relative path".into() });
+                                Choice::new(text.clone(), Pick::Copy { text, what: "the relative path".into() });
                             choice.detail = format!("relative to {root}");
                             choice
                         })
@@ -749,6 +747,9 @@ impl App {
             Cmd::Save
             | Cmd::Undo
             | Cmd::Redo
+            | Cmd::Cut
+            | Cmd::Copy
+            | Cmd::Paste
             | Cmd::ToggleCheckbox
             | Cmd::AddComment
             | Cmd::Reply
@@ -951,7 +952,7 @@ impl App {
                 let target = Target { item, tab: None, group: target.group };
                 self.open_context(target, None);
             }
-            Pick::Copy { text, local, what } => return vec![Effect::Host(Action::Copy { text, local, what })],
+            Pick::Copy { text, what } => return vec![Effect::Host(Action::Copy { text, what })],
             Pick::Create(creation) => {
                 self.mark_dirty();
                 return self.create(*creation);

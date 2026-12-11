@@ -3,7 +3,14 @@
 //! with an [`Action`]; only [`Host::perform`] touches the clipboard, the
 //! terminal's output or a desktop opener. Tests check what would be sent:
 //! [`command`] for each platform and [`osc52`] for the bytes.
+//!
+//! Where `scry tui` runs decides the clipboard, not the workspace a text
+//! comes from (020 questions 04, 1): it has a clipboard of its own unless
+//! it runs over SSH or the clipboard will not open, as on Linux with no
+//! display. A copy goes there, else through OSC 52, else to the copy
+//! dialog; Paste reads it, else says to use the terminal's own paste.
 
+use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -14,10 +21,12 @@ use crossterm::clipboard::CopyToClipboard;
 /// What the model asks of the host.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
-    /// Copy text. `local`: the workspace is on this machine, so the text
-    /// goes to its clipboard; otherwise through the terminal (OSC 52).
-    /// `what` names it in the notice, such as "the path".
-    Copy { text: String, local: bool, what: String },
+    /// Copy text to this machine's clipboard, or through the terminal
+    /// (OSC 52) when `scry tui` has none. `what` names it in the notice,
+    /// such as "the path".
+    Copy { text: String, what: String },
+    /// Read this machine's clipboard, to paste where the model asked.
+    Paste,
     /// Open a file of a workspace on this machine in its default application.
     Open(PathBuf),
     /// Show a file or folder of a workspace on this machine in the file
@@ -77,7 +86,7 @@ fn file_uri(path: &str) -> String {
 pub fn command(platform: Platform, action: &Action) -> Option<Vec<String>> {
     let words = |words: &[&str]| words.iter().map(|word| (*word).to_string()).collect();
     match action {
-        Action::Copy { .. } => None,
+        Action::Copy { .. } | Action::Paste => None,
         Action::Open(path) => {
             let path = path.to_string_lossy();
             Some(match platform {
@@ -175,11 +184,11 @@ pub enum Route {
     Dialog(String),
 }
 
-/// The route for a copy: the system clipboard for a workspace on this
-/// machine, the terminal's OSC 52 otherwise, the copy dialog when the
+/// The route for a copy: this machine's clipboard when `scry tui` has one
+/// of its own, the terminal's OSC 52 otherwise, the copy dialog when the
 /// terminal refuses OSC 52.
-pub fn route(local: bool, terminal: &Terminal) -> Route {
-    if local {
+pub fn route(clipboard: bool, terminal: &Terminal) -> Route {
+    if clipboard {
         return Route::Clipboard;
     }
     match terminal.refuses_osc52() {
@@ -200,6 +209,19 @@ pub fn runs_program(path: &str) -> Option<String> {
     PROGRAMS.contains(&extension.as_str()).then(|| format!(".{extension} files are programs"))
 }
 
+/// Whether `scry tui` runs over SSH, by the variables `sshd` sets; there
+/// it has no clipboard of its own, whatever display it can reach.
+pub fn over_ssh(var: impl Fn(&'static str) -> Option<OsString>) -> bool {
+    ["SSH_CONNECTION", "SSH_TTY"].into_iter().any(|name| var(name).is_some_and(|value| !value.is_empty()))
+}
+
+/// What Paste says with no clipboard to read: to use the terminal's own
+/// paste, which arrives as a bracketed paste, first, where a narrow status
+/// line still shows it; then why.
+pub fn paste_hint(why: &str) -> String {
+    format!("Paste: use the terminal's own paste (Ctrl+Shift+V or Cmd+V); {why}")
+}
+
 /// What became of an action.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
@@ -210,41 +232,78 @@ pub enum Outcome {
         text: String,
         reason: String,
     },
+    /// The clipboard's text, for the model to paste where it asked.
+    Pasted(String),
     Failed(String),
 }
 
-/// The real host: it keeps this machine's clipboard open, because on X11
-/// the copied text lives as long as the process that holds it.
-#[derive(Default)]
+/// This machine's clipboard, as far as `scry tui` has one.
+enum Clipboard {
+    /// Not opened yet: it opens when first used.
+    Unopened,
+    Open(arboard::Clipboard),
+    /// None, and why: over SSH, or it would not open.
+    Missing(String),
+}
+
+/// The real host. It keeps this machine's clipboard open once opened,
+/// because on X11 the copied text lives as long as the process that holds
+/// it.
 pub struct Host {
-    clipboard: Option<arboard::Clipboard>,
+    clipboard: Clipboard,
     terminal: Option<Terminal>,
 }
 
 impl Host {
+    /// As `scry tui` runs: no clipboard of its own over SSH, otherwise
+    /// this machine's, opened when first used. The terminal is read when a
+    /// copy first needs it.
+    pub fn detect() -> Self {
+        let clipboard = if over_ssh(std::env::var_os) {
+            Clipboard::Missing("over SSH scry tui has no clipboard of its own".into())
+        } else {
+            Clipboard::Unopened
+        };
+        Self { clipboard, terminal: None }
+    }
+
+    /// No clipboard, drawing on `terminal`: a host no test's copy or paste
+    /// gets past, its OSC 52 bytes written where [`Self::perform`] is told.
+    pub fn without_clipboard(terminal: Terminal) -> Self {
+        Self { clipboard: Clipboard::Missing("there is no clipboard here".into()), terminal: Some(terminal) }
+    }
+
+    /// This machine's clipboard, opened if it was not yet; why not, when
+    /// `scry tui` has none.
+    fn clipboard(&mut self) -> Result<&mut arboard::Clipboard, String> {
+        if matches!(self.clipboard, Clipboard::Unopened) {
+            self.clipboard = arboard::Clipboard::new().map_or_else(
+                |error| Clipboard::Missing(format!("this machine's clipboard did not open ({error})")),
+                Clipboard::Open,
+            );
+        }
+        match &mut self.clipboard {
+            Clipboard::Open(clipboard) => Ok(clipboard),
+            Clipboard::Missing(why) => Err(why.clone()),
+            Clipboard::Unopened => Err("the clipboard was not opened".into()),
+        }
+    }
+
     /// Carries out an action; OSC 52 goes to `out`, the terminal Scry draws on.
     pub fn perform(&mut self, action: &Action, out: &mut impl Write) -> Outcome {
         match action {
-            Action::Copy { text, local, what } => {
+            Action::Copy { text, what } => {
                 let terminal = self.terminal.get_or_insert_with(Terminal::detect).clone();
-                let mut route = route(*local, &terminal);
-                if route == Route::Clipboard {
-                    let copied = match &mut self.clipboard {
-                        Some(clipboard) => clipboard.set_text(text.as_str()),
-                        None => arboard::Clipboard::new().and_then(|mut clipboard| {
-                            let copied = clipboard.set_text(text.as_str());
-                            self.clipboard = Some(clipboard);
-                            copied
-                        }),
-                    };
-                    match copied {
-                        Ok(()) => return Outcome::Done(format!("Copied {what} to the clipboard")),
-                        Err(_) => {
-                            route = terminal.refuses_osc52().map_or(Route::Osc52, Route::Dialog);
-                        }
+                let mut way = route(self.clipboard().is_ok(), &terminal);
+                if way == Route::Clipboard {
+                    if let Ok(clipboard) = self.clipboard()
+                        && clipboard.set_text(text.as_str()).is_ok()
+                    {
+                        return Outcome::Done(format!("Copied {what} to the clipboard"));
                     }
+                    way = route(false, &terminal);
                 }
-                match route {
+                match way {
                     Route::Osc52 => {
                         let written = out.write_all(osc52(text).as_bytes()).and_then(|()| out.flush());
                         match written {
@@ -256,6 +315,16 @@ impl Host {
                     Route::Clipboard => Outcome::Failed("the clipboard is unavailable".into()),
                 }
             }
+            Action::Paste => match self.clipboard() {
+                Ok(clipboard) => match clipboard.get_text() {
+                    Ok(text) => Outcome::Pasted(text),
+                    Err(arboard::Error::ContentNotAvailable) => {
+                        Outcome::Failed("Paste: the clipboard holds no text".into())
+                    }
+                    Err(error) => Outcome::Failed(format!("Paste: the clipboard was not read ({error})")),
+                },
+                Err(why) => Outcome::Failed(paste_hint(&why)),
+            },
             Action::Open(path) => match opener::open(path) {
                 Ok(()) => Outcome::Done(format!("Opened {}", name(path))),
                 Err(error) => Outcome::Failed(format!("Opening {} failed: {error}", name(path))),
@@ -275,14 +344,10 @@ fn name(path: &Path) -> String {
 /// What an action would do, for `--snapshot`, which never performs one.
 pub fn describe(action: &Action) -> String {
     match action {
-        Action::Copy { text, local, what } => {
-            let how = match route(*local, &Terminal::default()) {
-                Route::Clipboard => "this machine's clipboard".to_string(),
-                Route::Osc52 => format!("OSC 52 {:?}", osc52(text)),
-                Route::Dialog(reason) => format!("the copy dialog ({reason})"),
-            };
-            format!("copy {what} {text:?} to {how}")
+        Action::Copy { text, what } => {
+            format!("copy {what} {text:?} to this machine's clipboard, or OSC 52 {:?}", osc52(text))
         }
+        Action::Paste => "paste from this machine's clipboard".into(),
         other => command(Platform::THIS, other).map(|words| format!("run {words:?}")).unwrap_or_default(),
     }
 }
@@ -326,8 +391,11 @@ mod tests {
         assert_eq!(osc52(""), "\x1b]52;c;\x1b\\");
     }
 
+    /// 020 questions 04, 1: where `scry tui` runs decides, not the
+    /// workspace. Its own clipboard first; without one, OSC 52 unless the
+    /// terminal would drop it, then the copy dialog.
     #[test]
-    fn copies_go_to_the_clipboard_locally_and_through_the_terminal_otherwise() {
+    fn copies_go_to_scrys_own_clipboard_and_through_the_terminal_without_one() {
         let plain = Terminal { term: "xterm-256color".into(), ..Terminal::default() };
         assert_eq!(route(true, &plain), Route::Clipboard);
         assert_eq!(route(false, &plain), Route::Osc52);
@@ -341,6 +409,66 @@ mod tests {
         assert!(matches!(route(false, &console), Route::Dialog(_)));
     }
 
+    /// Over SSH `scry tui` has no clipboard of its own: either variable
+    /// `sshd` sets says so; an empty one, as the sandbox clears them, does
+    /// not.
+    #[test]
+    fn ssh_variables_mean_no_clipboard_of_its_own() {
+        let env = |set: &'static [(&'static str, &'static str)]| {
+            move |name: &str| set.iter().find(|(key, _)| *key == name).map(|(_, value)| OsString::from(value))
+        };
+        assert!(!over_ssh(env(&[])));
+        assert!(!over_ssh(env(&[("DISPLAY", ":0")])));
+        assert!(over_ssh(env(&[("SSH_CONNECTION", "10.0.0.2 50000 10.0.0.1 22")])));
+        assert!(over_ssh(env(&[("SSH_TTY", "/dev/pts/3")])));
+        assert!(!over_ssh(env(&[("SSH_CONNECTION", ""), ("SSH_TTY", "")])));
+    }
+
+    /// With no clipboard, a copy writes OSC 52 to the terminal, or opens
+    /// the copy dialog where the terminal drops it; Paste says to use the
+    /// terminal's own paste.
+    #[test]
+    fn a_host_without_a_clipboard_copies_through_the_terminal_and_paste_says_to_use_its_paste() {
+        let plain = Terminal { term: "xterm-256color".into(), ..Terminal::default() };
+        let copy = Action::Copy { text: "/w/a.md".into(), what: "the path".into() };
+        let mut out = Vec::new();
+        let mut host = Host::without_clipboard(plain);
+        assert_eq!(
+            host.perform(&copy, &mut out),
+            Outcome::Done("Copied the path through the terminal (OSC 52)".into())
+        );
+        assert_eq!(String::from_utf8(out).unwrap(), osc52("/w/a.md"));
+        assert_eq!(
+            host.perform(&Action::Paste, &mut Vec::new()),
+            Outcome::Failed(
+                "Paste: use the terminal's own paste (Ctrl+Shift+V or Cmd+V); there is no clipboard here".into()
+            )
+        );
+        let mut out = Vec::new();
+        let mut screen = Host::without_clipboard(Terminal { screen: true, ..Terminal::default() });
+        assert!(matches!(screen.perform(&copy, &mut out), Outcome::Dialog { text, .. } if text == "/w/a.md"));
+        assert!(out.is_empty(), "nothing written for a terminal that drops it");
+    }
+
+    /// This machine's real clipboard takes a copy and gives it back to
+    /// Paste. It runs only with `SCRYNE_TEST_REAL_CLIPBOARD=1`, which CI's
+    /// disposable runners set (Linux under Xvfb); a developer's own
+    /// clipboard is never touched otherwise.
+    #[test]
+    fn the_real_clipboard_takes_a_copy_and_gives_it_back_to_paste() {
+        if std::env::var_os("SCRYNE_TEST_REAL_CLIPBOARD").is_none_or(|value| value != "1") {
+            return;
+        }
+        assert!(!over_ssh(std::env::var_os), "the real clipboard test runs where scry has a clipboard");
+        let text = format!("scryne clipboard test {}", std::process::id());
+        let copy = Action::Copy { text: text.clone(), what: "the test text".into() };
+        let mut out = Vec::new();
+        let mut host = Host::detect();
+        assert_eq!(host.perform(&copy, &mut out), Outcome::Done("Copied the test text to the clipboard".into()));
+        assert!(out.is_empty(), "no OSC 52 with a clipboard");
+        assert_eq!(host.perform(&Action::Paste, &mut Vec::new()), Outcome::Pasted(text));
+    }
+
     #[test]
     fn programs_are_told_apart_by_their_extension() {
         assert!(runs_program("/w/build.sh").is_some());
@@ -351,7 +479,11 @@ mod tests {
 
     #[test]
     fn a_snapshot_describes_instead_of_acting() {
-        let copy = Action::Copy { text: "a".into(), local: false, what: "the path".into() };
-        assert_eq!(describe(&copy), "copy the path \"a\" to OSC 52 \"\\u{1b}]52;c;YQ==\\u{1b}\\\\\"");
+        let copy = Action::Copy { text: "a".into(), what: "the path".into() };
+        assert_eq!(
+            describe(&copy),
+            "copy the path \"a\" to this machine's clipboard, or OSC 52 \"\\u{1b}]52;c;YQ==\\u{1b}\\\\\""
+        );
+        assert_eq!(describe(&Action::Paste), "paste from this machine's clipboard");
     }
 }

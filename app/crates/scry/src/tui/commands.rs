@@ -107,6 +107,9 @@ pub enum Cmd {
     Quit,
     Undo,
     Redo,
+    Cut,
+    Copy,
+    Paste,
     ToggleCheckbox,
     AddComment,
     Reply,
@@ -265,7 +268,7 @@ const RETIRED: [(&str, &str); 1] = [("view.close-tab", "view.close")];
 const SCRATCH: &str = "scratches are not in this prototype; Ctrl+K ? s walks through them as a scripted scenario";
 
 impl Cmd {
-    pub const ALL: [Self; 96] = [
+    pub const ALL: [Self; 99] = [
         Self::FindFile,
         Self::ShowAllFiles,
         Self::ShowHiddenFiles,
@@ -293,6 +296,9 @@ impl Cmd {
         Self::Quit,
         Self::Undo,
         Self::Redo,
+        Self::Cut,
+        Self::Copy,
+        Self::Paste,
         Self::ToggleCheckbox,
         Self::AddComment,
         Self::Reply,
@@ -624,6 +630,42 @@ impl Cmd {
                     ]
                 },
                 ..m("edit.redo", "Redo", Edit, 'r', Needs::Document, "Redo the undone edit")
+            },
+            Self::Cut => Meta {
+                aliases: "clipboard selection",
+                bindings: const { &[Binding::ctrl('x', "Ctrl+X")] },
+                ..m(
+                    "edit.cut",
+                    "Cut",
+                    Edit,
+                    't',
+                    Needs::Document,
+                    "The selection to the clipboard, taken out of the text in one undo step",
+                )
+            },
+            Self::Copy => Meta {
+                aliases: "clipboard selection yank",
+                bindings: const { &[Binding::ctrl('c', "Ctrl+C")] },
+                ..m(
+                    "edit.copy",
+                    "Copy",
+                    Edit,
+                    'y',
+                    Needs::Document,
+                    "The selection to this machine's clipboard, or through the terminal (OSC 52)",
+                )
+            },
+            Self::Paste => Meta {
+                aliases: "clipboard insert",
+                bindings: const { &[Binding::ctrl('v', "Ctrl+V")] },
+                ..m(
+                    "edit.paste",
+                    "Paste",
+                    Edit,
+                    'v',
+                    Needs::Document,
+                    "This machine's clipboard at the cursor, in place of a selection; without one, the terminal's own paste",
+                )
             },
             Self::ToggleCheckbox => Meta {
                 aliases: "task check tick",
@@ -1443,6 +1485,9 @@ const SESSION: [Cmd; 10] = [
     Cmd::RemoveSession,
 ];
 
+/// A text selection's clipboard commands (020 Clipboard 1).
+const CLIPBOARD: [Cmd; 3] = [Cmd::Cut, Cmd::Copy, Cmd::Paste];
+
 /// An open document's commands, however it is shown.
 const DOCUMENT: [Cmd; 10] = [
     Cmd::Save,
@@ -1519,7 +1564,8 @@ pub fn context_more(kind: Kind, item: &Item) -> Vec<Cmd> {
             }
             commands
         }
-        Kind::Source | Kind::Diff => [&text[..], &DOCUMENT].concat(),
+        Kind::Source => [&CLIPBOARD[..], &text, &DOCUMENT].concat(),
+        Kind::Diff => [&text[..], &DOCUMENT].concat(),
         Kind::Preview => [&[Cmd::ToggleCheckbox, Cmd::AddComment, Cmd::Reply][..], &text, &DOCUMENT].concat(),
         Kind::Empty => [&text[..], &[NewFolder, LayoutMenu], &TAB[6..], &[HideArea, ShowAreas, UseGroup]].concat(),
         Kind::Filter => vec![ShowAllFiles, ShowChanges, ShowHiddenFiles, NewFileHere, NewFolder],
@@ -1534,9 +1580,9 @@ pub fn applies(cmd: Cmd, kind: Kind, item: &Item) -> bool {
 
 /// A context menu's entries for a target, in groups a separator line
 /// divides, in the order of spec 019's Context menus table: at most
-/// [`CONTEXT_MOST`], then More…. Cut, Copy, Paste and Copy as Markdown
-/// wait for 020's selection (questions 03, 3); commands that do not apply
-/// to the item are left out.
+/// [`CONTEXT_MOST`], then More…. Source text starts with Cut, Copy and
+/// Paste (019 questions 03, 3); commands that do not apply to the item are
+/// left out.
 pub fn context(kind: Kind, item: &Item) -> Vec<Vec<Cmd>> {
     use Cmd::{
         ActivateProject, AddComment, AddFolder, AddWorkspace, CloseOthers, CloseView, CopyPath, EndSession,
@@ -1575,7 +1621,8 @@ pub fn context(kind: Kind, item: &Item) -> Vec<Vec<Cmd>> {
             vec![SplitRight, SplitDown, MovePanel],
             vec![CopyPath, RevealInFiles],
         ],
-        Kind::Source | Kind::Diff => vec![text],
+        Kind::Source => vec![CLIPBOARD.to_vec(), text],
+        Kind::Diff => vec![text],
         Kind::Preview => vec![vec![ToggleCheckbox, AddComment], text],
         Kind::Empty => vec![text, vec![LayoutMenu]],
         Kind::Filter => vec![vec![ShowAllFiles, ShowChanges, ShowHiddenFiles], vec![NewFileHere, NewFolder]],
@@ -1745,7 +1792,10 @@ mod tests {
                 vec!["End agent or shell…", "Resume agent or shell", "Remove agent or shell"]
             ]
         );
-        assert_eq!(labels(Kind::Source, &file), [vec!["New file here", "New agent here", "New shell here"]]);
+        assert_eq!(
+            labels(Kind::Source, &file),
+            [vec!["Cut", "Copy", "Paste"], vec!["New file here", "New agent here", "New shell here"]]
+        );
         assert_eq!(labels(Kind::Preview, &file)[0], ["Toggle checkbox", "Add comment here"]);
         assert_eq!(
             labels(Kind::Empty, &Item::None),

@@ -387,10 +387,7 @@ fn a_changed_server_file_keeps_the_draft_and_review_offers_keep_take_and_copy() 
             && shown.contains("[ Copy draft ]")
     );
     let effects = press(&mut app, KeyCode::Char('c'));
-    assert_eq!(
-        effects,
-        vec![Effect::Host(Action::Copy { text: draft.clone(), local: true, what: "the draft".into() })]
-    );
+    assert_eq!(effects, vec![Effect::Host(Action::Copy { text: draft.clone(), what: "the draft".into() })]);
     assert!(matches!(app.overlay(), Some(Overlay::Review { .. })), "copying leaves Review open");
     press(&mut app, KeyCode::Char('k'));
     assert!(app.overlay().is_none() && !doc(&app).changed);
@@ -895,4 +892,68 @@ fn source_draws_the_selection_on_its_role() {
     let drawn = cells(&mut app);
     assert!((0..6).all(|dx| on(&drawn, (x + dx, y))), "the selected word");
     assert!(!on(&drawn, (x - 1, y)) && !on(&drawn, (x + 6, y)), "and no more");
+}
+
+/// The host effects among `effects`.
+fn hosted(effects: Vec<Effect>) -> Vec<Effect> {
+    effects.into_iter().filter(|effect| matches!(effect, Effect::Host(_))).collect()
+}
+
+/// Clipboard 1 in Source: Ctrl+C copies the selection through the host;
+/// Ctrl+X does too and takes it out as one undo step; Ctrl+V asks the host
+/// for the clipboard, whose text replaces the selection, or says to use the
+/// terminal's own paste. Without a selection Cut and Copy say why; a
+/// read-only document copies but is not cut; Preview leaves Cut and Paste
+/// to Source.
+#[test]
+fn cut_copy_and_paste_act_on_the_source_selection_through_the_host() {
+    use crate::tui::host::{Outcome, paste_hint};
+
+    let mut app = source_app();
+    with(&mut app, KeyCode::Home, KeyModifiers::CONTROL);
+    assert_eq!(hosted(ctrl(&mut app, KeyCode::Char('c'))), []);
+    assert_eq!(app.notice(), Some("Copy: select text first"));
+    assert_eq!(hosted(ctrl(&mut app, KeyCode::Char('x'))), []);
+    assert_eq!(app.notice(), Some("Cut: select text first"));
+
+    shifted(&mut app, KeyCode::End);
+    let copy = Effect::Host(Action::Copy { text: "# Notes".into(), what: "the selection".into() });
+    assert_eq!(hosted(ctrl(&mut app, KeyCode::Char('c'))), std::slice::from_ref(&copy));
+    assert_eq!((text_of(&app), selected(&app).as_deref()), (TEXT.to_string(), Some("# Notes")), "Copy keeps it");
+    assert_eq!(hosted(ctrl(&mut app, KeyCode::Char('x'))), [copy]);
+    assert!(text_of(&app).starts_with("\n\nFirst"), "{:?}", text_of(&app));
+    assert_eq!((selected(&app), doc(&app).state), (None, State::Editing));
+    ctrl(&mut app, KeyCode::Char('z'));
+    assert_eq!((text_of(&app), selected(&app).as_deref()), (TEXT.to_string(), Some("# Notes")), "Cut is one step");
+
+    // Paste: the host reads the clipboard and its text replaces the
+    // selection, in one step.
+    assert_eq!(hosted(ctrl(&mut app, KeyCode::Char('v'))), [Effect::Host(Action::Paste)]);
+    app.hosted(Outcome::Pasted("Ideas\r\nmore".into()));
+    assert!(text_of(&app).starts_with("Ideas\nmore\n\nFirst"), "{:?}", text_of(&app));
+    ctrl(&mut app, KeyCode::Char('z'));
+    assert_eq!(text_of(&app), TEXT);
+    // With no clipboard the host says to use the terminal's paste.
+    ctrl(&mut app, KeyCode::Char('v'));
+    app.hosted(Outcome::Failed(paste_hint("there is no clipboard here")));
+    assert!(app.notice().is_some_and(|notice| notice.contains("terminal's own paste")), "{:?}", app.notice());
+    app.hosted(Outcome::Pasted("late".into()));
+    assert_eq!(text_of(&app), TEXT, "text no Paste waits for goes nowhere");
+
+    // A read-only document copies but is not cut or pasted into.
+    app.documents_mut().get_mut(&key()).unwrap().read_only = Some("another client edits it".into());
+    let source = target(&app, PATH);
+    assert_eq!(app.check(Cmd::Copy, &source), Ok(()));
+    assert_eq!(app.check(Cmd::Cut, &source), Err("another client edits it".into()));
+    assert_eq!(app.check(Cmd::Paste, &source), Err("another client edits it".into()));
+    app.documents_mut().get_mut(&key()).unwrap().read_only = None;
+
+    // Preview and Diff: Cut and Paste are Source's.
+    app.invoke(Cmd::ShowPreview, target(&app, PATH));
+    settle(&mut app);
+    let preview = target(&app, PATH);
+    for cmd in [Cmd::Cut, Cmd::Paste] {
+        assert!(app.check(cmd, &preview).unwrap_err().contains("use Source"), "{cmd:?}");
+    }
+    assert_eq!(app.check(Cmd::Copy, &preview), Err("select text in Source first".into()));
 }

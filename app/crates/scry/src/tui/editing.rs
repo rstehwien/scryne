@@ -101,11 +101,9 @@ pub enum Answer {
         session: scryne_protocol::types::Id,
         revision: scryne_protocol::types::Revision,
     },
-    /// Copy text, as Copy path does: `local` when the workspace is on this
-    /// machine.
+    /// Copy text, as Copy path does.
     Copy {
         text: String,
-        local: bool,
         what: String,
     },
 }
@@ -635,12 +633,18 @@ impl App {
             return true;
         }
         let Some(Resource::File { workspace, path }) = self.focused_resource().cloned() else { return false };
-        let key = (workspace, path);
-        let resource = key_resource(&key);
-        if !shows_source(self.presentation_of(&resource), &key.1) {
+        self.paste_source(&(workspace, path), &text)
+    }
+
+    /// Pasted text for a document shown as Source, in place of its
+    /// selection, in the file's own line breaks, as one undo step; false
+    /// when it is not shown as Source.
+    pub(super) fn paste_source(&mut self, key: &DocKey, text: &str) -> bool {
+        let text = text.replace("\r\n", "\n").replace('\r', "\n");
+        if !shows_source(self.presentation_of(&key_resource(key)), &key.1) {
             return false;
         }
-        self.change(&key, |buffer| {
+        self.change(key, |buffer| {
             let pasted = if buffer.newline() == "\r\n" { text.replace('\n', "\r\n") } else { text.clone() };
             // A paste is its own step, never part of the typing before it.
             buffer.seal();
@@ -649,6 +653,14 @@ impl App {
             true
         });
         true
+    }
+
+    /// Copy: Source's selected text, out through the host.
+    fn copy_selection(&self, key: &DocKey) -> Vec<Effect> {
+        let Some(buffer) = self.documents().get(key).and_then(|doc| doc.buffer.as_ref()) else { return Vec::new() };
+        let Some(range) = buffer.selection() else { return Vec::new() };
+        let text = buffer.text()[range].to_string();
+        vec![Effect::Host(Action::Copy { text, what: "the selection".into() })]
     }
 
     pub fn undo(&mut self, key: &DocKey, redo: bool) {
@@ -968,9 +980,8 @@ impl App {
                 self.notify("Take server text: it has not arrived yet");
             }
             KeyCode::Char('c') => {
-                let local = self.workspace(&key.0).is_some_and(|space| space.local);
                 if let Some(text) = self.documents().get(&key).and_then(Document::text) {
-                    let action = Action::Copy { text: text.to_string(), local, what: "the draft".into() };
+                    let action = Action::Copy { text: text.to_string(), what: "the draft".into() };
                     self.open_overlay(Overlay::Review { key, top, left });
                     return vec![Effect::Host(action)];
                 }
@@ -1170,7 +1181,7 @@ impl App {
                 self.remove_project(&workspace, &project, revision, sessions)
             }
             Answer::EndSession { workspace, session, revision } => self.end_session(&workspace, &session, revision),
-            Answer::Copy { text, local, what } => vec![Effect::Host(Action::Copy { text, local, what })],
+            Answer::Copy { text, what } => vec![Effect::Host(Action::Copy { text, what })],
         }
     }
 
@@ -1339,6 +1350,22 @@ impl App {
             Cmd::Redo if !doc.buffer.as_ref().is_some_and(super::buffer::Buffer::can_redo) => {
                 return Err("nothing to redo".into());
             }
+            Cmd::Cut | Cmd::Copy | Cmd::Paste => {
+                if !shows_source(presentation, &key.1) {
+                    return Err(if cmd == Cmd::Copy {
+                        "select text in Source first".into()
+                    } else {
+                        "Preview and Diff are not edited as text; use Source".into()
+                    });
+                }
+                let buffer = doc.buffer.as_ref().ok_or("the document has no text yet")?;
+                if cmd != Cmd::Paste && buffer.selection().is_none() {
+                    return Err("select text first".into());
+                }
+                if cmd != Cmd::Copy {
+                    doc.editable()?;
+                }
+            }
             Cmd::ToggleCheckbox | Cmd::AddComment | Cmd::Reply => {
                 if !preview {
                     return Err("rendered edits are made in Preview of a Markdown file".into());
@@ -1364,6 +1391,22 @@ impl App {
             Cmd::Save => return self.save_document(&key, None),
             Cmd::Undo => self.undo(&key, false),
             Cmd::Redo => self.undo(&key, true),
+            Cmd::Copy => return self.copy_selection(&key),
+            Cmd::Cut => {
+                let copied = self.copy_selection(&key);
+                // Taken out as one step of its own.
+                self.change(&key, |buffer| {
+                    buffer.seal();
+                    let cut = buffer.backspace();
+                    buffer.seal();
+                    cut
+                });
+                return copied;
+            }
+            Cmd::Paste => {
+                self.documents_mut().paste_into(key);
+                return vec![Effect::Host(Action::Paste)];
+            }
             Cmd::ToggleCheckbox => self.toggle_checkbox(&key),
             Cmd::AddComment => self.open_comment(&key, false),
             Cmd::Reply => self.open_comment(&key, true),

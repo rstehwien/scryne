@@ -486,11 +486,10 @@ impl App {
     pub(in crate::tui) fn how_to_add_profile(&mut self, workspace: &str, agent: bool) {
         let Some(space) = self.workspace(workspace) else { return };
         let platform = space.daemon.as_ref().map(|daemon| daemon.platform.as_str());
-        let local = space.local;
         let (before, after) = how_to_lines(workspace, platform, agent);
         let example = example_profile(agent);
         let lines = [before, vec![example.to_string()], after].concat();
-        let copy = Answer::Copy { text: example.to_string(), local, what: "the example entry".into() };
+        let copy = Answer::Copy { text: example.to_string(), what: "the example entry".into() };
         self.open_overlay(Overlay::Ask(Box::new(Ask {
             title: if agent { "Add an agent profile" } else { "Add a shell profile" }.into(),
             lines,

@@ -140,23 +140,23 @@ none (questions 04 concerns Phases 02, 04, 07 and 09).
 Goal: Cut, Copy and Paste work in Source through the host's route, and tests read copies from OSC 52 bytes without reaching any clipboard.
 
 ### Tasks
-- [ ] `host.rs` (questions 04, 1): `Host` knows whether `scry tui` has a
+- [x] `host.rs` (questions 04, 1): `Host` knows whether `scry tui` has a
       clipboard of its own (no `SSH_CONNECTION` or `SSH_TTY`, and arboard
       opens); `Action::Copy` loses `local`, and Copy path and Export draft
       follow the same route.
-- [ ] `Action::Paste`: the clipboard's text, delivered to the model as a
+- [x] `Action::Paste`: the clipboard's text, delivered to the model as a
       paste; with none, a notice to use the terminal's own paste
       (Ctrl+Shift+V, Cmd+V), which arrives bracketed. `mod.rs` wires the
       outcome back.
-- [ ] `commands.rs`: Cut, Copy, Paste (Edit, Ctrl+X, Ctrl+C, Ctrl+V in
+- [x] `commands.rs`: Cut, Copy, Paste (Edit, Ctrl+X, Ctrl+C, Ctrl+V in
       documents), disabled with a reason when nothing is selected; the
       Source text menu's first group is Cut, Copy, Paste (019 questions 03,
       3), still at most eight entries plus More….
-- [ ] Harness: `Sandbox::tui_with` sets `SSH_CONNECTION` and empties
+- [x] Harness: `Sandbox::tui_with` sets `SSH_CONNECTION` and empties
       `DISPLAY` and `WAYLAND_DISPLAY`; tests' in-process driver (moved from
       `tests/tui.rs` into the harness if shared) carries out Host effects
       through `Host::perform` into a byte buffer.
-- [ ] Real clipboard: one test, only with `SCRYNE_TEST_REAL_CLIPBOARD=1`,
+- [x] Real clipboard: one test, only with `SCRYNE_TEST_REAL_CLIPBOARD=1`,
       copies and pastes through arboard; `ci.yml` sets the variable on the
       three runners, with a display for Linux (Xvfb).
 
@@ -181,6 +181,82 @@ Goal: Cut, Copy and Paste work in Source through the host's route, and tests rea
 
 ### Notes
 - The copy dialog stays the last resort when OSC 52 is refused.
+
+### Evidence
+
+Implemented 2026-12-10 (implement-spec, Phase 02 subagent). Drafts used:
+questions 04, 1 (the host, not the workspace, picks the clipboard; the
+sandbox runs `scry tui` as over SSH with no display).
+
+- Modules changed: `tui/host.rs` (`Action::Copy` without `local`;
+  `Action::Paste`; `Outcome::Pasted`; `over_ssh`, `paste_hint`;
+  `Host::detect` (no clipboard over `SSH_CONNECTION`/`SSH_TTY`, else
+  arboard opened on first use, OSC 52 when it will not open) and
+  `Host::without_clipboard`; `route` takes whether Scry has a clipboard;
+  `describe` for Paste); `tui/commands.rs` (`Cmd::Cut`, `Copy`, `Paste`,
+  `edit.cut`/`edit.copy`/`edit.paste`, Ctrl+K e t/y/v, Ctrl+X/C/V; the
+  Source text menu's first group Cut, Copy, Paste, six entries);
+  `tui/editing.rs` (`check_editing`: Cut and Copy need a selection, Cut
+  and Paste an editable document shown as Source; `run_editing`: Copy and
+  Cut through `copy_selection`, Cut one undo step, Paste asks the host;
+  `paste_source` split out of `paste_document`); `tui/docview.rs`
+  (`Documents::paste_into`/`take_pasting`: the document Paste ran on);
+  `tui/app.rs` (`hosted` pastes `Outcome::Pasted` there); `tui/actions.rs`,
+  `tui/recovery.rs`, `tui/sessions.rs`, `tui/app/keys.rs` (Copy path,
+  Copy relative path, Export draft, Review's copy and the example entry
+  lose `local`); `tui/mod.rs` (`Host::detect` in the event loop).
+  Harness: new `integration-tests/src/inprocess.rs` (`first_field`,
+  `project`, `config`, `until`, `screen`, `perform`, `perform_with`,
+  `drive`, `drive_with` moved from `tests/tui.rs`; `Driver`, whose host has
+  no clipboard and writes OSC 52 into a buffer, `take_copies`,
+  `osc52_texts`); `sandbox.rs` `tui_with` sets `SSH_CONNECTION` and empties
+  `DISPLAY` and `WAYLAND_DISPLAY`. `.github/workflows/ci.yml`:
+  `SCRYNE_TEST_REAL_CLIPBOARD: "1"` on the verify job, `xvfb` installed and
+  Linux's `cargo test` run under `xvfb-run --auto-servernum`.
+- Tests added: `host::tests::ssh_variables_mean_no_clipboard_of_its_own`,
+  `a_host_without_a_clipboard_copies_through_the_terminal_and_paste_says_to_use_its_paste`,
+  `the_real_clipboard_takes_a_copy_and_gives_it_back_to_paste` (only with
+  `SCRYNE_TEST_REAL_CLIPBOARD=1`);
+  `editing::tests::cut_copy_and_paste_act_on_the_source_selection_through_the_host`;
+  `inprocess::tests::osc_52_sequences_decode_to_their_texts`;
+  `tests/editing.rs`
+  `source_copies_through_osc_52_cuts_in_one_step_and_a_paste_replaces_the_selection`
+  (in-process) and
+  `source_copy_goes_through_the_terminal_paste_says_to_use_its_paste_and_the_menu_starts_with_them`
+  (PTY).
+- Existing tests changed: `commands::tests::the_menus_follow_the_specs_table`
+  (the Source menu row gained Cut, Copy, Paste);
+  `host::tests::a_snapshot_describes_instead_of_acting` (the description
+  changed with the route); `copies_go_to_the_clipboard_locally_and_through_the_terminal_otherwise`
+  renamed `copies_go_to_scrys_own_clipboard_and_through_the_terminal_without_one`
+  (`route`'s flag is now Scry's own clipboard);
+  `app::tests::file_actions_copy_open_and_reveal_through_the_host_boundary`,
+  `a_remote_workspace_disables_open_and_show_with_the_reason`,
+  `editing::tests::a_changed_server_file_keeps_the_draft_and_review_offers_keep_take_and_copy`
+  and `sessions::tests::with_no_profile_of_a_kind_new_shell_or_new_agent_says_how_to_add_one`
+  (`Action::Copy` lost `local`). `tests/tui.rs` imports the moved helpers;
+  its tests are unchanged, the copy dialog test included.
+- Test count: 993 before, 1000 after (`cargo test --workspace`, all pass).
+- Checks: `cargo fmt --check` pass; `cargo clippy --workspace
+  --all-targets -D warnings` pass; `cargo test --workspace` pass; wasm32
+  builds of `scryne-protocol` and `scryne-client` pass; Windows clippy and
+  Windows build pass; `cargo audit` pass (allowed warnings only);
+  `cargo deny check licenses` pass.
+- Deviations: Paste is disabled only where it cannot edit (not Source, or
+  read only), never for want of a selection: without one it inserts at
+  the cursor. Until Phase 03, Copy in Preview and Diff says "select text
+  in Source first", and Cut and Paste there say to use Source. The paste
+  hint puts the action first ("Paste: use the terminal's own paste
+  (Ctrl+Shift+V or Cmd+V); …") so a 120-column status line still shows
+  it. The in-process driver carries out only Copy and Paste; Open and
+  Reveal still panic. `ratatui` moved from the integration-tests crate's
+  dev-dependencies to its dependencies for the driver's `screen` (already
+  in the tree; no new dependency). The real-clipboard test is a `scry`
+  unit test, so the verify job runs it and the test bundle does not; it
+  was not run locally, since it would use the developer's clipboard.
+- Developer observations added to Phase 13: Ctrl+X, Ctrl+C and Ctrl+V in
+  Source in each emulator.
+
 
 ## Phase 03 - Preview and Diff: a cursor through the text shown
 
@@ -562,6 +638,10 @@ Goal: the developer records the observations no test can make.
       the test PTY.
 - [ ] The terminal's own paste (Ctrl+Shift+V, Cmd+V) into Source and a
       terminal view. Not automated: the emulator's paste key is its own.
+- [ ] Ctrl+X, Ctrl+C and Ctrl+V reach Source in each emulator (Windows
+      Terminal, for one, can keep Ctrl+C and Ctrl+V for its own copy and
+      paste). Not automated: which keys the emulator keeps is outside the
+      test PTY.
 - [ ] Double- and triple-click timing in each emulator. Not automated: the
       emulator's mouse reporting is outside the test PTY.
 - [ ] Shift+click in Source extends the selection in each emulator; many

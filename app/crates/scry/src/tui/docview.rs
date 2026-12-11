@@ -104,6 +104,9 @@ pub struct Documents {
     docs: BTreeMap<DocKey, Document>,
     settings: DocSettings,
     reads: BTreeMap<u64, Pending>,
+    /// The document Paste ran on, which the clipboard's text goes to once
+    /// the host has read it.
+    pasting: Option<DocKey>,
 }
 
 impl Documents {
@@ -137,6 +140,16 @@ impl Documents {
     /// Forgets the reads asked for the documents `which` names.
     pub(super) fn forget_reads(&mut self, which: impl Fn(&DocKey) -> bool) {
         self.reads.retain(|_, pending| !which(pending.key()));
+    }
+
+    /// Paste ran on `key`: the clipboard's text goes there.
+    pub(super) fn paste_into(&mut self, key: DocKey) {
+        self.pasting = Some(key);
+    }
+
+    /// The document waiting for the clipboard's text, now no longer waiting.
+    pub(super) fn take_pasting(&mut self) -> Option<DocKey> {
+        self.pasting.take()
     }
 
     pub(super) fn settings(&self) -> &DocSettings {

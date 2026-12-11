@@ -346,11 +346,20 @@ impl App {
         attention::items(&self.workspaces).into_iter().find(|item| item.need == Need::Input)
     }
 
-    /// What became of a host action.
+    /// What became of a host action: a notice, the copy dialog, or the
+    /// clipboard's text pasted into the document Paste ran on.
     pub fn hosted(&mut self, outcome: super::host::Outcome) {
+        let pasting = self.documents.take_pasting();
         match outcome {
             super::host::Outcome::Done(text) | super::host::Outcome::Failed(text) => self.notify(text),
             super::host::Outcome::Dialog { text, reason } => self.overlay = Some(Overlay::Copy { text, reason }),
+            super::host::Outcome::Pasted(text) => {
+                if let Some(key) = pasting
+                    && !self.paste_source(&key, &text)
+                {
+                    self.notify("Paste: the document is no longer shown as Source; nothing was pasted");
+                }
+            }
         }
     }
 }

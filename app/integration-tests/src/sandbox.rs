@@ -143,7 +143,10 @@ impl Sandbox {
 
     /// [`Sandbox::tui`] with `env` set last, over the sandbox's own
     /// settings, such as `STY` for a run inside GNU screen. `NO_COLOR`,
-    /// `COLORTERM`, `TMUX` and `STY` are empty unless `env` sets them.
+    /// `COLORTERM`, `TMUX`, `STY`, `DISPLAY` and `WAYLAND_DISPLAY` are
+    /// empty, and `SSH_CONNECTION` set, unless `env` says otherwise: as
+    /// over SSH, `scry tui` has no clipboard of its own, so no test reaches
+    /// the developer's clipboard on any system (020 questions 04, 1).
     pub fn tui_with(&self, cols: u16, rows: u16, args: &[&str], env_on_top: &[(&str, &str)]) -> Tty {
         let scry = programs::scry().to_string_lossy().into_owned();
         let mut argv: Vec<String> = if cfg!(windows) {
@@ -161,6 +164,9 @@ impl Sandbox {
         // Colours on, no truecolor claimed, and no multiplexer, whatever the
         // developer's own environment or the host daemon's sessions say.
         env.extend(["NO_COLOR", "COLORTERM", "TMUX", "STY"].map(|name| (name.to_string(), String::new())));
+        // No clipboard: run as over SSH, with no display to reach.
+        env.extend(["DISPLAY", "WAYLAND_DISPLAY"].map(|name| (name.to_string(), String::new())));
+        env.push(("SSH_CONNECTION".into(), "127.0.0.1 50000 127.0.0.1 22".into()));
         env.extend(env_on_top.iter().map(|(name, value)| ((*name).to_string(), (*value).to_string())));
         Tty::start(&self.host, Launch { argv, env, cwd: self.host.work.clone(), cols, rows })
     }
