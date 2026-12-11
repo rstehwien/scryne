@@ -403,3 +403,179 @@ fn a_terminal_drag_then_ctrl_c_copies_and_the_next_ctrl_c_interrupts() {
     let shot = tty.wait_until("the shell again, after Ctrl+C ended cat", |shot| rows_are(shot, "one-two") == 1);
     assert!(!shot.contains("^[["), "cat -v got no mouse report:\n{}", shot.text());
 }
+
+/// `path` as `scry` takes it: without the `\\?\` prefix Windows canonical
+/// paths carry.
+fn plain_path(path: &std::path::Path) -> String {
+    path.to_str().unwrap().trim_start_matches(r"\\?\").to_string()
+}
+
+/// Adds `folder` to alpha's atlas with `scry root add` and `scry project
+/// set`, keeping atlas's own root.
+fn add_folder_to_atlas(sandbox: &Sandbox, folder: &std::path::Path) {
+    let scry = |args: &[&str]| scryne_integration_tests::out(&sandbox.alpha.scry_ok(args, ""));
+    let root = scry(&["root", "add", &plain_path(folder)]);
+    let root = root.split('\t').next().unwrap().trim().to_string();
+    let projects = scry(&["project", "list"]);
+    let atlas = projects.lines().find(|line| line.split('\t').nth(2) == Some("atlas")).expect("atlas is listed");
+    let fields: Vec<&str> = atlas.split('\t').collect();
+    let mut args = vec!["project", "set", fields[0], "--rev", fields[1]];
+    let roots: Vec<&str> = fields[3].split(',').filter_map(|item| item.strip_prefix("root:")).collect();
+    for root in &roots {
+        args.extend(["--root", root]);
+    }
+    args.extend(["--root", &root]);
+    scry(&args);
+}
+
+/// Find in files 1 to 3 in the built `scry tui` (plan Phase 07): atlas
+/// with a second folder, added with `scry project set`; a query found in
+/// both, under each file, leaving out an excluded folder; Enter opens a
+/// hit at its line and column, keeping the tab; the workspace scope finds
+/// it in notes too; a file with more matching lines than the limit shows
+/// the note and the count; a long search, through a large generated tree,
+/// cancelled.
+#[test]
+fn find_in_files_searches_two_folders_or_the_workspace_opens_hits_stops_at_its_limit_and_cancels() {
+    let sandbox = Sandbox::new();
+    let extra = sandbox.alpha.work.join("extra");
+    std::fs::create_dir_all(&extra).unwrap();
+    std::fs::write(extra.join("found.txt"), "first\nsecond has quokka-mark in it\n").unwrap();
+    std::fs::write(extra.join("many.txt"), "manymark\n".repeat(1200)).unwrap();
+    std::fs::write(sandbox.alpha.work.join("atlas").join("quokka.txt"), "the quokka-mark here\n").unwrap();
+    std::fs::write(sandbox.alpha.work.join("notes").join("quokka-notes.md"), "Notes: quokka-mark\n").unwrap();
+    // A tree large enough that a search through it is caught running.
+    let line = "an ordinary line of text that the search reads past\n".repeat(600);
+    for folder in 0..50 {
+        let dir = extra.join("bulk").join(format!("f{folder}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        for file in 0..50 {
+            std::fs::write(dir.join(format!("{file}.txt")), &line).unwrap();
+        }
+    }
+    add_folder_to_atlas(&sandbox, &extra);
+
+    let tty = sandbox.started(200, 36);
+    tty.click(tty.shot().locate("atlas"));
+    tty.keys(&[Key::Ctrl('k'), Key::Char('s'), Key::Char('p')]);
+    tty.wait_for("Project atlas's folders, in workspace alpha");
+    tty.type_text("quokka-mark");
+    tty.keys(&[Key::Tab, Key::Tab]);
+    tty.type_text("bulk/**");
+    tty.key(Key::Enter);
+    let shot = tty.wait_for("2 results in 2 files for “quokka-mark” in atlas");
+    for text in ["quokka.txt  atlas", "found.txt  extra", "1: the quokka-mark here", "2: second has quokka-mark in it"]
+    {
+        assert!(shot.contains(text), "{text}:\n{}", shot.text());
+    }
+    assert!(!shot.contains("quokka-notes.md"), "notes is another project:\n{}", shot.text());
+
+    // Enter on found.txt's hit opens it at line 2, column 12.
+    tty.keys(&[Key::Down, Key::Down, Key::Down, Key::Enter]);
+    tty.wait_until("found.txt at its hit", |shot| {
+        shot.contains("second has quokka-mark in it") && shot.contains("2:12")
+    });
+    let shot = tty.shot();
+    assert!(shot.contains("Find in files"), "the results tab is kept:\n{}", shot.text());
+
+    // The workspace scope, from the results tab: notes too.
+    tty.click(shot.locate("Find in files"));
+    tty.keys(&[Key::Ctrl('k'), Key::Char('s'), Key::Char('p')]);
+    tty.wait_for("Project atlas's folders, in workspace alpha");
+    tty.key(Key::Alt('w'));
+    tty.wait_for("Every folder of workspace alpha, from project atlas");
+    tty.key(Key::Enter);
+    let shot = tty.wait_for("3 results in 3 files for “quokka-mark” in every folder of alpha");
+    assert!(shot.contains("quokka-notes.md  notes"), "{}", shot.text());
+
+    // More matching lines than the limit: the note and the count.
+    tty.keys(&[Key::Ctrl('k'), Key::Char('s'), Key::Char('p')]);
+    tty.wait_for("Every folder of workspace alpha");
+    tty.key(Key::Alt('w'));
+    for _ in 0.."quokka-mark".len() {
+        tty.key(Key::Backspace);
+    }
+    tty.type_text("manymark");
+    tty.key(Key::Enter);
+    let shot = tty.wait_for("Stopped at the result limit: 1000 results in 1 file; refine the search to see the rest");
+    assert!(shot.contains("many.txt  extra"), "{}", shot.text());
+
+    // A long search, through the generated tree, cancelled.
+    tty.keys(&[Key::Ctrl('k'), Key::Char('s'), Key::Char('p')]);
+    tty.wait_for("Project atlas's folders");
+    for _ in 0.."manymark".len() {
+        tty.key(Key::Backspace);
+    }
+    tty.type_text("never-found-here");
+    tty.keys(&[Key::Tab, Key::Tab]);
+    for _ in 0.."bulk/**".len() {
+        tty.key(Key::Backspace);
+    }
+    tty.key(Key::Enter);
+    tty.wait_for("Searching atlas for “never-found-here”…");
+    tty.key(Key::Esc);
+    tty.wait_for("Cancelled after 0 results in 0 files");
+}
+
+/// Whether the navigator, at the screen's left, has `name`'s row selected.
+fn selected_in_nav(shot: &Shot, name: &str) -> bool {
+    shot.lines().iter().any(|line| line.starts_with('›') && line.contains(&format!("· {name}")))
+}
+
+/// Collapses atlas's folder `a` and narrows its Files to README, which
+/// hides `a/b/c/deep.md`.
+fn hide_deep(tty: &scryne_integration_tests::Tty) {
+    let shot = tty.shot();
+    if shot.contains("▾ a") {
+        tty.click(shot.locate("▾ a"));
+        tty.key(Key::Left);
+        tty.wait_for("▸ a");
+    }
+    let field = tty.shot().locate("⌕ filter");
+    tty.click((field.0 + 2, field.1));
+    tty.type_text("README");
+    tty.wait_until("the name filter", |shot| shot.contains("⌕ README") && !shot.contains("▸ a"));
+}
+
+/// Find in files 6 in the built `scry tui` (plan Phase 07): Reveal in
+/// Files, from a result's menu and then from the file's tab, finds
+/// `a/b/c/deep.md` in collapsed folders under a name filter that hides
+/// it: the filter set to All, the folders expanded, its row selected and
+/// on screen.
+#[test]
+fn reveal_in_files_from_a_result_and_from_a_tab_shows_a_file_three_folders_down() {
+    let sandbox = Sandbox::new();
+    let deep = sandbox.alpha.work.join("atlas").join("a").join("b").join("c");
+    std::fs::create_dir_all(&deep).unwrap();
+    std::fs::write(deep.join("deep.md"), "# Deep\n\nThe deepmark line.\n").unwrap();
+    let tty = sandbox.started(140, 30);
+    tty.click(tty.shot().locate("atlas"));
+    tty.key(Key::Right);
+    tty.wait_for("⌕ filter");
+    hide_deep(&tty);
+
+    // From a result's menu.
+    tty.keys(&[Key::Ctrl('k'), Key::Char('s'), Key::Char('p')]);
+    tty.wait_for("Project atlas's folders");
+    tty.type_text("deepmark");
+    tty.key(Key::Enter);
+    let shot = tty.wait_for("1 result in 1 file for “deepmark” in atlas");
+    tty.right_click(shot.locate("3: The deepmark line."));
+    let shot = tty.wait_for("Reveal in Files");
+    tty.click(shot.locate("Reveal in Files"));
+    let shot = tty.wait_until("deep.md selected", |shot| selected_in_nav(shot, "deep.md"));
+    assert!(shot.contains("⌕ filter") && shot.contains("▾ a") && shot.contains("▾ c"), "{}", shot.text());
+
+    // From its tab, once hidden again.
+    tty.click(shot.locate("Find in files"));
+    tty.key(Key::Enter);
+    tty.wait_for("Following file");
+    hide_deep(&tty);
+    let shot = tty.wait_until("deep.md selected nowhere", |shot| !selected_in_nav(shot, "deep.md"));
+    tty.right_click(shot.locate("· deep.md ×"));
+    let shot = tty.wait_for("Reveal in Files");
+    tty.click(shot.locate("Reveal in Files"));
+    let shot =
+        tty.wait_until("deep.md selected again", |shot| selected_in_nav(shot, "deep.md") && shot.contains("⌕ filter"));
+    assert!(shot.contains("▾ b"), "{}", shot.text());
+}

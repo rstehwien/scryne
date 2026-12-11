@@ -14,16 +14,25 @@
 //! destination's when it is replaced, are observed here just before the
 //! change, as the CLI observes them.
 //!
+//! Find in files is a job too ([`Work::Search`]): `search.text` on a
+//! session of its own, its output stream read with `stream.credit` as
+//! `scry search text` reads it, its hits reported in batches as they
+//! arrive, and a stop asking the daemon to cancel the operation.
+//!
 //! Each job reports [`News`] for the workspace it started from.
 
+use std::time::Duration;
+
 use scryne_client::pending::{EntryCall, EntryDone, EntryOutcome};
+use scryne_protocol::frame::Frame;
 use scryne_protocol::methods::{
-    DeleteEffect, EntryKind, FileCopy, FileDelete, FileMkdir, FileRename, MkdirEffect, OperationResult, RenameEffect,
+    Accepted, DeleteEffect, EntryKind, FileCopy, FileDelete, FileMkdir, FileRename, MkdirEffect, OperationResult,
+    RenameEffect, SearchText, TextHit,
 };
 use scryne_protocol::rpc::{ErrorKind, RpcError};
-use scryne_protocol::types::{Id, Location};
+use scryne_protocol::types::{Disposition, Id, Location, Operation, OperationState, U64};
 use serde_json::{Value, json};
-use tokio::sync::mpsc::UnboundedSender;
+use tokio::sync::mpsc::{self, UnboundedSender};
 
 use super::attachments::Ended;
 use super::link::{self, Dialer};
@@ -31,7 +40,8 @@ use super::model::{Message, Update};
 use super::render::Cancel;
 use super::save::Store;
 use crate::files::{display, stat_of};
-use crate::native::Session;
+use crate::git::SEARCH_DEADLINE_MS;
+use crate::native::{Session, describe};
 use crate::run;
 use crate::transfer::{self, End, Report, Request, Step, Stop, Watch, entry, kind_of};
 
@@ -66,15 +76,34 @@ pub enum Work {
     Within { workspace: usize, from: Location, to: Location, moving: bool, replace: bool },
     /// A move or copy between two workspaces, which `scry` carries.
     Transfer { from: usize, to: usize, source: Location, destination: Location, moving: bool, replace: bool },
+    /// Find in files: a text search of a project's folders, or of every
+    /// root of the workspace with no project.
+    Search { workspace: usize, search: Search },
+}
+
+/// What Find in files asks `search.text` for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Search {
+    /// The project whose folders are searched; none for the workspace's
+    /// every root.
+    pub project: Option<Id>,
+    pub query: String,
+    pub regex: bool,
+    pub case_sensitive: bool,
+    pub include: Vec<String>,
+    pub exclude: Vec<String>,
+    /// The most hits asked for; the daemon's own limit caps it.
+    pub max: u32,
 }
 
 impl Work {
     /// The workspace it starts from, which its news is reported for.
     pub fn workspace(&self) -> usize {
         match self {
-            Self::Mkdir { workspace, .. } | Self::Delete { workspace, .. } | Self::Within { workspace, .. } => {
-                *workspace
-            }
+            Self::Mkdir { workspace, .. }
+            | Self::Delete { workspace, .. }
+            | Self::Within { workspace, .. }
+            | Self::Search { workspace, .. } => *workspace,
             Self::Transfer { from, .. } => *from,
         }
     }
@@ -88,6 +117,22 @@ pub enum News {
     /// Something to tell, such as a pending record not stored.
     Notice(String),
     Ended(Outcome),
+    /// A search's hits, in the order found.
+    Hits(Vec<TextHit>),
+    /// How a search ended.
+    Searched(Searched),
+}
+
+/// How a search ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Searched {
+    /// Every file was searched.
+    Complete,
+    /// It stopped at its result limit.
+    Limit,
+    /// Stopped by the user.
+    Cancelled,
+    Failed(String),
 }
 
 /// How a job ended.
@@ -160,6 +205,18 @@ impl Jobs {
     /// Runs a job to its end, reporting as it goes.
     pub async fn run(&self, job: Job) {
         let tell = Tell { workspace: job.work.workspace(), id: job.id, updates: &self.updates };
+        if let Work::Search { workspace, search } = &job.work {
+            let searched = match self.open(*workspace).await {
+                Ok(mut one) => {
+                    let searched = Box::pin(searching(&mut one.session, search, &tell, &job.cancel)).await;
+                    one.session.close().await;
+                    searched
+                }
+                Err(reason) => Searched::Failed(reason),
+            };
+            tell.send(News::Searched(searched));
+            return;
+        }
         let outcome = match Box::pin(self.work(&job, &tell)).await {
             Ok(outcome) => outcome,
             Err(reason) => Outcome::Failed(reason),
@@ -221,6 +278,7 @@ impl Jobs {
                 destination_end.session.close().await;
                 Ok(transferred(result, &request))
             }
+            Work::Search { .. } => Err("a search is not a file operation".into()),
         }
     }
 
@@ -504,3 +562,126 @@ fn transferred(result: Result<Report, Stop>, request: &Request) -> Outcome {
         }
     }
 }
+
+/// How often a search looks at its stop flag while it waits for hits.
+const POLL: Duration = Duration::from_millis(100);
+
+/// Runs a search to its end: hits sent as they arrive, a stop asking the
+/// daemon to cancel the operation, and the end as the operation's record
+/// says.
+async fn searching(session: &mut Session, search: &Search, tell: &Tell<'_>, cancel: &Cancel) -> Searched {
+    let operation_id = scryned::server::new_id();
+    let globs = |globs: &[String]| (!globs.is_empty()).then(|| globs.to_vec());
+    let max = search.max.min(session.initialized().limits.search_results).max(1);
+    let params = SearchText {
+        operation_id: operation_id.clone(),
+        deadline_ms: SEARCH_DEADLINE_MS,
+        project_id: search.project.clone(),
+        root_ids: None,
+        query: search.query.clone(),
+        regex: search.regex,
+        case_sensitive: search.case_sensitive,
+        include_globs: globs(&search.include),
+        exclude_globs: globs(&search.exclude),
+        max_results: Some(max),
+    };
+    let params = match serde_json::to_value(params) {
+        Ok(params) => params,
+        Err(error) => return Searched::Failed(error.to_string()),
+    };
+    let accepted: Accepted = match session.call("search.text", params).await {
+        Ok(Ok(value)) => match serde_json::from_value(value) {
+            Ok(accepted) => accepted,
+            Err(error) => return Searched::Failed(error.to_string()),
+        },
+        Ok(Err(error)) => return Searched::Failed(error.message),
+        Err(lost) => return Searched::Failed(format!("the connection was lost: {}", describe(&lost))),
+    };
+    let Some(output) = accepted.operation.output.clone() else {
+        return searched(&accepted.operation, cancel.cancelled());
+    };
+    let limits = &session.initialized().limits;
+    let (window, most) = (u64::from(limits.stream_window_bytes), limits.binary_payload_bytes);
+    let most = usize::try_from(most).unwrap_or(usize::MAX);
+    // Nothing is ever sent on it: the wait wakes for the daemon or the poll.
+    let (_held, mut never) = mpsc::unbounded_channel::<()>();
+    let (mut received, mut credited, mut done, mut cancelled) = (0_u64, 0_u64, false, false);
+    let mut pending = Vec::new();
+    while !done {
+        while let Some(raw) = session.frames.pop_front() {
+            let Ok(frame) = Frame::decode(&raw, most) else {
+                return Searched::Failed("the daemon sent a frame that could not be read".into());
+            };
+            if frame.stream == output.stream {
+                received += u64::try_from(frame.payload.len()).unwrap_or(u64::MAX);
+                pending.extend_from_slice(frame.payload);
+                done = frame.last;
+            }
+        }
+        match take_hits(&mut pending) {
+            Ok(hits) if hits.is_empty() => {}
+            Ok(hits) => tell.send(News::Hits(hits)),
+            Err(reason) => return Searched::Failed(reason),
+        }
+        if done {
+            break;
+        }
+        if cancel.cancelled() && !cancelled {
+            cancelled = true;
+            let _ = session.call("operation.cancel", json!({"operationId": operation_id})).await;
+            continue;
+        }
+        if received + window / 2 >= credited {
+            credited = received + window;
+            let credit = json!({"stream": output.stream, "through": U64(credited)});
+            if let Err(lost) = session.call("stream.credit", credit).await {
+                return Searched::Failed(format!("the connection was lost: {}", describe(&lost)));
+            }
+            continue;
+        }
+        if let Err(lost) = session.wait(&mut never, POLL).await {
+            return Searched::Failed(format!("the connection was lost: {}", describe(&lost)));
+        }
+    }
+    match session.call("operation.get", json!({"operationId": operation_id})).await {
+        Ok(Ok(value)) => match serde_json::from_value::<OperationResult>(value) {
+            Ok(OperationResult { operation: Some(operation) }) => searched(&operation, cancel.cancelled()),
+            Ok(_) => Searched::Failed("the daemon holds no record of the search".into()),
+            Err(error) => Searched::Failed(error.to_string()),
+        },
+        Ok(Err(error)) => Searched::Failed(error.message),
+        Err(lost) => Searched::Failed(format!("the connection was lost: {}", describe(&lost))),
+    }
+}
+
+/// The complete lines of `pending` as hits, taken from it; a line not yet
+/// ended stays for the next frame.
+fn take_hits(pending: &mut Vec<u8>) -> Result<Vec<TextHit>, String> {
+    let Some(end) = pending.iter().rposition(|&b| b == b'\n') else { return Ok(Vec::new()) };
+    let complete: Vec<u8> = pending.drain(..=end).collect();
+    complete
+        .split(|&b| b == b'\n')
+        .filter(|line| !line.is_empty())
+        .map(|line| serde_json::from_slice(line).map_err(|error| format!("the daemon sent an unreadable hit: {error}")))
+        .collect()
+}
+
+/// How a search's operation ended; a stop asked for counts as Cancelled
+/// whatever the daemon had reached by then.
+fn searched(operation: &Operation, cancelled: bool) -> Searched {
+    match operation.state {
+        _ if cancelled => Searched::Cancelled,
+        OperationState::Succeeded if operation.disposition == Disposition::Partial => Searched::Limit,
+        OperationState::Succeeded => Searched::Complete,
+        OperationState::Cancelled => Searched::Cancelled,
+        OperationState::Accepted | OperationState::Running | OperationState::Unknown => {
+            Searched::Failed("the search did not report an end".into())
+        }
+        OperationState::Failed => Searched::Failed(
+            operation.error.as_ref().map_or_else(|| "it stopped".into(), |error| error.message.clone()),
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests;

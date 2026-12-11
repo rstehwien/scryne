@@ -522,6 +522,10 @@ impl App {
 
     /// News of a job: its progress, or how it ended.
     pub(super) fn job_news(&mut self, id: u64, news: News) {
+        if self.searches().running(id) {
+            self.search_news(id, news);
+            return;
+        }
         match news {
             News::Progress(progress) => {
                 if let Some(running) = self.operations_mut().running.get_mut(&id)
@@ -538,6 +542,8 @@ impl App {
                 }
                 self.ended(running, outcome);
             }
+            // A search's news, for a search no longer kept.
+            News::Hits(_) | News::Searched(_) => {}
         }
     }
 

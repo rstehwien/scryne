@@ -750,20 +750,20 @@ none (questions 04 concerns Phases 02, 04, 07 and 09).
 Goal: Find in files searches a project or its workspace on the daemon, fills a results tab as hits arrive, opens hits at their line, and Reveal in Files finds any file in the tree.
 
 ### Tasks
-- [ ] `Cmd::FindInFiles` (`search.in-files`, Ctrl+K s p, palette): a dialog
+- [x] `Cmd::FindInFiles` (`search.in-files`, Ctrl+K s p, palette): a dialog
       with the query, `Aa`, `.*`, include and exclude globs, and a scope
       switch, project or workspace.
-- [ ] `jobs.rs` `Work::Search`: `search.text` with `projectId`, or no scope
+- [x] `jobs.rs` `Work::Search`: `search.text` with `projectId`, or no scope
       for every root of the workspace, and `maxResults`; the output stream
       read with `stream.credit` as `git.rs` `text` reads it; hits as news in
       batches; cancel through `operation.cancel`; `partial` as the limit.
-- [ ] A Find in files tab (`panels.rs` resource; questions 04, 3): a header
+- [x] A Find in files tab (`panels.rs` resource; questions 04, 3): a header
       row per file, `line: text` rows with the match on `search.match`,
       filling in; a running line, then a total, "Cancelled", or the limit
       note with the count.
-- [ ] Enter or a click opens the file at the hit's line and byte column,
+- [x] Enter or a click opens the file at the hit's line and byte column,
       keeping the tab; from the tab, Find in files refines the same query.
-- [ ] Reveal in Files in a result's context menu, beside the tab's and the
+- [x] Reveal in Files in a result's context menu, beside the tab's and the
       palette's; it expands the workspace, project and folders, sets a
       hiding filter to All and scrolls the row into view.
 
@@ -786,6 +786,94 @@ Goal: Find in files searches a project or its workspace on the daemon, fills a r
 
 ### Notes
 - The CLI's `scry search text` stays the model for the stream.
+
+### Evidence
+
+Implemented 2026-12-11 (implement-spec, Phase 07 subagent). Drafts used:
+questions 04, 3 (one Find in files tab per project; a new search there
+replaces its results and cancels one running; from the tab the dialog
+refines the same query, toggles and globs; a workspace-wide search uses
+the tab of the project it started from). Reveal in Files is 019 Phase
+03's command, reused: no second implementation.
+
+- Modules added: `tui/infiles.rs` (the dialog: query, `Aa`, `.*`,
+  include and exclude globs separated by commas, the project or workspace
+  scope; `Searches`, each project's `Results` and the running jobs; hits
+  grouped by file; the status line; the results tab's drawing, keys,
+  wheel, scrollbar and mouse rows; opening a hit; `LIMIT` = 1000 hits).
+- Modules changed: `tui/jobs.rs` (`Work::Search`, `jobs::Search`,
+  `News::Hits`, `News::Searched`, `Searched`; `searching` calls
+  `search.text` on a session of its own, reads its output stream with
+  `stream.credit` as `git.rs` `text` does, sends each frame's complete
+  lines as one batch, polls its stop flag every 100 ms and sends
+  `operation.cancel`, and reads the end from `operation.get`; `max` is
+  capped by the daemon's `searchResults` limit); `tui/panels.rs`
+  (`Resource::Results { workspace, project }`); `tui/commands.rs`
+  (`Cmd::FindInFiles`, `search.in-files`, Ctrl+K s p; `Kind::Result`,
+  whose menu is Open, Open to the side, Copy path, Reveal in Files);
+  `tui/actions.rs` (check and run; Open on a result opens it at its hit;
+  a results tab's target is its selected result's file);
+  `tui/entries.rs` (a search's news goes to `infiles`);
+  `tui/app.rs` (`searches`); `tui/app/keys.rs` (`Overlay::FindInFiles`,
+  its keys and paste; the results tab's keys); `tui/app/mouse.rs`
+  (`Hit::Result`, `Scrolls::Results`: click opens, right-click opens the
+  result's menu, wheel, scrollbar, hover name; dialog rows);
+  `tui/app/focus.rs` (closing the tab cancels its search and forgets its
+  results); `tui/screen.rs` (the tab's label, search icon, view, the
+  dialog, where keys go); `tui/goto.rs` (`go_to_hit`: a byte column to
+  cells, then Go to line); `tui/docview.rs` (a hit waits for its
+  document's first read); `tui/mod.rs` (module table).
+- Tests added: `jobs::tests::hits_stream_in_batches_of_whole_lines`,
+  `a_search_ends_complete_at_its_limit_cancelled_or_failed`,
+  `a_search_reports_for_its_workspace`;
+  `infiles::tests::globs_are_separated_by_commas_and_a_query_builds_as_search_text_does`,
+  `hits_group_by_file_and_the_status_line_counts_them`,
+  `a_hit_row_highlights_its_match`;
+  `app::tests::find_in_files_fills_its_projects_tab_in_batches_opens_hits_and_refines_from_it`
+  (batches, Enter at line and byte column once read, refine, a new
+  search cancelling one running and dropping its late hits, Escape
+  cancelling, the limit note, the workspace scope, closing the tab),
+  `a_find_in_files_results_menu_reveals_its_file_in_files_and_opens_it_at_the_hit`;
+  `tests/editing.rs` (PTY)
+  `find_in_files_searches_two_folders_or_the_workspace_opens_hits_stops_at_its_limit_and_cancels`
+  (atlas with a folder added by `scry root add` and `scry project set`;
+  an exclude glob; Enter opens `found.txt` at 2:12; workspace scope finds
+  notes; 1200 matching lines stop at 1000 with the note; a 2500-file
+  generated tree in the test's own folder, cancelled),
+  `reveal_in_files_from_a_result_and_from_a_tab_shows_a_file_three_folders_down`.
+- Existing tests changed: `app::tests::the_first_start_glyph_check_is_recorded_even_when_kept_and_help_lists_commands`
+  (Keyboard shortcuts has one more row, Find in files, so 55 Downs, not
+  54); `commands::tests`' `targets()` lists the new `Kind::Result`
+  (no expected text changed).
+- Test count: 1039 before, 1049 after (`cargo test --workspace`, all pass).
+- Checks: `cargo fmt --check` pass; `cargo clippy --workspace
+  --all-targets -D warnings` pass; `cargo test --workspace` pass; wasm32
+  builds of `scryne-protocol` and `scryne-client` pass; Windows clippy and
+  Windows build pass; `cargo audit` pass (allowed warnings only);
+  `cargo deny check licenses` pass.
+- Deviations: Find in files searches from a results tab's project, else
+  the project of a navigator row or entry selected (as the PTY test's
+  click on atlas selects it), else the active project; with none it is
+  refused. From elsewhere than its tab the dialog starts from the
+  project's last query, the focused document's one-line selection as
+  its text. The dialog's scope is a toggle (Alt+W), beside Alt+C and
+  Alt+R as the find bar has them; Tab and the arrows move between its
+  three text fields; a click on a row focuses a field or switches a
+  toggle. A header row opens its file's first hit. Escape in the tab
+  cancels a running search; a stop asked for reads as Cancelled even
+  when the daemon had finished. The tab routes as a document and is
+  kept in client state, showing "No search yet" after a restart; its
+  results are not kept. Its status line: "Searching atlas for “x”… N
+  results in M files · Esc cancels", then "N results in M files for
+  “x” in atlas", "No results for…", "Stopped at the result limit: N
+  results in M files; refine the search to see the rest", "Cancelled
+  after…", or "Failed after…: reason". Hits show their line number,
+  their text without leading blanks, the match on `search.match`, cut at
+  the left when the match is past the middle. Opening a hit in Preview
+  scrolls to its block, as Go to line does. Review captures of the tab
+  are Phase 10's `33-find-in-files`, as planned.
+- Developer observations added to Phase 13: none (Alt+W is delivered as
+  Alt+C and Alt+R are, already listed for the find bar).
 
 ## Phase 08 - Scratches
 
@@ -933,6 +1021,8 @@ that are 020's own; tasks are filled in when Phase 11 reports.
 Goal: editing, scratches and Find in files behave as the walkthrough describes.
 
 ### Tasks
+- [ ] Phase 07's PTY cancel test does not depend on search timing (a
+      seam that holds the search until cancelled, or an equivalent).
 - [ ] To be filled in from Phase 11's findings.
 
 ### Acceptance criteria

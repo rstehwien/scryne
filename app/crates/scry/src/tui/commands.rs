@@ -118,6 +118,7 @@ pub enum Cmd {
     ShowPreview,
     FindInDocument,
     ReplaceInDocument,
+    FindInFiles,
     GoToLine,
     SetLanguage,
     ToggleFocusMode,
@@ -275,7 +276,7 @@ const RETIRED: [(&str, &str); 1] = [("view.close-tab", "view.close")];
 const SCRATCH: &str = "scratches are not in this prototype; Ctrl+K ? s walks through them as a scripted scenario";
 
 impl Cmd {
-    pub const ALL: [Self; 103] = [
+    pub const ALL: [Self; 104] = [
         Self::FindFile,
         Self::ShowAllFiles,
         Self::ShowHiddenFiles,
@@ -314,6 +315,7 @@ impl Cmd {
         Self::ShowPreview,
         Self::FindInDocument,
         Self::ReplaceInDocument,
+        Self::FindInFiles,
         Self::GoToLine,
         Self::SetLanguage,
         Self::ToggleFocusMode,
@@ -752,6 +754,18 @@ impl Cmd {
                     'r',
                     Needs::Document,
                     "The find bar with a replacement: Replace, or Replace all as one undo step; Source only",
+                )
+            },
+            Self::FindInFiles => Meta {
+                aliases: "search text grep everywhere project workspace all files",
+                ..m(
+                    "search.in-files",
+                    "Find in files",
+                    Search,
+                    'p',
+                    Needs::Nothing,
+                    "Text in the active project's folders, or every folder of its workspace; hits fill its Find in \
+                     files tab as they arrive, and from there it refines the search",
                 )
             },
             Self::GoToLine => Meta {
@@ -1454,10 +1468,12 @@ pub enum Kind {
     Empty,
     /// A project's Files filter bar.
     Filter,
+    /// A row of a Find in files tab.
+    Result,
 }
 
 impl Kind {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::File,
         Self::Folder,
         Self::ProjectFolder,
@@ -1470,6 +1486,7 @@ impl Kind {
         Self::Diff,
         Self::Empty,
         Self::Filter,
+        Self::Result,
     ];
 
     /// The kind of an item, as a row or view shows it; an open file's text
@@ -1503,6 +1520,7 @@ impl Kind {
             Self::Diff => "Diff text",
             Self::Empty => "Empty panel area",
             Self::Filter => "Files filter",
+            Self::Result => "Find in files result",
         }
     }
 }
@@ -1630,6 +1648,7 @@ pub fn context_more(kind: Kind, item: &Item) -> Vec<Cmd> {
         }
         Kind::Empty => [&text[..], &[NewFolder, LayoutMenu], &TAB[6..], &[HideArea, ShowAreas, UseGroup]].concat(),
         Kind::Filter => vec![ShowAllFiles, ShowChanges, ShowHiddenFiles, NewFileHere, NewFolder],
+        Kind::Result => [&[Open, OpenToSide, ShowChanges][..], &PATH].concat(),
     }
 }
 
@@ -1691,6 +1710,7 @@ pub fn context(kind: Kind, item: &Item) -> Vec<Vec<Cmd>> {
         Kind::Preview => vec![vec![Copy, CopyAsMarkdown], vec![ToggleCheckbox, AddComment], text],
         Kind::Empty => vec![text, vec![LayoutMenu]],
         Kind::Filter => vec![vec![ShowAllFiles, ShowChanges, ShowHiddenFiles], vec![NewFileHere, NewFolder]],
+        Kind::Result => vec![vec![Open, OpenToSide], vec![CopyPath, RevealInFiles]],
     };
     let more = context_more(kind, item);
     groups
@@ -1802,9 +1822,10 @@ mod tests {
             (Kind::Tab, Item::None),
             (Kind::Source, file.clone()),
             (Kind::Preview, file.clone()),
-            (Kind::Diff, file),
+            (Kind::Diff, file.clone()),
             (Kind::Empty, Item::None),
             (Kind::Filter, Item::Files { workspace: workspace(), project: id("p1") }),
+            (Kind::Result, file),
         ]
     }
 

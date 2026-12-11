@@ -117,6 +117,9 @@ pub struct Documents {
     /// The files each project opened, newest first, at most
     /// [`RECENT_FILES`], by workspace and project ID. Kept in client state.
     recent: BTreeMap<(String, String), Vec<String>>,
+    /// Where a document opened from a Find in files hit goes once its
+    /// text is read: a line and a byte column, counted from 1.
+    hits: BTreeMap<DocKey, (usize, usize)>,
 }
 
 /// How many files a project's recent list keeps.
@@ -153,6 +156,17 @@ impl Documents {
     /// Forgets the reads asked for the documents `which` names.
     pub(super) fn forget_reads(&mut self, which: impl Fn(&DocKey) -> bool) {
         self.reads.retain(|_, pending| !which(pending.key()));
+    }
+
+    /// A document's cursor goes to a hit's line and byte column once its
+    /// text is read.
+    pub(super) fn go_when_read(&mut self, key: DocKey, line: usize, column: usize) {
+        self.hits.insert(key, (line, column));
+    }
+
+    /// Where a document waiting for its text goes, now no longer waiting.
+    pub(super) fn take_hit(&mut self, key: &DocKey) -> Option<(usize, usize)> {
+        self.hits.remove(key)
     }
 
     /// Paste ran on `key`: the clipboard's text goes there.
@@ -834,6 +848,11 @@ impl App {
                     }
                     Err(reason) if doc.content.is_some() => doc.stale = Some(format!("not refreshed: {reason}")),
                     Err(reason) => doc.problem = Some(format!("it could not be read: {reason}")),
+                }
+                if self.docs().get(&key).is_some_and(|doc| doc.text().is_some())
+                    && let Some((line, column)) = self.documents_mut().take_hit(&key)
+                {
+                    self.go_to_hit(&key, line, column);
                 }
                 self.read_for_save(&key);
             }

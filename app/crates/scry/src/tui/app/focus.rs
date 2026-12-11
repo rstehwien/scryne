@@ -754,6 +754,10 @@ impl App {
     /// Closes a tab; sessions keep running.
     pub fn close_tab(&mut self, tab: u64) {
         let Some(group) = self.panels.tab(tab).map(|found| found.group.clone()) else { return };
+        // A Find in files tab's search ends with it.
+        if let Some(Resource::Results { workspace, project }) = self.panels.tab(tab).map(|found| &found.view) {
+            self.searches.forget(workspace, project);
+        }
         self.panels.close_tab(tab);
         if self.focus == group
             && !self.panels.tabs.iter().any(|tab| tab.group == group)

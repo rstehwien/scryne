@@ -902,7 +902,7 @@ fn the_first_start_glyph_check_is_recorded_even_when_kept_and_help_lists_command
     let all = screen(&mut app, 160, 60).join("\n");
     assert!(all.contains("Ctrl+K Ctrl+K sends one literal Ctrl+K"), "{all}");
     // Past the Files commands, Export draft among them.
-    for _ in 0..54 {
+    for _ in 0..55 {
         press(&mut app, KeyCode::Down);
     }
     let all = screen(&mut app, 160, 60).join("\n");
@@ -3877,4 +3877,211 @@ fn a_files_language_and_the_recent_files_are_kept_across_a_restart() {
     // `:` first in Find file goes to a line.
     typed(&mut again, ":5");
     assert_eq!(picker_title(&again).as_deref(), Some(crate::tui::goto::GO_TO_LINE));
+}
+
+/// A Find in files hit in atlas's root `r1`.
+fn text_hit(path: &str, line: u32, column: u32, text: &str) -> scryne_protocol::methods::TextHit {
+    scryne_protocol::methods::TextHit {
+        file: scryne_protocol::types::Location {
+            workspace_id: id("w1"),
+            root_id: id("r1"),
+            segments: path.split('/').map(scryne_protocol::types::Name::utf8).collect(),
+        },
+        line,
+        column,
+        text: text.into(),
+    }
+}
+
+/// The search job the effects start.
+fn search_job(effects: &[Effect]) -> crate::tui::jobs::Job {
+    effects
+        .iter()
+        .find_map(|effect| match effect {
+            Effect::File(job) if matches!(job.work, crate::tui::jobs::Work::Search { .. }) => Some((**job).clone()),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no search in {effects:?}"))
+}
+
+fn search_news(app: &mut App, job: u64, news: crate::tui::jobs::News) {
+    app.apply(crate::tui::model::Message { workspace: 0, update: Update::Job { id: job, news } });
+}
+
+/// Find in files 1 to 4 (plan Phase 07; questions 04, 3): the dialog's
+/// query, `Aa`, globs and scope become `search.text`'s; hits fill the
+/// project's tab in batches; Enter opens a hit at its line and byte
+/// column, keeping the tab; from the tab the dialog refines the same
+/// query; a new search cancels one running and its late hits are dropped;
+/// Escape cancels; a search stopped at its limit says so and counts.
+#[test]
+fn find_in_files_fills_its_projects_tab_in_batches_opens_hits_and_refines_from_it() {
+    use crate::tui::docview::tests::{app as documents, bytes, draw, reads, settle};
+    use crate::tui::infiles::LIMIT;
+    use crate::tui::jobs::{News, Searched, Work};
+    let mut app = documents();
+    let refused = app.check(Cmd::FindInFiles, &app.capture());
+    assert_eq!(refused, Err("activate a project first: Find in files searches the active project's folders".into()));
+    app.nav.activate("alpha", &id("p1"));
+    let target = app.capture();
+    app.invoke(Cmd::FindInFiles, target);
+    assert!(matches!(app.overlay(), Some(Overlay::FindInFiles(_))), "{:?}", app.overlay().map(Overlay::name));
+    let all = draw(&mut app);
+    assert!(all.contains("Project atlas's folders, in workspace alpha") && all.contains("[ ] Aa Match case"), "{all}");
+    typed(&mut app, "needle");
+    // A click on `Aa` turns it on; Alt+C off and on again.
+    let case = hit_rect(&app, |hit| *hit == Hit::Picker(3));
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), case.x + 8, case.y);
+    let Some(Overlay::FindInFiles(dialog)) = app.overlay() else { panic!("the dialog") };
+    assert!(dialog.query.case);
+    keys(&mut app, "alt+c");
+    keys(&mut app, "alt+c");
+    assert!(draw(&mut app).contains("[x] Aa Match case"));
+    press(&mut app, KeyCode::Tab);
+    typed(&mut app, "*.txt, docs/**");
+    let effects = press(&mut app, KeyCode::Enter);
+    let job = search_job(&effects);
+    let Work::Search { workspace: 0, search } = &job.work else { unreachable!() };
+    assert_eq!(
+        (search.project.as_ref(), search.query.as_str(), search.case_sensitive, search.regex),
+        (Some(&id("p1")), "needle", true, false)
+    );
+    assert_eq!(
+        (search.include.clone(), search.exclude.len(), search.max),
+        (vec!["*.txt".into(), "docs/**".into()], 0, LIMIT)
+    );
+    let results = Resource::Results { workspace: "alpha".into(), project: "p1".into() };
+    assert_eq!(app.focused_resource(), Some(&results), "its tab shows");
+    let all = draw(&mut app);
+    assert!(
+        all.contains("Find in files") && all.contains("Searching atlas for “needle”… 0 results in 0 files"),
+        "{all}"
+    );
+
+    // Hits arrive in batches, each under its file.
+    search_news(&mut app, job.id, News::Hits(vec![text_hit("todo.txt", 3, 3, "a needle here")]));
+    let all = draw(&mut app);
+    assert!(all.contains("todo.txt  atlas") && all.contains("    3: a needle here"), "{all}");
+    assert!(all.contains("1 result in 1 file"), "{all}");
+    search_news(
+        &mut app,
+        job.id,
+        News::Hits(vec![text_hit("docs/b.txt", 12, 1, "needle"), text_hit("docs/b.txt", 20, 5, "    needle")]),
+    );
+    search_news(&mut app, job.id, News::Searched(Searched::Complete));
+    let all = draw(&mut app);
+    assert!(all.contains("docs/b.txt  atlas") && all.contains("   20: needle"), "{all}");
+    assert!(all.contains("3 results in 2 files for “needle” in atlas"), "{all}");
+    assert_eq!(app.notice(), Some("Find in files: 3 results in 2 files for “needle” in atlas"));
+
+    // Enter on a hit opens its file at the hit's line and byte column,
+    // once read; the results tab stays.
+    press(&mut app, KeyCode::Down);
+    let effects = press(&mut app, KeyCode::Enter);
+    assert!(only_persist(&effects), "{effects:?}");
+    let file = Resource::File { workspace: "alpha".into(), path: "/s/atlas/todo.txt".into() };
+    assert_eq!(app.focused_resource(), Some(&file));
+    let effects = settle(&mut app);
+    let [(request, ..)] = reads(&effects)[..] else { panic!("{effects:?}") };
+    bytes(&mut app, request, "one\ntwo\na needle here\n", "rev1");
+    settle(&mut app);
+    assert_eq!(caret(&app, "/s/atlas/todo.txt"), (2, 2));
+    let tab = app.panels.find(&results).expect("the results tab is kept");
+
+    // From the tab, Find in files refines the same query.
+    let group = group_of(&app, &results).unwrap();
+    app.set_focus(Point { group, tab: Some(tab) });
+    let target = app.capture();
+    assert_eq!(target.item, Item::File { workspace: "alpha".into(), path: "/s/atlas/todo.txt".into() });
+    app.invoke(Cmd::FindInFiles, target);
+    let Some(Overlay::FindInFiles(dialog)) = app.overlay() else { panic!("the dialog") };
+    assert_eq!(
+        (dialog.query.text.as_str(), dialog.query.case, dialog.query.include.as_str()),
+        ("needle", true, "*.txt, docs/**")
+    );
+    typed(&mut app, "s");
+    let second = search_job(&press(&mut app, KeyCode::Enter));
+    assert_eq!(app.panels.find(&results), Some(tab), "one tab per project");
+    assert!(draw(&mut app).contains("Searching atlas for “needles”… 0 results"), "the old results gave way");
+
+    // Another search while it runs cancels it; its late hits are dropped.
+    let target = app.capture();
+    app.invoke(Cmd::FindInFiles, target);
+    keys(&mut app, "alt+w");
+    let third = search_job(&press(&mut app, KeyCode::Enter));
+    assert!(second.cancel.cancelled(), "the search it replaced is cancelled");
+    let Work::Search { search, .. } = &third.work else { unreachable!() };
+    assert_eq!(search.project, None, "the workspace's every root");
+    search_news(&mut app, second.id, News::Hits(vec![text_hit("todo.txt", 3, 3, "a needles here")]));
+    assert_eq!(app.searches().get("alpha", "p1").unwrap().count, 0);
+    assert!(draw(&mut app).contains("Searching every folder of alpha for “needles”"));
+
+    // Escape in the tab cancels it.
+    press(&mut app, KeyCode::Esc);
+    assert!(third.cancel.cancelled());
+    assert!(draw(&mut app).contains("Cancelling… 0 results in 0 files"));
+    search_news(&mut app, third.id, News::Searched(Searched::Cancelled));
+    assert!(draw(&mut app).contains("Cancelled after 0 results in 0 files"));
+    press(&mut app, KeyCode::Esc);
+    assert_eq!(app.focused_resource(), Some(&results), "Escape after the end cancels nothing");
+
+    // A search stopped at its limit says so, and how many it found.
+    let target = app.capture();
+    app.invoke(Cmd::FindInFiles, target);
+    let fourth = search_job(&press(&mut app, KeyCode::Enter));
+    search_news(
+        &mut app,
+        fourth.id,
+        News::Hits(vec![text_hit("todo.txt", 1, 1, "needles"), text_hit("todo.txt", 2, 1, "needles")]),
+    );
+    search_news(&mut app, fourth.id, News::Searched(Searched::Limit));
+    let all = draw(&mut app);
+    assert!(
+        all.contains("Stopped at the result limit: 2 results in 1 file; refine the search to see the rest"),
+        "{all}"
+    );
+
+    // Closing the tab forgets its results.
+    app.close_tab(tab);
+    assert!(app.searches().get("alpha", "p1").is_none());
+}
+
+/// Find in files 6 from a result (plan Phase 07): a right-click on a hit
+/// selects it and opens its menu, with Open and Reveal in Files; Reveal
+/// in Files selects the file in its project's Files, the folders above
+/// it expanded, and focuses Projects; Open opens it at the hit.
+#[test]
+fn a_find_in_files_results_menu_reveals_its_file_in_files_and_opens_it_at_the_hit() {
+    use crate::tui::docview::tests::{app as documents, draw};
+    use crate::tui::jobs::{News, Searched};
+    let mut app = documents();
+    app.nav.activate("alpha", &id("p1"));
+    let target = app.capture();
+    app.invoke(Cmd::FindInFiles, target);
+    typed(&mut app, "deep");
+    let job = search_job(&press(&mut app, KeyCode::Enter));
+    search_news(&mut app, job.id, News::Hits(vec![text_hit("a/b/c/deep.md", 4, 1, "deep")]));
+    search_news(&mut app, job.id, News::Searched(Searched::Complete));
+    draw(&mut app);
+    let row = hit_rect(&app, |hit| matches!(hit, Hit::Result { row: 1, .. }));
+    let tip = Hit::Result { group: String::new(), tab: 0, row: 1 };
+    assert!(tip.hovers() && tip.is_row());
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Right), row.x + 3, row.y);
+    let Some(Overlay::Context(menu)) = app.overlay() else { panic!("no context menu") };
+    assert_eq!(menu.commands(), [Cmd::Open, Cmd::OpenToSide, Cmd::CopyPath, Cmd::RevealInFiles]);
+    let target = menu.target.clone();
+    assert_eq!(target.item, Item::File { workspace: "alpha".into(), path: "/s/atlas/a/b/c/deep.md".into() });
+    app.close_overlay();
+
+    app.nav.expanded_folders.clear();
+    app.invoke(Cmd::RevealInFiles, target.clone());
+    let segments: Vec<String> = ["a", "b", "c", "deep.md"].map(str::to_string).to_vec();
+    assert_eq!(app.nav.selected, Some(Key::File("alpha".into(), id("p1"), id("r1"), segments.clone())));
+    assert!(app.nav.expanded_folders.contains(&("alpha".into(), id("p1"), id("r1"), segments[..3].to_vec())));
+    assert_eq!(app.focused_resource(), Some(&Resource::Projects));
+
+    // Open from the menu opens it at its hit.
+    app.invoke(Cmd::Open, target);
+    let file = Resource::File { workspace: "alpha".into(), path: "/s/atlas/a/b/c/deep.md".into() };
+    assert_eq!(app.focused_resource(), Some(&file));
 }

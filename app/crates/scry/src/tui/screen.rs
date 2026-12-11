@@ -197,6 +197,7 @@ impl App {
                 })
                 .unwrap_or_else(|| session.clone()),
             Resource::File { path, .. } => path.rsplit(['/', '\\']).next().unwrap_or(path).to_string(),
+            Resource::Results { .. } => "Find in files".into(),
         }
     }
 
@@ -228,6 +229,7 @@ impl App {
                 let row = space.row("session", &Id::new(session).ok()?)?;
                 Some(self.glyphs().get(if space.is_agent(row) { Glyph::Agent } else { Glyph::Shell }))
             }
+            Resource::Results { .. } => Some(self.glyphs().get(Glyph::Search)),
             Resource::Projects | Resource::Attention => None,
         }
     }
@@ -244,9 +246,9 @@ impl App {
     /// Whether a view shows a workspace that is not connected.
     fn stale(&self, view: &Resource) -> bool {
         match view {
-            Resource::Session { workspace, .. } | Resource::File { workspace, .. } => {
-                self.workspace(workspace).is_some_and(|space| !space.live())
-            }
+            Resource::Session { workspace, .. }
+            | Resource::File { workspace, .. }
+            | Resource::Results { workspace, .. } => self.workspace(workspace).is_some_and(|space| !space.live()),
             Resource::Projects | Resource::Attention => false,
         }
     }
@@ -546,6 +548,8 @@ impl App {
             }
         } else if let Resource::File { workspace, path } = view {
             self.draw_document(&(workspace.clone(), path.clone()), tab.id, inner, buf);
+        } else if let Resource::Results { workspace, project } = view {
+            self.draw_results((group, tab.id), (workspace, project), inner, focused, buf);
         } else {
             Paragraph::new(self.view_lines(view, tab)).wrap(Wrap { trim: false }).render(inner, buf);
         }
@@ -607,7 +611,7 @@ impl App {
                 lines.push(Line::from(""));
                 lines.push(Line::styled("Opening…", dim));
             }
-            Resource::Projects | Resource::Attention => {}
+            Resource::Projects | Resource::Attention | Resource::Results { .. } => {}
         }
         let mut routing = format!("Routed as {} · in {}", tab.role.name(), self.live().label(&tab.group));
         if tab.across {
@@ -676,6 +680,10 @@ impl App {
                     "document {} · {project} · {workspace} ({keys})",
                     path.rsplit(['/', '\\']).next().unwrap_or(path)
                 )
+            }
+            Some(Resource::Results { workspace, project }) => {
+                let label = Id::new(project).map_or_else(|_| project.clone(), |id| self.project_label(workspace, &id));
+                format!("Find in files · {label} · {workspace} (↑↓ select · Enter opens · Esc cancels a search)")
             }
             None => format!("{} (empty)", self.live().label(self.focus())),
         }
@@ -1011,6 +1019,7 @@ impl App {
             Overlay::RenameWorkspace(renaming) => self.draw_rename(renaming, area, buf),
             Overlay::Project(dialog) => self.draw_project(dialog, area, buf),
             Overlay::RenameSession(renaming) => self.draw_rename_session(renaming, area, buf),
+            Overlay::FindInFiles(dialog) => self.draw_find_in_files(dialog, area, buf),
             Overlay::Progress { selected } => self.draw_progress(*selected, area, buf),
             Overlay::Resize { .. } => {}
         }

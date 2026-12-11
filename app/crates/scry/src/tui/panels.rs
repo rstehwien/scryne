@@ -20,8 +20,20 @@ use super::layout::Role;
 pub enum Resource {
     Projects,
     Attention,
-    Session { workspace: String, session: String },
-    File { workspace: String, path: String },
+    Session {
+        workspace: String,
+        session: String,
+    },
+    File {
+        workspace: String,
+        path: String,
+    },
+    /// A project's Find in files results: one tab per project (020
+    /// questions 04, 3).
+    Results {
+        workspace: String,
+        project: String,
+    },
 }
 
 impl Resource {
@@ -32,19 +44,22 @@ impl Resource {
             Self::Attention => "attention".into(),
             Self::Session { workspace, session } => format!("session {workspace} {session}"),
             Self::File { workspace, path } => format!("file {workspace} {path}"),
+            Self::Results { workspace, project } => format!("results {workspace} {project}"),
         }
     }
 
     pub fn workspace(&self) -> Option<&str> {
         match self {
             Self::Projects | Self::Attention => None,
-            Self::Session { workspace, .. } | Self::File { workspace, .. } => Some(workspace),
+            Self::Session { workspace, .. } | Self::File { workspace, .. } | Self::Results { workspace, .. } => {
+                Some(workspace)
+            }
         }
     }
 
     /// The same resource, its workspace `from` called `to`.
     fn rename_workspace(&mut self, from: &str, to: &str) {
-        if let Self::Session { workspace, .. } | Self::File { workspace, .. } = self
+        if let Self::Session { workspace, .. } | Self::File { workspace, .. } | Self::Results { workspace, .. } = self
             && workspace == from
         {
             to.clone_into(workspace);

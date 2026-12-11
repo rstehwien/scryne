@@ -56,6 +56,11 @@ impl App {
                     })
                     .unwrap_or(Item::None)
             }
+            // A Find in files tab's selected result.
+            Some(Resource::Results { workspace, project }) => {
+                let row = self.searches().get(workspace, project).map_or(0, |results| results.selected);
+                return Target { item: self.result_item(workspace, project, row), tab: point.tab, group };
+            }
             Some(_) => {
                 return point.tab.map_or_else(Target::none, |tab| self.tab_target(tab, point.group));
             }
@@ -325,6 +330,7 @@ impl App {
                 Err("Open to the side opens a file; Open opens an agent or shell".into())
             }
             Cmd::ShowChanges if is_file(&target.item) => self.file_changed(&target.item),
+            Cmd::FindInFiles => self.search_project(target).map(|_| ()),
             Cmd::RevealInFiles if self.place(&target.item).is_some_and(|place| place.project.is_none()) => {
                 Err(format!("{} is in no project's Files", self.breadcrumb(target)))
             }
@@ -423,6 +429,11 @@ impl App {
         match cmd {
             Cmd::Quit => return self.quit(),
             Cmd::FindFile => self.file_finder(target),
+            Cmd::FindInFiles => self.open_find_in_files(&target),
+            // Open on a Find in files result opens it at its hit.
+            Cmd::Open if let Some((workspace, project, row)) = self.results_target(&target) => {
+                return self.open_result(&workspace, &project, row);
+            }
             Cmd::NewFileHere => self.new_file_prompt(&target),
             Cmd::NewFolder | Cmd::Rename | Cmd::MoveTo | Cmd::CopyTo | Cmd::Duplicate | Cmd::MoveToTrash => {
                 self.entry_dialog(cmd, &target);

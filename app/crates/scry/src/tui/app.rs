@@ -166,6 +166,8 @@ pub struct App {
     recovery: Recovery,
     /// The file finder while it is open.
     finder: Option<Finder>,
+    /// Find in files: each project's results and the searches running.
+    searches: super::infiles::Searches,
     /// Where each group's tab strip is scrolled to.
     strips: Strips,
     focusing: focus::Focusing,
@@ -230,6 +232,7 @@ impl App {
             probes: Probes::default(),
             recovery: Recovery::default(),
             finder: None,
+            searches: super::infiles::Searches::default(),
             strips: Strips::default(),
             focusing: focus::Focusing::default(),
             pointing: mouse::Pointing::default(),
@@ -523,6 +526,16 @@ impl App {
 
     pub(in crate::tui) fn finder_mut(&mut self) -> Option<&mut Finder> {
         self.finder.as_mut()
+    }
+
+    /// Find in files' results and searches, changed through `infiles`'
+    /// methods.
+    pub(in crate::tui) fn searches(&self) -> &super::infiles::Searches {
+        &self.searches
+    }
+
+    pub(in crate::tui) fn searches_mut(&mut self) -> &mut super::infiles::Searches {
+        &mut self.searches
     }
 }
 

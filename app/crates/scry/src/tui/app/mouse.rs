@@ -41,6 +41,8 @@ pub enum Scrolls {
     Terminal(u64),
     Navigator,
     Attention,
+    /// A Find in files tab's results, by its tab.
+    Results(u64),
     /// The Ctrl+K menu.
     Menu,
     Context,
@@ -103,6 +105,12 @@ pub enum Hit {
     AttentionRow {
         group: String,
         index: usize,
+    },
+    /// A row of a Find in files tab: a file's header or a hit.
+    Result {
+        group: String,
+        tab: u64,
+        row: usize,
     },
     Divider(Divider),
     /// A segment of a document view's Source, Preview and Diff control.
@@ -171,6 +179,7 @@ impl Hit {
                 | Self::NavFilter { .. }
                 | Self::FocusMode { .. }
                 | Self::AttentionRow { .. }
+                | Self::Result { .. }
                 | Self::Divider(_)
                 | Self::Presentation { .. }
                 | Self::Chip { .. }
@@ -267,6 +276,14 @@ impl Hit {
                 };
                 Some(app.breadcrumb(&Target { item, tab: None, group: None }))
             }
+            Self::Result { tab, row, .. } => {
+                let Some(Resource::Results { workspace, project }) = app.panels().tab(*tab).map(|found| &found.view)
+                else {
+                    return None;
+                };
+                let (matches, found) = app.searches().get(workspace, project)?.at(*row)?;
+                Some(format!("Click: open {} at line {}", matches.path, found.line))
+            }
             Self::Divider(divider) => Some(
                 (if divider.row {
                     "Divider: drag left or right to resize"
@@ -350,6 +367,7 @@ impl Hit {
             self,
             Self::NavRow { .. }
                 | Self::AttentionRow { .. }
+                | Self::Result { .. }
                 | Self::Menu(_)
                 | Self::Picker(_)
                 | Self::Context(_)
@@ -814,6 +832,7 @@ impl App {
                 (Overlay::Entry(dialog), Some(Hit::Picker(n))) => self.entry_click(*dialog, n),
                 (Overlay::Workspace(dialog), Some(Hit::Picker(n))) => self.workspace_click(*dialog, n),
                 (Overlay::Project(dialog), Some(Hit::Picker(n))) => self.project_click(*dialog, n),
+                (Overlay::FindInFiles(dialog), Some(Hit::Picker(n))) => self.find_in_files_click(*dialog, n),
                 (Overlay::Progress { .. }, Some(Hit::Picker(n))) => {
                     self.overlay = Some(Overlay::Progress { selected: n });
                     Vec::new()
@@ -937,6 +956,16 @@ impl App {
                     self.open_attention(&item.clone());
                 }
             }
+            Some(Hit::Result { group, tab, row }) => {
+                // A click opens the hit, keeping the results tab.
+                self.set_focus(Point { group, tab: Some(tab) });
+                if let Some(Resource::Results { workspace, project }) =
+                    self.panels.tab(tab).map(|found| found.view.clone())
+                {
+                    self.select_result(&workspace, &project, row);
+                    return self.open_result(&workspace, &project, row);
+                }
+            }
             _ => {}
         }
         Vec::new()
@@ -982,6 +1011,17 @@ impl App {
                 };
                 let tab = self.openable(&item).and_then(|(resource, ..)| self.panels.find(&resource));
                 (Target { item, tab, group: Some(group) }, None)
+            }
+            Some(Hit::Result { group, tab, row }) => {
+                self.set_focus(Point { group: group.clone(), tab: Some(tab) });
+                let Some(Resource::Results { workspace, project }) =
+                    self.panels.tab(tab).map(|found| found.view.clone())
+                else {
+                    return;
+                };
+                self.select_result(&workspace, &project, row);
+                let item = self.result_item(&workspace, &project, row);
+                (Target { item, tab: Some(tab), group: Some(group) }, Some(crate::tui::commands::Kind::Result))
             }
             Some(Hit::Doc { tab, row, source }) => {
                 let column = source.map(|(start, scrolled)| usize::from(x.saturating_sub(start)) + scrolled);
@@ -1056,6 +1096,13 @@ impl App {
             Some(Hit::AttentionRow { .. }) => {
                 let items = attention::items(&self.workspaces);
                 self.panel.step(&items, delta.signum());
+            }
+            Some(Hit::Result { tab, .. }) => {
+                if let Some(Resource::Results { workspace, project }) =
+                    self.panels.tab(tab).map(|found| found.view.clone())
+                {
+                    self.step_results(&workspace, &project, delta);
+                }
             }
             hit @ Some(
                 Hit::View { .. } | Hit::Content { .. } | Hit::Doc { .. } | Hit::Presentation { .. } | Hit::Chip { .. },
@@ -1194,6 +1241,7 @@ impl App {
                 let entries = self.nav.entries(&self.workspaces, self.look(), self.nav_width());
                 self.nav.scroll_to(&entries, offset, view);
             }
+            Scrolls::Results(tab) => self.scroll_results(*tab, offset, view),
             Scrolls::Attention => {
                 let items = attention::items(&self.workspaces);
                 self.panel.scroll_to(&items, offset, view);

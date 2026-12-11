@@ -6,11 +6,15 @@
 //! the line. Typing `:` after the palette's `>`, or first in Find file,
 //! turns either into it; Backspace past its `:` lists commands again.
 //!
+//! A Find in files hit opens at its line and byte column: at once when
+//! its document has its text, else once the text is read.
+//!
 //! Set language lists the syntaxes highlighting knows and Auto detect;
 //! the choice highlights that file in Source and Diff from then on and is
 //! kept in client state by workspace and path.
 
 use super::app::{App, Overlay, Pick, Point};
+use super::buffer::columns;
 use super::commands::{Cmd, Item, Target};
 use super::document::{self, DocKey, Format, Presentation};
 use super::editing::{key_resource, name_of, shown_as};
@@ -194,6 +198,22 @@ impl App {
         if wanted > last {
             self.notify(format!("{} has {} lines: the cursor went to the last", name_of(&key.1), last + 1));
         }
+    }
+
+    /// Moves a document to a Find in files hit: a line and a byte column,
+    /// counted from 1, as `search.text` reports them; a document still
+    /// being read goes there once it is.
+    pub(super) fn go_to_hit(&mut self, key: &DocKey, line: usize, column: usize) {
+        let Some(text) = self.documents().get(key).and_then(|doc| doc.text().cloned()) else {
+            self.documents_mut().go_when_read(key.clone(), line, column);
+            return;
+        };
+        let row = text.lines().nth(line.saturating_sub(1)).unwrap_or_default();
+        let mut at = column.saturating_sub(1).min(row.len());
+        while !row.is_char_boundary(at) {
+            at -= 1;
+        }
+        self.go_to_line(key, line, Some(columns(&row[..at]) + 1));
     }
 
     /// Set language…: Auto detect, then every syntax by name, the one in

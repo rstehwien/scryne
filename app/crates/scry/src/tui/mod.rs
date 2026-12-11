@@ -35,11 +35,12 @@
 //! | [`buffer`], [`editing`] | The shared edit buffer and undo; Source and Preview edits, comments, Review, close guards, closing several tabs; indentation | 05, 019/03, 020/06 |
 //! | [`find`] | A document view's find bar: the query, case and regular expressions, matches in the text shown, Replace and Replace all | 020/05 |
 //! | [`goto`] | Go to line, the palette's `:` mode, and Set language, kept per file; the presentation row's position and language chip | 020/06 |
+//! | [`infiles`] | Find in files: the dialog, the search job's hits in a project's results tab, opening a hit at its line and column | 020/07 |
 //! | [`save`] | A worker's light saves, the pending-operation store, lookups after reconnecting | 05 |
 //! | [`scripted`] | Labeled scripted dialogs for what the prototype does not do; never any effect | 05 |
 //! | [`browse`] | Folder listings for the navigator's Files, Git status and the more-entries row; the Changed and name filters; Find file's name matches | 07, 018/05, 018/06 |
 //! | [`newfile`] | New file here: the name prompt, the folder check, the new file's draft | 07 |
-//! | [`jobs`], [`location`], [`entries`] | File operations off the connection workers; the location browser; the file commands' dialogs and news, a moved document taking its new project | 016/04, 019/01 |
+//! | [`jobs`], [`location`], [`entries`] | File operations and Find in files' search off the connection workers; the location browser; the file commands' dialogs and news, a moved document taking its new project | 016/04, 019/01 |
 //! | [`recovery`] | The recovery store of drafts: records, checkpoints, restore, the lock | 016/05 |
 //! | [`style`] | Style roles; built-in and user themes, role overrides, session colours; `NO_COLOR`; the only module that names a colour | 017/02, 017/04, 017/05 |
 //! | [`theming`] | Theme…: previewing, restoring and keeping a theme | 017/05 |
@@ -82,6 +83,7 @@ pub mod goto;
 pub mod highlight;
 pub mod host;
 pub mod icons;
+pub mod infiles;
 pub mod jobs;
 pub mod layout;
 pub mod link;

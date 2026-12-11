@@ -6,8 +6,8 @@
 //! every other key, Ctrl+C, Ctrl+Q and Ctrl+] included, but for its history
 //! view's keys and Shift moving a selection's end; Ctrl+Q; a focused
 //! document's find bar, but for Ctrl keys; the registry's direct bindings;
-//! then the focused panel's own keys (arrows and Enter in Projects and
-//! Attention).
+//! then the focused panel's own keys (arrows and Enter in Projects,
+//! Attention and a Find in files tab, whose Escape cancels its search).
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use scryne_protocol::types::{Id, Location};
@@ -93,6 +93,8 @@ pub enum Overlay {
     Project(Box<crate::tui::projects::Dialog>),
     /// Rename agent or shell…'s name prompt.
     RenameSession(Box<crate::tui::sessions::Renaming>),
+    /// Find in files: the query, its toggles, globs and scope.
+    FindInFiles(Box<crate::tui::infiles::Dialog>),
 }
 
 impl Overlay {
@@ -118,6 +120,7 @@ impl Overlay {
             Self::RenameWorkspace(_) => "Rename workspace",
             Self::Project(dialog) => dialog.title(),
             Self::RenameSession(_) => "Rename agent or shell",
+            Self::FindInFiles(_) => "Find in files",
         }
     }
 }
@@ -282,6 +285,11 @@ impl App {
         if self.focused_resource() == Some(&Resource::Projects)
             && let Some(Key::Filter(workspace, project)) = self.nav.selected.clone()
             && let Some(effects) = self.filter_key(&workspace, &project, key)
+        {
+            return effects;
+        }
+        if let Some(Resource::Results { workspace, project }) = self.focused_resource().cloned()
+            && let Some(effects) = self.results_key(&workspace, &project, &key)
         {
             return effects;
         }
@@ -517,6 +525,10 @@ impl App {
             renaming.paste(text);
             return Vec::new();
         }
+        if let Some(Overlay::FindInFiles(dialog)) = &mut self.overlay {
+            dialog.paste(text);
+            return Vec::new();
+        }
         if self.paste_document(text) {
             return Vec::new();
         }
@@ -700,6 +712,7 @@ impl App {
             Overlay::RenameWorkspace(renaming) => self.rename_key(*renaming, key),
             Overlay::Project(dialog) => self.project_key(*dialog, key),
             Overlay::RenameSession(renaming) => self.rename_session_key(*renaming, key),
+            Overlay::FindInFiles(dialog) => self.find_in_files_key(*dialog, key),
             Overlay::Progress { selected } => self.progress_key(selected, key.code),
             Overlay::Confirm { message, action } => match key.code {
                 KeyCode::Enter | KeyCode::Char('y') => vec![Effect::Host(action)],
