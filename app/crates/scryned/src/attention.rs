@@ -263,8 +263,14 @@ impl Attention {
         self.model.bell(now);
     }
 
-    pub fn exited(&mut self, code: Option<i32>, signal: Option<&str>, now: Instant) {
-        self.model.exited(code, signal.map(signal_number), now);
+    /// The process exited; `requested` when a client ended it on purpose
+    /// (`terminal.end`), which is never an error.
+    pub fn exited(&mut self, code: Option<i32>, signal: Option<&str>, requested: bool, now: Instant) {
+        if requested {
+            self.model.ended(now);
+        } else {
+            self.model.exited(code, signal.map(signal_number), now);
+        }
     }
 
     /// One attachment's focus report. False when it changes nothing for

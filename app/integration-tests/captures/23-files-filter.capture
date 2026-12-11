@@ -1,6 +1,7 @@
 # The Files tree and its filter bar (018 Phase 10): All, with folders
 # first, one expanded, Git status letters, change marks, hidden entries
-# and an ignored file; Changed; the name filter; Show hidden files off;
+# and an ignored file, and an untracked folder (`drafts`, marked `±`);
+# Changed, drawing that folder with its file; the name filter; Show hidden files off;
 # the bar while the navigator is not focused; a project of two folders,
 # each a row with its branch; and a folder past 2000 entries.
 themes tokyo-night catppuccin-latte terminal
@@ -8,6 +9,7 @@ size 120 44
 file "atlas/.env" "SECRET=1"
 file "atlas/.gitignore" "*.log"
 file "atlas/build.log" "built"
+file "atlas/drafts/idea.md" "An idea"
 files "notes/many" 2005
 click "atlas"
 key Ctrl+K p a
@@ -17,6 +19,7 @@ key Right
 wait "· design.md"
 capture all
 click "Changed"
+wait "· idea.md"
 capture changed
 click "⌕ filter"
 type "design"

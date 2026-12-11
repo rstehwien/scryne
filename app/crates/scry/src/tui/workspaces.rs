@@ -139,7 +139,8 @@ pub struct Dialog {
     pub trust: String,
     pub secret: String,
     pub name: String,
-    /// The name was typed, so it no longer follows the route.
+    /// The name was edited, so it no longer follows the route, even when
+    /// erased.
     pub named: bool,
     pub focus: Field,
     /// Why the last attempt failed.
@@ -224,7 +225,7 @@ impl Dialog {
         }
     }
 
-    /// The name follows the route until one is typed.
+    /// The name follows the route until the user edits it.
     fn follow(&mut self) {
         if !self.named {
             self.name = self.default_name();
@@ -237,7 +238,7 @@ impl Dialog {
         let Some(value) = self.text_mut(field) else { return };
         value.extend(text.chars().filter(|c| !c.is_control()));
         if field == Field::Name {
-            self.named = !self.name.is_empty();
+            self.named = true;
         }
         self.reason = None;
         self.follow();
@@ -248,7 +249,7 @@ impl Dialog {
         let Some(value) = self.text_mut(field) else { return };
         value.pop();
         if field == Field::Name {
-            self.named = !self.name.is_empty();
+            self.named = true;
         }
         self.reason = None;
         self.follow();

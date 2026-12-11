@@ -772,6 +772,30 @@ async fn exit_attention_survives_reconnect_and_restart_and_goes_with_remove() {
     assert_eq!(client.attention(&failed).await, Value::Null, "removal takes the attention row");
 }
 
+/// A session a client ends on purpose (`terminal.end`) exits: its
+/// attention is `exited` and read, never an error, though the process
+/// died of a hang-up before anyone typed.
+#[tokio::test]
+async fn ending_a_session_on_purpose_is_an_exit_not_an_error() {
+    let daemon = daemon();
+    let mut client = connect(&daemon).await;
+    let session = client.create(&daemon, json!({})).await;
+    let subscribed = client.result("state.subscribe", json!({"kinds": ["session"]})).await;
+    let page = client.result("state.page", json!({"snapshotId": subscribed["snapshotId"]})).await;
+    client.result("state.close", json!({"subscriptionId": subscribed["subscriptionId"]})).await;
+    let row = page["rows"].as_array().unwrap().iter().find(|row| row["id"] == session).cloned().unwrap();
+    client
+        .mutate("terminal.end", json!({"sessionId": session, "expectedRevision": row["revision"], "force": false}))
+        .await;
+    let ended = client.until(&session, |value| value["exit"].is_object()).await;
+    let value = &ended["value"];
+    assert_eq!(
+        (&value["status"], &value["source"], &value["unread"], &value["exit"]["reason"]),
+        (&json!("exited"), &json!("exit"), &json!(false), &json!("ended")),
+        "{ended}"
+    );
+}
+
 /// `session.report` takes the OSC 7501 bounds.
 #[tokio::test]
 async fn reports_are_checked_like_osc_7501() {

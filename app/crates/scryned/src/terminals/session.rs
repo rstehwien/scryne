@@ -1348,7 +1348,7 @@ impl Session {
             reason: reason.to_string(),
         };
         if let Some(attention) = &mut self.attention {
-            attention.exited(status.code, status.signal.as_deref(), model_now());
+            attention.exited(status.code, status.signal.as_deref(), ended_by_request, model_now());
         }
         self.exit = Some(exit.clone());
         let file = shared.terminals.history_file(&self.id);

@@ -181,8 +181,10 @@ pub fn choice_dialog(
 ) -> (Rect, Vec<(Rect, char, String)>) {
     lines.push(Line::from(""));
     let wide = area.width.saturating_sub(4).min(100);
-    let inner_width = usize::from(wide.saturating_sub(2)).max(1);
-    let wrapped: usize = lines.iter().map(|line| line.width().max(1).div_ceil(inner_width)).sum();
+    let paragraph = Paragraph::new(lines).wrap(Wrap { trim: false });
+    // The rows the text takes word-wrapped, which can be more than its
+    // cells over the width when long words move to the next row.
+    let wrapped = paragraph.line_count(wide.saturating_sub(2).max(1));
     let height = u16::try_from(wrapped + 3).unwrap_or(u16::MAX).min(area.height.saturating_sub(2));
     let rect = Rect {
         x: area.x + (area.width - wide) / 2,
@@ -191,7 +193,8 @@ pub fn choice_dialog(
         height,
     };
     let inner = chrome::raised(buf, rect, area, (title, ""), styles);
-    Paragraph::new(lines).wrap(Wrap { trim: false }).render(inner, buf);
+    // The buttons' row is theirs alone, even when the text is cut short.
+    paragraph.render(Rect { height: inner.height.saturating_sub(1), ..inner }, buf);
     let y = inner.bottom().saturating_sub(1);
     let buttons = choice_buttons(buf, (inner.x, y), inner.right(), choices, styles, pointer);
     (rect, buttons)

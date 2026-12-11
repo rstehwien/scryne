@@ -191,7 +191,7 @@ Scry draws status, kind and tree markers from one table of named glyphs. The gly
 - `unicode` uses standard symbols present in common monospace fonts.
 - `ascii` uses the text forms of the adaptive summaries.
 
-On first start, and from Help › Glyph check, Scry shows a sample row in each set and offers to switch. A terminal cannot report its font, so Scry never guesses. Every glyph is one cell under the Unicode width tables Scry measures with; the table contains no character with default emoji presentation and never appends a variation selector. Terminals configured to draw East Asian ambiguous-width characters double-wide use `ascii`.
+On first start, and from Help › Glyph check, Scry shows a sample row in each set and offers to switch. A terminal cannot report its font, so Scry never guesses. Every glyph is one cell under the Unicode width tables Scry measures with; the table contains no character with default emoji presentation and never appends a variation selector. Terminals configured to draw East Asian ambiguous-width characters double-wide use `ascii`, in which the navigator's disclosure marks are `>` and `v` and its selection mark `>`, not `▸`, `▾` and `›`.
 
 Glyph shape carries the meaning and color reinforces it, so monochrome terminals and `NO_COLOR` lose nothing. Hovering a glyph, or the Help legend, names it. Users can override individual entries in client configuration. Profile `icon` values are glyph names from this table; an unknown name uses the profile kind's glyph.
 
@@ -666,7 +666,7 @@ Every empty panel says what goes there and offers its action as a button. `scrip
 | V2 Theme sources | Scry's own roles and TOML theme files; built-in RGB themes are known families (`tokyo-night`, `catppuccin-latte`) plus `high-contrast` |
 | V3 Syntax colours | Each built-in theme names its family's syntax theme: `two-face`'s, or Tokyo Night's bundled `.tmTheme`; `terminal` keeps the ANSI one |
 | V4 Borders | No full boxes: title row, background shade, single-cell dividers; accent on the focused panel's title and edge |
-| V5 Git status | Status letters coloured by role; folders above a change marked; colours show in every filter mode |
+| V5 Git status | Status letters coloured by role; folders above a change marked; an untracked folder, which Git names without its files, is marked and its files show `?`, and Changed draws it as a folder holding them; colours show in every filter mode |
 | V6 File-type icons | In the tree, tabs and Find file |
 | V7 Hover | Every control and row, named in the status line; redraw only when the hovered target changes |
 | V8 Media previews | Daily-use spec; thumbnails made by the daemon on request |
@@ -681,7 +681,7 @@ Every empty panel says what goes there and offers its action as a button. `scrip
 | Kitty keyboard check | The startup terminal query asks for kitty keyboard support beside graphics; when missing, a one-time notice names the keys that will not work and the recommended terminals, and About keeps the line. Scry still runs |
 | First-start check | Beside the glyph samples, a small image with the detected protocol and "does this show?"; no turns images off, a setting undoes it |
 | Management | Add, rename and remove workspaces (connection profiles), projects and project folders from right-click and the palette; removal confirms and says what it affects (a project's removal affects every client, deletes no files). Removing a workspace hides it and keeps its profile and token, so adding the same route back needs no login; Forget and revoke… is the separate, explicit command that revokes the token and deletes both |
-| Agents and shells | A session is an agent when launched from a profile marked as an agent; a shell never becomes one. End terminates (confirmed while running), Remove clears an exited one, Rename sets the name shown in tabs, Move to project… moves one between projects, `No project` included |
+| Agents and shells | A session is an agent when launched from a profile marked as an agent; a shell never becomes one. End terminates (confirmed while running), and the row then reads `ended`, never an error, Remove clears an exited one, Rename sets the name shown in tabs, Move to project… moves one between projects, `No project` included |
 | New file | Asks for the name first, starting in the folder where New file ran, then opens the empty draft that its first Save creates; the file then shows in the tree. A document with no name is a scratch (Ctrl+N) |
 | Context menus | At most eight entries for the target, grouped by separator lines, then More… opening the palette filtered to the target; commands that do not apply are left out. Menus and the palette take clicks and the wheel |
 | Tab overflow | `‹` `›` caps at the strip's ends scroll it a tab at a time and may scroll the active tab out of view; a newly selected tab scrolls into view; Go to tab lists all (draft, 017 questions 03, question 8) |

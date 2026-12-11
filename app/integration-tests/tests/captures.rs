@@ -46,6 +46,7 @@ scripts! {
     navigator_empty_states => "24-empty-states",
     workspace_and_project_dialogs => "25-workspace-dialogs",
     session_dialogs => "26-session-dialogs",
+    ascii_navigator => "27-ascii-navigator",
 }
 
 #[test]
@@ -217,6 +218,8 @@ const WIDGETS: &[(&str, &[Shown])] = &[
         "Folder, file",
         &[
             ("folders first, collapsed and expanded", "23-files-filter", "all"),
+            ("an untracked folder", "23-files-filter", "all"),
+            ("an untracked folder in Changed", "23-files-filter", "changed"),
             ("Git status letters and change marks", "23-files-filter", "all"),
             ("hidden", "23-files-filter", "all"),
             ("ignored", "23-files-filter", "all"),
@@ -283,6 +286,7 @@ const NAVIGATOR: &[(&str, &[Shown])] = &[
             ("Move to project…", "26-session-dialogs", "move-to-project"),
             ("End agent or shell…", "26-session-dialogs", "end-session"),
             ("the row's menu", "26-session-dialogs", "session-menu"),
+            ("an ended row", "26-session-dialogs", "ended"),
         ],
     ),
 ];

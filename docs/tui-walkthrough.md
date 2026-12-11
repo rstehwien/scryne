@@ -783,8 +783,9 @@ long path.
 - Step 2: the dialog reads `Duplicate …/atlas/docs · alpha › atlas`, `Name:
   docs copy` and `The copy goes beside it.` Then `Duplicated docs as
   …/atlas/docs copy`: `docs copy`, holding `design.md`, is listed in atlas's
-  Files. (An untracked folder shows no `?` in All, and Changed lists it as a
-  file: finding 1 in the plan's Phase 11 Evidence.)
+  Files with `±`. Git names an untracked folder, not its files, so expanded
+  it shows `design.md  ?`, and Changed draws `docs copy` as a folder with
+  `design.md` under it.
 - Step 3: the name offered is `README copy.md`. The second time, **Name in
   use** names `…/atlas/README copy.md`.
 
@@ -865,8 +866,8 @@ long path.
   `docs` is gone from atlas's Files.
 - Step 4: the `design.md` tab followed the file to beta: the appended line
   is at its end, after `A staged task`.
-- Step 5: beacon's Files lists `atlas-docs` (an untracked folder, so no `?`:
-  finding 1 in the plan's Phase 11 Evidence). In Focus mode the
+- Step 5: beacon's Files lists `atlas-docs` with `±`, an untracked folder
+  whose files show `?`. In Focus mode the
   `design.md` tab stays with atlas, the project it was opened from, so it is
   hidden while beacon is active (finding 3 in Phase 06 of the 016 plan).
 - Replace instead of Another name would first send beacon's `docs` to
@@ -1514,9 +1515,8 @@ fit.
   (`user@host`), the remote `scry` and a name; Podman and Docker the
   container's name, the remote `scry` and a name; WSS URL the URL, workspace
   ID, `Pin or CA`, a masked `Token secret` and a name, which follows the
-  URL's host (`127.0.0.1`) until one is typed. (Erasing that name fills it
-  in again, so typing appends to it: finding 2 in the plan's Phase 11
-  Evidence.) The wrong secret returns to
+  URL's host (`127.0.0.1`) until the name is edited: erased with Backspace,
+  it stays empty, and what is typed replaces it. The wrong secret returns to
   the dialog with `Not added: Authentication failed`, every field kept.
 - Step 4: `▣ 127.0.0.1` appears with `wss ●`, `No projects` and `+ New
   project…`; the status line says `Added workspace 127.0.0.1`.
@@ -1608,8 +1608,8 @@ fit.
 - Step 7: `drafts` appears with notes's folder. After End them the status
   line says `Removed project drafts for every client; its agents and
   shells were ended`; the ended shell stays under `No project`, exited,
-  until Remove agent or shell clears it. It shows `✗ error`, as an ended
-  session does (finding 4 in the plan's Phase 11 Evidence).
+  until Remove agent or shell clears it. It shows `○ ended`, with no error
+  on the project or in Attention.
 
 ### 13.8 Agents and shells
 
@@ -1630,7 +1630,8 @@ fit.
 - Step 3: `End reviewer?` says its process in alpha is ended, its last
   screen stays, and Resume or Remove follow; `e` ends it: `Ended reviewer;
   Resume agent or shell starts it again`. Its footer reads `exited`, and
-  its row shows `✗ error` (finding 4).
+  its row shows `○ ended`, with no error mark on atlas and none in
+  Attention.
 - Step 4: `Resumed reviewer`: a new session of the fixture agent starts in
   atlas with the profile's resume rule, which answers its question with
   `resumed`; it then reports done. With two rows, `AGENTS` draws its label.

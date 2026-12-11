@@ -58,8 +58,15 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 # `scry tui`'s terminal input and rendering; the integration tests drive the
 # TUI model with the same key events and draw it on a test backend.
+# `unstable-rendered-line-info` gives `Paragraph::line_count`, which sizes a
+# dialog to the rows its wrapped text takes.
 crossterm = { version = "0.29", features = ["osc52"] }
-ratatui = { version = "0.30", default-features = false, features = ["crossterm_0_29", "layout-cache", "underline-color"] }
+ratatui = { version = "0.30", default-features = false, features = [
+    "crossterm_0_29",
+    "layout-cache",
+    "underline-color",
+    "unstable-rendered-line-info",
+] }
 
 # SHA-256 at full speed in test and debug builds: file observations hash
 # whole files, and the size-limit tests hash 1 GiB.

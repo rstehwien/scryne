@@ -301,7 +301,8 @@ impl App {
                     let entries = self.nav().entries(self.workspaces(), self.look(), self.nav_width());
                     let height = usize::from(inner.height);
                     let hover = self.hover_point().filter(|&(x, y)| inner.contains((x, y).into())).map(|(_, y)| y);
-                    let rows = self.nav_mut().render(&entries, rows_area, buf, &styles, hover);
+                    let set = self.glyphs().set();
+                    let rows = self.nav_mut().render(&entries, rows_area, buf, (&styles, set), hover);
                     let plus = u16::try_from(navigator::plus_column(self.nav_width()))
                         .map_or(rows_area.right(), |column| rows_area.x + 1 + column);
                     for (y, key) in rows {

@@ -171,6 +171,40 @@ fn a_failed_wss_login_says_why_and_keeps_the_values() {
     assert_eq!(login(&press(&mut app, KeyCode::Enter)).name, "beta.lan", "tried again as it was");
 }
 
+/// A failure reason that wraps over several rows grows the dialog: every
+/// row of it shows, and the buttons keep their own row.
+#[test]
+fn a_wrapped_reason_grows_the_dialog_and_leaves_the_buttons_alone() {
+    let mut app = empty();
+    app.run(Cmd::AddWorkspace, Target::none());
+    press(&mut app, KeyCode::Left);
+    press(&mut app, KeyCode::Tab);
+    type_text(&mut app, "wss://beta.lan:7443/rpc");
+    press(&mut app, KeyCode::Down);
+    type_text(&mut app, "w2");
+    press(&mut app, KeyCode::Tab);
+    let pin = "ab".repeat(32);
+    app.paste(&format!("sha256:{pin}"));
+    press(&mut app, KeyCode::Tab);
+    type_text(&mut app, "s3cret");
+    let asked = login(&press(&mut app, KeyCode::Enter));
+    let reason = format!(
+        "the daemon at wss://beta.lan:7443/rpc presented a certificate whose SHA-256 is {} and not the \
+         pinned sha256:{pin}; check the pin with scryned on its host and try again END",
+        "cd".repeat(32)
+    );
+    app.login_failed(asked.request, reason);
+    // Narrow, where long words wrap early and take more rows than their
+    // cells alone would.
+    let mut terminal = Terminal::new(TestBackend::new(72, 40)).unwrap();
+    terminal.draw(|frame| app.render(frame)).unwrap();
+    let shown = text(terminal.backend().buffer()).join("\n");
+    let rows: Vec<&str> = shown.lines().collect();
+    let buttons = rows.iter().position(|row| row.contains("[ Add workspace ]  [ Cancel ]")).expect(&shown);
+    let end = rows.iter().position(|row| row.contains("try again END")).expect(&shown);
+    assert!(end < buttons, "the reason's last row is above the buttons:\n{shown}");
+}
+
 /// A trust that is not a pin names a CA's PEM file, read when the login
 /// runs; an empty one trusts the system's certificates.
 #[test]
@@ -263,6 +297,38 @@ fn a_containers_name_follows_until_one_is_typed() {
     );
     assert_eq!(asked.attempt.secret, Secret::Mint);
     assert_eq!(asked.name, "dev-boX");
+}
+
+/// A name the user edits stops following the route, even erased: what is
+/// typed next replaces it rather than joining the route's name.
+#[test]
+fn an_edited_name_stops_following_the_route() {
+    let mut app = empty();
+    app.run(Cmd::AddWorkspace, Target::none());
+    for _ in 0..4 {
+        press(&mut app, KeyCode::Right);
+    }
+    assert_eq!(dialog(&app).way, Way::Wss);
+    press(&mut app, KeyCode::Down);
+    type_text(&mut app, "wss://127.0.0.1:7443/rpc");
+    assert_eq!(dialog(&app).name, "127.0.0.1", "the name follows the URL's host");
+    for _ in 0..4 {
+        press(&mut app, KeyCode::Down);
+    }
+    assert_eq!(dialog(&app).focus, Field::Name);
+    for _ in 0.."127.0.0.1".len() {
+        press(&mut app, KeyCode::Backspace);
+    }
+    assert_eq!(dialog(&app).name, "", "erased, it stays empty");
+    type_text(&mut app, "beta");
+    assert_eq!(dialog(&app).name, "beta");
+    for _ in 0..4 {
+        press(&mut app, KeyCode::Up);
+    }
+    assert_eq!(dialog(&app).focus, Field::Url);
+    press(&mut app, KeyCode::Backspace);
+    type_text(&mut app, "c");
+    assert_eq!(dialog(&app).name, "beta", "an edited name stays as typed");
 }
 
 /// SSH names the host and the scry on it; the name follows the host. The

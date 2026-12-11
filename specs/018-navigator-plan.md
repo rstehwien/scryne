@@ -1,7 +1,7 @@
 # Plan 018-navigator
 
 Spec: [018-navigator-spec.md](018-navigator-spec.md).
-Status: approved for implementation by the developer's run-through instruction (2026-12-10).
+Status: Phases 01–11 and 13 complete (2026-12-10); Phase 12 deferred by the developer until the daily driver is ready. Open drafts: `018-navigator-questions-03.md`.
 Open drafts: [018-navigator-questions-03.md](018-navigator-questions-03.md).
 
 Findings from 016 and 017 taken in: Phases 01, 02 and 06 (each marked "Finding").
@@ -1237,14 +1237,14 @@ that are 018's own.
 Goal: the navigator and its dialogs behave as the walkthrough describes.
 
 ### Tasks
-- [ ] An untracked folder shows `±` in All, and Changed draws it as a
+- [x] An untracked folder shows `±` in All, and Changed draws it as a
       folder.
-- [ ] In Add workspace…, a name the user edits stops following the route.
-- [ ] A wrapped failure reason grows the dialog and never draws over its
+- [x] In Add workspace…, a name the user edits stops following the route.
+- [x] A wrapped failure reason grows the dialog and never draws over its
       buttons.
-- [ ] Ending an agent or shell on purpose shows it as ended, with no
+- [x] Ending an agent or shell on purpose shows it as ended, with no
       error mark on the project and no Attention error.
-- [ ] The `ascii` glyph set draws no ambiguous-width characters in the
+- [x] The `ascii` glyph set draws no ambiguous-width characters in the
       navigator (`▸`, `▾`, `›`).
 
 ### Acceptance criteria
@@ -1254,3 +1254,65 @@ Goal: the navigator and its dialogs behave as the walkthrough describes.
 - Focus mode's ← on the active project (questions-03 question 6).
 - A two-cell glyph override's notice being overwritten (routed to a later
   spec).
+
+### Evidence
+- **Untracked folder.** `tui/navigator.rs`: `untracked_above` marks a
+  folder Git names untracked, and every folder in it, `±` in All, and its
+  files `?` (an ignored one keeps `!`). Changed draws such a folder as a
+  folder: `Filtered::changed` tells it from a file by its parent's
+  listing and brings in the files its listings hold, untracked; a folder
+  of it not listed yet draws `Listing…`. `shown_folders` lists, under
+  Changed, each untracked path's parent and each untracked folder and
+  folder in it, so the tree fills in. `filtered_files` returns a
+  `Filtered` and `tree_entries` takes it.
+- **Add workspace… name.** `tui/workspaces.rs`: any edit of Name (typing,
+  Backspace, paste) sets `named`; erased, it stays empty and stops
+  following the route.
+- **Wrapped reason.** `tui/editing.rs`, `choice_dialog`: the height comes
+  from `Paragraph::line_count` at the dialog's inner width rather than
+  cells over width, and the text draws above the buttons' row, never on
+  it. Every dialog built on `choice_dialog` gains this.
+- **Ended on purpose.** `scryne-status` `Model::ended`: an exit the owner
+  asked for is `exited`, source `exit`, and read. `scryned`
+  `Attention::exited` takes `requested`, which `terminals/session.rs`
+  passes from `ended_by_request` (`terminal.end`). `tui/navigator.rs`
+  `state`: an exited session whose `exit.reason` is `ended` reads
+  `○ ended`. Documented in `docs/scryned-protocol.md` (Attention) and
+  `docs/tui-design.md`; no protocol shape changes.
+- **`ascii` glyphs.** `tui/navigator.rs`: `marker` draws `>`/`v` and
+  `caret` `>` in `ascii` (`▸`/`▾`/`›` otherwise); `render` takes the glyph
+  set beside the styles (`tui/screen.rs` passes it).
+- **Tests added.** `scryne-status`
+  `an_end_the_owner_asked_for_is_an_exit_and_unread_by_nobody`; `scryned`
+  `tests/attention.rs` `ending_a_session_on_purpose_is_an_exit_not_an_error`;
+  `tui/navigator.rs` `an_untracked_folder_is_a_changed_folder_in_all_and_in_changed`,
+  `a_session_ended_on_purpose_reads_ended_with_no_error_mark`,
+  `the_ascii_set_draws_no_triangles_or_chevron`; `tui/workspaces/tests.rs`
+  `an_edited_name_stops_following_the_route`,
+  `a_wrapped_reason_grows_the_dialog_and_leaves_the_buttons_alone`; captures
+  test `ascii_navigator` (new script `27-ascii-navigator`). Each unit test
+  failed before its fix (the daemon test with `error`/unread, the dialog
+  test with the reason on the buttons' row). Extended:
+  `tests/navigator.rs` `end_resume_and_remove_the_fixture_agent` waits for
+  `○ ended` and finds no `✗`; `23-files-filter` adds an untracked
+  `drafts/` to `all` and `changed`; `26-session-dialogs` adds `ended`;
+  `tests/captures.rs` lists the new states.
+- **Test count.** 914 before, 922 after. No existing test's expected text
+  changed.
+- **Checks.** All nine pass: fmt, clippy, test (922 passed), both wasm
+  builds, Windows clippy and build, `cargo audit` (warnings only), `cargo
+  deny check licenses`.
+- **Docs.** `docs/tui-walkthrough.md` 9.4, 9.7, 13.5, 13.7 and 13.8 now
+  describe the fixed behaviour; `docs/tui-design.md` (glyph sets, Agents
+  and shells, V5 Git status); `docs/scryned-protocol.md` (Attention).
+- **Deviations.** `ratatui` gains its `unstable-rendered-line-info` feature
+  (`app/Cargo.toml`, commented) for `Paragraph::line_count`; no new crate.
+  The daemon's attention model changes behaviour (a requested end is never
+  an error), which the task needs; the protocol shape and version are
+  unchanged. In `ascii` the navigator still draws `…` (`+ Add folder…`,
+  `Listing…`, a cut row), also East Asian ambiguous width; the task named
+  `▸`, `▾` and `›`, and `…` is shared by every menu and label, so it is
+  left for a later spec. The Attention panel words a read exit `done`,
+  as before.
+- **Drafts used.** None.
+- **Developer observations.** None added.

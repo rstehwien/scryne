@@ -1,7 +1,8 @@
 # The agent and shell dialogs (018 Phase 10): New agent here listing the
 # fixture agent with its last row saying how to add an agent profile;
 # then, on a shell's row, Rename agent or shell…, Move to project…, End's
-# question while it runs, and the row's context menu.
+# question while it runs, the row's context menu, and the row once ended
+# (`○ ended`, no error mark).
 themes tokyo-night catppuccin-latte terminal
 size 120 36
 agent
@@ -33,3 +34,8 @@ right-click "❯ Shell  atlas"
 wait "Move to project…"
 capture session-menu
 key Esc
+key Ctrl+K a e
+wait "End Shell?"
+key e
+wait "○ ended"
+capture ended

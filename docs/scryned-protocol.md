@@ -703,6 +703,10 @@ produces the `attention` row. Standard desktop notifications are reports too:
 OSC 9 (iTerm2, Windows Terminal), OSC 777 `notify` (foot, Ghostty, rxvt) and
 OSC 99 (kitty) set `needsInput` with source `report` and their text as the
 message. OSC 9;4 is a progress report and sets `working`. Focus is reported, not inferred.
+A process that exits on its own is `exited` with code 0, and `error` with
+another code or a signal (a hang-up, interrupt or termination after the owner
+typed excepted). A session a client ends with `terminal.end` is `exited` and
+read, whatever its code or signal: the owner asked for it.
 
 | Method | Params | Result / effect |
 | --- | --- | --- |

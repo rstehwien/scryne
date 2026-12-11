@@ -873,6 +873,9 @@ fn end_resume_and_remove_the_fixture_agent() {
     tty.key(Key::Char('e'));
     tty.wait_for("Ended Fixture agent");
     assert!(sandbox.alpha.state_of(&first).starts_with("exited"), "{}", sandbox.alpha.state_of(&first));
+    // Ended on purpose: no error on its row, its project or Attention.
+    let shot = tty.wait_for("○ ended");
+    assert!(!shot.contains("✗"), "{}", shot.text());
 
     tty.right_click(nav_rows(&tty.shot(), "◆ Fixture agent")[0]);
     tty.click(tty.wait_for("Resume agent or shell").locate("Resume agent or shell"));

@@ -572,6 +572,21 @@ impl Model {
         self.enter(if failed { Status::Error } else { Status::Exited }, Source::Exit, now);
     }
 
+    /// The PTY child ended because the owner asked (End): an exit, never an
+    /// error whatever its code or signal, and nothing unread, since the
+    /// owner did it.
+    pub fn ended(&mut self, now: Instant) {
+        if self.exited {
+            return;
+        }
+        self.exited = true;
+        self.held = None;
+        self.since = now;
+        self.status = Status::Exited;
+        self.source = Source::Exit;
+        self.unread = false;
+    }
+
     /// A line that starts an agent was typed (the relaunch banner's button):
     /// the session is an agent, and the next command it runs is the agent's.
     pub fn start_agent(&mut self) {
@@ -1099,6 +1114,18 @@ mod tests {
         }
         assert_eq!(after(None, None, false), Status::Exited, "unknown is not an error");
         assert_eq!(after(Some(2), None, true), Status::Error, "a code is not excused by typing");
+    }
+
+    #[test]
+    fn an_end_the_owner_asked_for_is_an_exit_and_unread_by_nobody() {
+        for signal in [Some(1), Some(9), Some(15), None] {
+            let mut t = T::new();
+            t.report(DONE);
+            assert!(t.m.unread());
+            t.m.ended(t.now);
+            t.m.exited(Some(1), signal, t.now);
+            assert_eq!((t.status(), t.m.source(), t.m.unread()), (Status::Exited, Source::Exit, false), "{signal:?}");
+        }
     }
 
     #[test]

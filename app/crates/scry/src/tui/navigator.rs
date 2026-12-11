@@ -396,8 +396,20 @@ fn spaces(cells: usize) -> String {
     " ".repeat(cells)
 }
 
-fn marker(expanded: bool) -> &'static str {
-    if expanded { "▾" } else { "▸" }
+/// The disclosure marker: `▸` or `▾`, and in `ascii`, which draws no East
+/// Asian ambiguous-width character, `>` or `v`.
+fn marker(glyphs: &Glyphs, expanded: bool) -> &'static str {
+    match (glyphs.is_ascii(), expanded) {
+        (false, false) => "▸",
+        (false, true) => "▾",
+        (true, false) => ">",
+        (true, true) => "v",
+    }
+}
+
+/// The selected row's mark in the first column: `›`, and `>` in `ascii`.
+fn caret(set: GlyphSet) -> &'static str {
+    if set == GlyphSet::Ascii { ">" } else { "›" }
 }
 
 /// A root or folder's disclosure marker, then its glyph (`folder-open`
@@ -406,9 +418,9 @@ fn marker(expanded: bool) -> &'static str {
 fn folder_mark(glyphs: &Glyphs, expanded: bool) -> String {
     let glyph = glyphs.get(if expanded { Glyph::FolderOpen } else { Glyph::Folder });
     if matches!(glyph, "▸" | "▾" | ">" | "v") {
-        format!("{} ", marker(expanded))
+        format!("{} ", marker(glyphs, expanded))
     } else {
-        format!("{} {glyph} ", marker(expanded))
+        format!("{} {glyph} ", marker(glyphs, expanded))
     }
 }
 
@@ -517,7 +529,8 @@ impl Navigator {
     /// workspace, project, root and the names below it: under an expanded
     /// project of a shown workspace, a project's one root always, another
     /// root when its row is expanded, and a folder when it and every folder
-    /// above it are.
+    /// above it are. Under Changed, the folders that tell its untracked
+    /// folders apart from files and hold their files.
     pub fn shown_folders(&self, workspaces: &[Workspace]) -> Vec<(String, Id, Id, Vec<String>)> {
         let mut shown = Vec::new();
         for workspace in workspaces.iter().filter(|workspace| !workspace.hidden) {
@@ -526,11 +539,23 @@ impl Navigator {
                 continue;
             }
             for project in workspace.projects() {
-                // A filtered tree is drawn from changes and name hits, not listings.
-                if !self.is_expanded(name, &project.id) || self.narrowed(name, &project.id) {
+                if !self.is_expanded(name, &project.id) {
                     continue;
                 }
                 let roots = workspace.roots_of(&project.id);
+                // A filtered tree is drawn from changes and name hits, and
+                // Changed lists only what tells its untracked folders.
+                if self.narrowed(name, &project.id) {
+                    if self.files_filter(name, &project.id).changed {
+                        for root in &roots {
+                            let changed = Filtered::changed(workspace, &root.id, &workspace.changes_under(root));
+                            for segments in changed.wanted {
+                                shown.push((name.clone(), project.id.clone(), root.id.clone(), segments));
+                            }
+                        }
+                    }
+                    continue;
+                }
                 for root in &roots {
                     if roots.len() > 1 && !self.folder_expanded(name, &project.id, &root.id, &[]) {
                         continue;
@@ -767,7 +792,7 @@ impl Navigator {
         let role = if self.is_active(name, id) { Role::TextAccent } else { Role::Text };
         let roots = workspace.roots_of(id);
         let mut left = vec![
-            Span::styled(format!("{} ", marker(expanded)), styles.of(Role::TextMuted)),
+            Span::styled(format!("{} ", marker(look.glyphs, expanded)), styles.of(Role::TextMuted)),
             Span::styled(format!("{} ", look.glyphs.get(Glyph::Project)), styles.of(Role::TextAccent)),
             Span::styled(workspace.project_name(id), styles.of(role)),
         ];
@@ -888,7 +913,7 @@ impl Navigator {
                     Span::raw(format!("{}{}", spaces(lead), folder_mark(glyphs, expanded))),
                     Span::styled(entry.name.clone(), styles.of(role)),
                 ];
-                let right = if holds_change(changes, &child) {
+                let right = if holds_change(changes, &child) || untracked_above(changes, &child) {
                     vec![Span::styled(glyphs.get(Glyph::Changed).to_string(), styles.of(summary::role(Glyph::Changed)))]
                 } else {
                     Vec::new()
@@ -905,7 +930,9 @@ impl Navigator {
                     Span::styled(entry.name.clone(), styles.of(role)),
                     Span::raw(link),
                 ];
-                let status = changes.get(&child).and_then(|status| status_letter(status));
+                // A file in an untracked folder is untracked, unless ignored.
+                let inherited = (!entry.ignored && untracked_above(changes, segments)).then_some("untracked");
+                let status = changes.get(&child).map(String::as_str).or(inherited).and_then(status_letter);
                 let right = match status {
                     Some((letter, role)) => vec![Span::styled(letter, styles.of(role))],
                     None if entry.ignored => vec![Span::styled("!", styles.of(Role::GitIgnored))],
@@ -1112,7 +1139,7 @@ impl Navigator {
         entries: &[Entry],
         area: Rect,
         buf: &mut Buffer,
-        styles: &Styles,
+        (styles, set): (&Styles, GlyphSet),
         hover: Option<u16>,
     ) -> Vec<(u16, Key)> {
         let mut rows = Vec::new();
@@ -1157,7 +1184,7 @@ impl Navigator {
                 if let (0, Some(ground)) = (n, entry.ground) {
                     buf.set_style(Rect { y, height: 1, ..area }, styles.ground(ground));
                 }
-                let caret = if index == selected && n == 0 { "›" } else { " " };
+                let caret = if index == selected && n == 0 { caret(set) } else { " " };
                 buf.set_string(area.x, y, caret, styles.of(Role::TextAccent));
                 let row = Rect { x: area.x + 1, y, width: area.width.saturating_sub(1), height: 1 };
                 // A row too long ends in `…`; hovering names it whole.
@@ -1271,32 +1298,95 @@ fn filter_bar(workspace: &str, project: &Id, filter: &FilesFilter, look: Look<'_
     Entry::new(Key::Filter(workspace.to_string(), project.clone()), vec![line])
 }
 
-/// The files a filtered tree shows under each of a project's roots, with
-/// their status: Changed's changed files, else the name index's hits, kept
-/// when their name holds the name filter's text, and without hidden ones
-/// when Show hidden files is off.
-fn filtered_files(
-    workspace: &Workspace,
-    project: &Id,
-    root: &Row,
-    filter: &FilesFilter,
-) -> BTreeMap<Vec<String>, Option<String>> {
+/// What a filtered tree shows under one of a project's roots: Changed's
+/// changed files (an untracked folder's files among them) and its untracked
+/// folders not listed yet, else the name index's hits, each with its
+/// status, kept when their name holds the name filter's text, and without
+/// hidden ones when Show hidden files is off.
+fn filtered_files(workspace: &Workspace, project: &Id, root: &Row, filter: &FilesFilter) -> Filtered {
     let changes = workspace.changes_under(root);
-    let candidates: Vec<Vec<String>> = if filter.changed {
-        changes.keys().cloned().collect()
+    let shown = |segments: &Vec<String>| filter.hidden || !segments.iter().any(|name| name.starts_with('.'));
+    let found = if filter.changed {
+        Filtered::changed(workspace, &root.id, &changes)
     } else {
         let hits = workspace.names.get(project).map(|search| search.hits.as_slice()).unwrap_or_default();
-        hits.iter().filter(|(at, _)| *at == root.id).map(|(_, segments)| segments.clone()).collect()
+        let files = hits
+            .iter()
+            .filter(|(at, _)| *at == root.id)
+            .map(|(_, segments)| (segments.clone(), changes.get(segments).cloned()))
+            .collect();
+        Filtered { files, ..Filtered::default() }
     };
-    candidates
-        .into_iter()
-        .filter(|segments| segments.last().is_some_and(|name| filter.keeps(name)))
-        .filter(|segments| filter.hidden || !segments.iter().any(|name| name.starts_with('.')))
-        .map(|segments| {
-            let status = changes.get(&segments).cloned();
-            (segments, status)
-        })
-        .collect()
+    Filtered {
+        files: found
+            .files
+            .into_iter()
+            .filter(|(segments, _)| segments.last().is_some_and(|name| filter.keeps(name)))
+            .filter(|(segments, _)| shown(segments))
+            .collect(),
+        pending: found.pending.into_iter().filter(shown).collect(),
+        wanted: found.wanted,
+    }
+}
+
+/// What a filtered tree draws under a root: files with their status, and
+/// untracked folders not listed yet (`pending`); `wanted` is what to list
+/// to learn more.
+#[derive(Default)]
+struct Filtered {
+    files: BTreeMap<Vec<String>, Option<String>>,
+    pending: BTreeSet<Vec<String>>,
+    wanted: BTreeSet<Vec<String>>,
+}
+
+impl Filtered {
+    /// A root's changes as Changed draws them. Git names an untracked
+    /// folder, not the files in it, so each untracked path the listings
+    /// say is a folder comes in as the files its listings hold, untracked,
+    /// ignored ones left out, and its folders not listed yet as pending.
+    /// Wanted: each untracked path's parent, to tell a folder from a file,
+    /// and each untracked folder and folder in it.
+    fn changed(workspace: &Workspace, root: &Id, changes: &BTreeMap<Vec<String>, String>) -> Self {
+        let mut found = Self::default();
+        for (path, status) in changes {
+            if status != "untracked" {
+                found.files.insert(path.clone(), Some(status.clone()));
+                continue;
+            }
+            let Some((name, parent)) = path.split_last() else { continue };
+            found.wanted.insert(parent.to_vec());
+            let folder = listed(workspace, root, parent)
+                .is_some_and(|listing| listing.entries.iter().any(|entry| entry.folder && entry.name == *name));
+            if folder {
+                found.walk(workspace, root, path);
+            } else {
+                found.files.insert(path.clone(), Some(status.clone()));
+            }
+        }
+        found
+    }
+
+    fn walk(&mut self, workspace: &Workspace, root: &Id, folder: &[String]) {
+        self.wanted.insert(folder.to_vec());
+        let Some(listing) = listed(workspace, root, folder) else {
+            self.pending.insert(folder.to_vec());
+            return;
+        };
+        for entry in listing.entries.iter().filter(|entry| !entry.ignored) {
+            let mut child = folder.to_vec();
+            child.push(entry.name.clone());
+            if entry.folder {
+                self.walk(workspace, root, &child);
+            } else {
+                self.files.insert(child, Some("untracked".into()));
+            }
+        }
+    }
+}
+
+/// A folder's listing once its first page came.
+fn listed<'a>(workspace: &'a Workspace, root: &Id, segments: &[String]) -> Option<&'a super::browse::Listing> {
+    workspace.listings.get(&(root.clone(), segments.to_vec())).filter(|listing| listing.listed)
 }
 
 /// A filtered Files tree: the files the filter keeps and the folders above
@@ -1315,11 +1405,11 @@ fn filtered_entries(
     let names: Vec<String> = roots.iter().map(|root| folder_name(root)).collect();
     let mut kept = 0;
     for (root, own) in roots.iter().zip(&names) {
-        let files = filtered_files(workspace, project, root, filter);
-        if files.is_empty() {
+        let filtered = filtered_files(workspace, project, root, filter);
+        if filtered.files.is_empty() && filtered.pending.is_empty() {
             continue;
         }
-        kept += files.len();
+        kept += filtered.files.len() + filtered.pending.len();
         let lead = if roots.len() > 1 {
             let shared = names.iter().filter(|other| *other == own).count() > 1;
             entries.push(root_row(workspace, project, root, (shared, true), (look, width)));
@@ -1328,7 +1418,7 @@ fn filtered_entries(
             ROOT_LEAD
         };
         let under = (name.as_str(), project, &root.id);
-        tree_entries(under, &files, &[], lead, (look, width), entries);
+        tree_entries(under, &filtered, &[], lead, (look, width), entries);
     }
     let search = workspace.names.get(project);
     let mut notes = Vec::new();
@@ -1366,10 +1456,11 @@ fn filtered_entries(
 
 /// A filtered tree's rows below folder `segments` at `lead` cells: its
 /// folders, expanded, then its files, each by name ignoring case. A file
-/// shows its status letter, a folder holding a change the change mark.
+/// shows its status letter, a folder holding a change the change mark. A
+/// `pending` folder, untracked and not listed yet, says so.
 fn tree_entries(
     (workspace, project, root): (&str, &Id, &Id),
-    files: &BTreeMap<Vec<String>, Option<String>>,
+    filtered: &Filtered,
     segments: &[String],
     lead: usize,
     (look, width): (Look<'_>, usize),
@@ -1377,6 +1468,7 @@ fn tree_entries(
 ) {
     let glyphs = look.glyphs;
     let styles = look.styles;
+    let Filtered { files, pending, .. } = filtered;
     let mut folders: BTreeSet<(String, String)> = BTreeSet::new();
     let mut here: Vec<(String, Option<&str>)> = Vec::new();
     for (path, status) in files {
@@ -1389,11 +1481,17 @@ fn tree_entries(
             [] => {}
         }
     }
+    for path in pending {
+        if let Some([name, ..]) = path.strip_prefix(segments) {
+            folders.insert((name.to_lowercase(), name.clone()));
+        }
+    }
     let role = |name: &str| if name.starts_with('.') { Role::TextMuted } else { Role::Text };
     for (_, folder) in folders {
         let mut child = segments.to_vec();
         child.push(folder.clone());
-        let changed = files.iter().any(|(path, status)| status.is_some() && path.starts_with(&child));
+        let changed = files.iter().any(|(path, status)| status.is_some() && path.starts_with(&child))
+            || pending.iter().any(|path| path.starts_with(&child));
         let left = vec![
             Span::raw(format!("{}{}", spaces(lead), folder_mark(glyphs, true))),
             Span::styled(folder.clone(), styles.of(role(&folder))),
@@ -1405,7 +1503,11 @@ fn tree_entries(
         };
         let key = Key::Folder(workspace.to_string(), project.clone(), root.clone(), child.clone());
         entries.push(Entry::row(key, aligned(left, right, width), 1));
-        tree_entries((workspace, project, root), files, &child, lead + 2, (look, width), entries);
+        tree_entries((workspace, project, root), filtered, &child, lead + 2, (look, width), entries);
+    }
+    if pending.contains(segments) {
+        let key = Key::Listing(workspace.to_string(), project.clone(), root.clone(), segments.to_vec());
+        entries.push(note_entry(key, "Listing…", lead + 2, look));
     }
     here.sort_by_cached_key(|(name, _)| name.to_lowercase());
     for (name, status) in here {
@@ -1471,6 +1573,12 @@ fn holds_change(changes: &BTreeMap<Vec<String>, String>, segments: &[String]) ->
         .range::<[String], _>((Bound::Excluded(segments), Bound::Unbounded))
         .next()
         .is_some_and(|(path, _)| path.len() > segments.len() && path.starts_with(segments))
+}
+
+/// Whether `segments` is, or is in, a folder Git names untracked: every
+/// file below such a folder is untracked.
+fn untracked_above(changes: &BTreeMap<Vec<String>, String>, segments: &[String]) -> bool {
+    (1..=segments.len()).any(|depth| changes.get(&segments[..depth]).is_some_and(|status| status == "untracked"))
 }
 
 /// A Git status word's letter and the role it draws in: A, M, D, R, `?`
@@ -1590,14 +1698,17 @@ fn session_groups(workspace: &Workspace, project: Option<&Id>, look: Look<'_>, w
 /// `✗ error`, `● done`), else `↻` while it runs or how it ended, then `◌`
 /// while its workspace is not live.
 fn state(workspace: &Workspace, session: &Row, glyphs: &Glyphs, styles: &Styles) -> (Vec<Span<'static>>, Role) {
+    // Ended on purpose (End, or Remove project's End them).
+    let ended = field(session, "state") == Some("exited")
+        && session.value.get("exit").and_then(|exit| exit.get("reason")).and_then(Value::as_str) == Some("ended");
     let shown = match workspace.attention(&session.id).and_then(need) {
         Some(Need::Input) => Some((Glyph::Input, "input")),
         Some(Need::Error) => Some((Glyph::Error, "error")),
-        Some(Need::FinishedUnread) => Some((Glyph::Finished, "done")),
-        Some(Need::FinishedRead) => Some((Glyph::FinishedRead, "done")),
+        Some(Need::FinishedUnread) => Some((Glyph::Finished, if ended { "ended" } else { "done" })),
+        Some(Need::FinishedRead) => Some((Glyph::FinishedRead, if ended { "ended" } else { "done" })),
         None => match field(session, "state") {
             Some("running") => Some((Glyph::Running, "")),
-            Some("exited") => Some((Glyph::FinishedRead, "exited")),
+            Some("exited") => Some((Glyph::FinishedRead, if ended { "ended" } else { "exited" })),
             Some("lost") => Some((Glyph::FinishedRead, "lost")),
             _ => None,
         },
@@ -1723,7 +1834,7 @@ mod tests {
         terminal
             .draw(|frame| {
                 let area = Rect { width: width - 1, ..frame.area() };
-                nav.render(&entries, area, frame.buffer_mut(), styles, None);
+                nav.render(&entries, area, frame.buffer_mut(), (styles, glyphs.set()), None);
             })
             .unwrap();
         terminal.backend().buffer().clone()
@@ -1836,6 +1947,39 @@ mod tests {
         assert!(unicode.contains(&"   ▸ scryne               main ↑1".to_string()), "{unicode:#?}");
         assert!(unicode.contains(&"    All │ Changed   ⌕ filter".to_string()), "{unicode:#?}");
         assert!(unicode.contains(&"   + Add folder…".to_string()), "{unicode:#?}");
+    }
+
+    /// The `ascii` set, for terminals that draw East Asian ambiguous-width
+    /// characters double-wide, marks disclosure with `>` and `v` and the
+    /// selection with `>`; the others keep `▸`, `▾` and `›`.
+    #[test]
+    fn the_ascii_set_draws_no_triangles_or_chevron() {
+        let workspaces = mockup();
+        let mut nav = Navigator::default();
+        nav.activate("archology", &id("p1"));
+        nav.expanded_folders.insert(("archology".into(), id("p1"), id("r1"), Vec::new()));
+        nav.select(Key::Project("archology".into(), id("p2")));
+        let ascii = Glyphs::new(GlyphSet::Ascii, &BTreeMap::new()).0;
+        let draw = |nav: &mut Navigator, glyphs: &Glyphs| {
+            let look = Look { glyphs, styles: &PLAIN, now: Instant::now(), focused: false };
+            let entries = nav.entries(&workspaces, look, 40);
+            let mut terminal = Terminal::new(TestBackend::new(42, 30)).unwrap();
+            terminal
+                .draw(|frame| {
+                    nav.render(&entries, frame.area(), frame.buffer_mut(), (&PLAIN, glyphs.set()), None);
+                })
+                .unwrap();
+            text(terminal.backend().buffer())
+        };
+        let shown = draw(&mut nav, &ascii);
+        let all = shown.join("\n");
+        assert!(!all.contains(['▸', '▾', '›']), "{all}");
+        assert!(shown.iter().any(|row| row.starts_with(" v * tab-strip")), "{all}");
+        assert!(shown.iter().any(|row| row.starts_with(">> * theme-roles")), "the selection:\n{all}");
+        assert!(shown.iter().any(|row| row.starts_with("    v scryne")), "an expanded folder:\n{all}");
+        assert!(shown.iter().any(|row| row.starts_with("    > fresh")), "a collapsed one:\n{all}");
+        let unicode = draw(&mut nav, &glyphs()).join("\n");
+        assert!(unicode.contains("›▸ ◇ theme-roles") && unicode.contains("▾ scryne"), "{unicode}");
     }
 
     #[test]
@@ -2058,6 +2202,38 @@ mod tests {
         assert_eq!(workspaces[0].session_path(row).as_deref(), Some("/s/atlas/docs"));
     }
 
+    /// A session ended on purpose reads `○ ended`, its attention an exit
+    /// the daemon keeps read: no error mark on its row or its project.
+    #[test]
+    fn a_session_ended_on_purpose_reads_ended_with_no_error_mark() {
+        let now = Instant::now();
+        let mut alpha = Workspace::new("alpha", id("w1"), true);
+        let mut ended = session("s1", Some("p1"), "exited", "reviewer");
+        ended.value.insert("exit".into(), json!({"code": null, "signal": "SIGHUP", "reason": "ended"}));
+        let mut quit = session("s22", Some("p1"), "exited", "quit");
+        quit.value.insert("exit".into(), json!({"code": 0, "signal": null, "reason": "exited"}));
+        alpha.apply(
+            Update::Snapshot(vec![
+                project("p1", "atlas", &[]),
+                ended,
+                quit,
+                attention("s1", "exited", false, false),
+                attention("s22", "exited", false, false),
+            ]),
+            now,
+        );
+        alpha.apply(Update::Link(Link::Connected), now);
+        let workspaces = vec![alpha];
+        let mut nav = Navigator::default();
+        nav.activate("alpha", &id("p1"));
+        let glyphs = glyphs();
+        let shown = texts(&nav.entries(&workspaces, look(&glyphs), 40));
+        assert_eq!(shown[1], "▾ ◇ atlas", "no attention badge: {shown:#?}");
+        assert!(shown.contains(&"   ❯ reviewer                   ○ ended".to_string()), "{shown:#?}");
+        assert!(shown.contains(&"   ❯ quit                        ○ done".to_string()), "{shown:#?}");
+        assert!(super::super::attention::items(&workspaces).iter().all(|item| item.need != Need::Error));
+    }
+
     #[test]
     fn a_shell_running_an_agent_cli_stays_a_shell() {
         let now = Instant::now();
@@ -2195,7 +2371,7 @@ mod tests {
             let mut terminal = Terminal::new(TestBackend::new(30, 4)).unwrap();
             terminal
                 .draw(|frame| {
-                    nav.render(&entries, frame.area(), frame.buffer_mut(), &PLAIN, None);
+                    nav.render(&entries, frame.area(), frame.buffer_mut(), (&PLAIN, GlyphSet::Unicode), None);
                 })
                 .unwrap();
             text(terminal.backend().buffer())
@@ -2413,6 +2589,84 @@ mod tests {
         let at = |name: &str| shown.iter().find(|row| row.contains(name)).unwrap().clone();
         assert_eq!(at("deep"), "     ▾ deep                   ±");
         assert_eq!(at("new.rs"), "         · new.rs             ?");
+    }
+
+    /// Git names an untracked folder (`bulk/`), not the files in it: All
+    /// marks the folder `±` and each file in it `?`, an ignored one `!`;
+    /// Changed draws it as a folder, expanded, with its files from its
+    /// listing, and lists it and its parent to learn what it holds.
+    #[test]
+    fn an_untracked_folder_is_a_changed_folder_in_all_and_in_changed() {
+        let now = Instant::now();
+        let mut alpha = Workspace::new("alpha", id("w1"), true);
+        alpha.apply(
+            Update::Snapshot(vec![
+                project("p1", "atlas", &["r1"]),
+                root("r1", "/s/atlas", Some("g1")),
+                repository("g1", "r1", [0, 1, 1, 0], 0),
+            ]),
+            now,
+        );
+        alpha.apply(Update::Link(Link::Connected), now);
+        let files = vec![changed("README.md", "modified"), changed("bulk", "untracked")];
+        alpha.apply(Update::Repository { id: id("g1"), changes: Some(Changes { files, truncated: false }) }, now);
+        list(&mut alpha, "r1", &[], &[("bulk", true, false, false), ("README.md", false, false, false)]);
+        list(&mut alpha, "r1", &["bulk"], &[("deep", true, false, false), ("f1.bin", false, false, false)]);
+        let mut workspaces = vec![alpha];
+        let mut nav = Navigator::default();
+        nav.activate("alpha", &id("p1"));
+        nav.expanded_folders.insert(("alpha".into(), id("p1"), id("r1"), vec!["bulk".into()]));
+        let glyphs = glyphs();
+        let shown = texts(&nav.entries(&workspaces, look(&glyphs), 32));
+        let files = shown.iter().position(|row| row.contains("All │ Changed")).unwrap();
+        assert_eq!(
+            &shown[files + 1..files + 5],
+            [
+                "   ▾ bulk                     ±",
+                "     ▸ deep                   ±",
+                "       · f1.bin               ?",
+                "     · README.md              M",
+            ]
+        );
+
+        nav.choose_filter("alpha", &id("p1"), FilterPart::Changed);
+        let folder = |segments: &[&str]| -> (String, Id, Id, Vec<String>) {
+            ("alpha".into(), id("p1"), id("r1"), segments.iter().map(|name| (*name).to_string()).collect())
+        };
+        let wanted = nav.shown_folders(&workspaces);
+        for segments in [&[][..], &["bulk"], &["bulk", "deep"]] {
+            assert!(wanted.contains(&folder(segments)), "{segments:?} in {wanted:?}");
+        }
+        let shown = texts(&nav.entries(&workspaces, look(&glyphs), 32));
+        assert_eq!(
+            &shown[files + 1..files + 6],
+            [
+                "   ▾ bulk                     ±",
+                "     ▾ deep                   ±",
+                "         Listing…",
+                "       · f1.bin               ?",
+                "     · README.md              M",
+            ]
+        );
+        list(
+            &mut workspaces[0],
+            "r1",
+            &["bulk", "deep"],
+            &[("x.log", false, false, true), ("y.md", false, false, false)],
+        );
+        let shown = texts(&nav.entries(&workspaces, look(&glyphs), 32));
+        assert_eq!(
+            &shown[files + 1..files + 6],
+            [
+                "   ▾ bulk                     ±",
+                "     ▾ deep                   ±",
+                "         · y.md               ?",
+                "       · f1.bin               ?",
+                "     · README.md              M",
+            ],
+            "an ignored file is no change"
+        );
+        assert_eq!(shown.get(files + 6).map(String::as_str), Some("   + Add folder…"));
     }
 
     /// The filter bar's chosen segment is filled with `border.focused`

@@ -1,0 +1,13 @@
+# The navigator in the `ascii` glyph set (018 Phase 13), for terminals that
+# draw East Asian ambiguous-width characters double-wide: disclosure marks
+# `>` and `v`, the selection `>`, and words for icons and states.
+theme tokyo-night
+glyphs ascii
+size 100 32
+click "atlas"
+key Ctrl+K p a
+wait "FILES"
+click "> docs" +2,0
+key Right
+wait "- design.md"
+capture navigator
