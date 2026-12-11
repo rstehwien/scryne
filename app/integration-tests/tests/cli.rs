@@ -8,13 +8,12 @@ use std::time::Duration;
 use futures_util::{SinkExt, StreamExt};
 use scryne_integration_tests::watch::bare;
 use scryne_integration_tests::{
-    Forwarder, Spawned, Watched, World, appears, code, err, fields, git, out, scryned, serve,
+    Forwarder, Spawned, Watched, World, appears, code, err, fields, git, out, scryned, serve, settings,
 };
 #[cfg(unix)]
 use scryne_integration_tests::{find, require::skip, scry};
 use scryne_protocol::descriptor::Descriptor;
 use scryne_protocol::types::{Id, Time, VERSION};
-use scryned::settings::Settings;
 use scryned::{daemon, ops, platform, tls};
 use serde_json::{Value, json};
 use tokio_tungstenite::tungstenite::Message;
@@ -24,7 +23,7 @@ use tokio_tungstenite::tungstenite::http::HeaderValue;
 #[test]
 fn login_tokens_and_operations() {
     let world = World::new();
-    let _daemon = serve(&world, Settings::default());
+    let _daemon = serve(&world, settings());
     let secret = world.mint();
     let workspace = world.descriptor().workspace_id;
 
@@ -80,7 +79,7 @@ fn login_tokens_and_operations() {
 #[test]
 fn roots_projects_and_inspect() {
     let world = World::new();
-    let _daemon = serve(&world, Settings::default());
+    let _daemon = serve(&world, settings());
     let secret = world.mint();
     assert_eq!(code(&world.scry(&["login"], &format!("{secret}\n"))), 0);
     let dir = world.root.join("work");
@@ -126,7 +125,7 @@ fn roots_projects_and_inspect() {
 #[test]
 fn untrusted_descriptors_fail_before_any_secret_is_sent() {
     let world = World::new();
-    let _daemon = serve(&world, Settings::default());
+    let _daemon = serve(&world, settings());
     let secret = world.mint();
     assert_eq!(code(&world.scry(&["login"], &format!("{secret}\n"))), 0);
     let good = world.descriptor();
@@ -279,7 +278,7 @@ mod launcher {
 #[test]
 fn new_by_launch_profile_beside_a_connection_profile() {
     let world = World::new();
-    let _daemon = serve(&world, Settings::default());
+    let _daemon = serve(&world, settings());
     let secret = world.mint();
     assert_eq!(code(&world.scry(&["login"], &format!("{secret}\n"))), 0);
     let dir = std::fs::canonicalize(&world.root).unwrap();
@@ -290,6 +289,43 @@ fn new_by_launch_profile_beside_a_connection_profile() {
     let session = out(&created).trim().to_string();
     let listed = fields(&world.scry(&["ls"], ""));
     assert_eq!((listed[0].as_str(), listed[2].as_str()), (session.as_str(), "running"));
+}
+
+/// `scry profiles` lists every launch profile, the settings file's first:
+/// ID, name, kind, origin and the program a detected one resolved to. The
+/// daemon detects only in a folder of fixtures, the login `PATH` its
+/// settings give.
+#[test]
+fn profiles_prints_each_profiles_origin_and_path() {
+    let world = World::new();
+    let bin = world.root.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let codex = bin.join(if cfg!(windows) { "codex.exe" } else { "codex" });
+    std::fs::write(&codex, "").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let text = scryned::settings::to_toml(&json!({
+        "env": {"PATH": bin.display().to_string(), "SHELL": bin.join("no-login-shell").display().to_string()},
+        "profiles": {"shell": {"name": "Shell", "kind": "shell"}},
+    }));
+    let _daemon = serve(&world, scryned::settings::Settings::parse(&text).unwrap());
+    world.login();
+    let expected =
+        ["shell\tShell\tshell\tsettings\t-".to_string(), format!("codex\tCodex\tagent\tdetected\t{}", codex.display())];
+    // Detection follows the login environment's capture.
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        let listed = out(&world.scry_ok(&["profiles"], ""));
+        let lines: Vec<&str> = listed.lines().collect();
+        if lines == expected {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "{listed}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }
 
 /// Another spelling of a root's directory: on Unix a link to it, as macOS's
@@ -312,7 +348,7 @@ fn alias_of(world: &World, dir: &Path) -> PathBuf {
 #[test]
 fn new_finds_the_root_of_another_spelling_of_its_directory() {
     let world = World::new();
-    let _daemon = serve(&world, Settings::default());
+    let _daemon = serve(&world, settings());
     let secret = world.mint();
     assert_eq!(code(&world.scry(&["login"], &format!("{secret}\n"))), 0);
     let dir = std::fs::canonicalize({
@@ -334,7 +370,7 @@ fn new_finds_the_root_of_another_spelling_of_its_directory() {
 #[test]
 fn terminal_sessions_from_new_to_remove() {
     let world = World::new();
-    let _daemon = serve(&world, Settings::default());
+    let _daemon = serve(&world, settings());
     let secret = world.mint();
     assert_eq!(code(&world.scry(&["login"], &format!("{secret}\n"))), 0);
     let dir = std::fs::canonicalize({
@@ -400,7 +436,7 @@ fn terminal_sessions_from_new_to_remove() {
 #[test]
 fn attention_inbox_read_dismiss_clear_and_report() {
     let world = World::new();
-    let _daemon = serve(&world, Settings::default());
+    let _daemon = serve(&world, settings());
     let secret = world.mint();
     assert_eq!(code(&world.scry(&["login"], &format!("{secret}\n"))), 0);
     let dir = std::fs::canonicalize({
@@ -477,7 +513,7 @@ fn attention_inbox_read_dismiss_clear_and_report() {
 #[test]
 fn attaching_on_a_terminal_resizes_the_session_to_the_window() {
     let world = World::new();
-    let _daemon = serve(&world, Settings::default());
+    let _daemon = serve(&world, settings());
     let secret = world.mint();
     assert_eq!(code(&world.scry(&["login"], &format!("{secret}\n"))), 0);
     let dir = std::fs::canonicalize({
@@ -547,7 +583,7 @@ fn editor_in(dir: &Path, name: &str, unix: &str, windows: &str) -> PathBuf {
 #[test]
 fn an_edit_saves_over_a_new_connection_once_the_editor_quits() {
     let world = World::new();
-    let _daemon = serve(&world, Settings::default());
+    let _daemon = serve(&world, settings());
     let mut descriptor = world.descriptor();
     let address = descriptor.url.trim_start_matches("wss://").trim_end_matches("/rpc").parse().unwrap();
     let proxy = Forwarder::to(address);
@@ -596,7 +632,7 @@ fn an_edit_saves_over_a_new_connection_once_the_editor_quits() {
 #[test]
 fn a_save_past_the_credit_window_does_not_stall() {
     let world = World::new();
-    let _daemon = serve(&world, Settings::default());
+    let _daemon = serve(&world, settings());
     let secret = world.mint();
     assert_eq!(code(&world.scry(&["login"], &format!("{secret}\n"))), 0);
     let dir = std::fs::canonicalize({
@@ -619,7 +655,7 @@ fn a_save_past_the_credit_window_does_not_stall() {
 #[test]
 fn files_stat_list_read_put_watch_and_edit() {
     let world = World::new();
-    let _daemon = serve(&world, Settings::default());
+    let _daemon = serve(&world, settings());
     let secret = world.mint();
     assert_eq!(code(&world.scry(&["login"], &format!("{secret}\n"))), 0);
     let dir = std::fs::canonicalize({
@@ -761,7 +797,7 @@ fn digest(bytes: &[u8]) -> String {
 #[test]
 fn git_repos_status_diff_log_worktrees_and_search() {
     let world = World::new();
-    let _daemon = serve(&world, Settings::default());
+    let _daemon = serve(&world, settings());
     let secret = world.mint();
     assert_eq!(code(&world.scry(&["login"], &format!("{secret}\n"))), 0);
     let dir = std::fs::canonicalize({
@@ -964,7 +1000,7 @@ fn a_shell_attached_through_pipes_runs_what_is_typed_and_keeps_running_while_awa
     #[cfg(windows)]
     let shell = shell();
     let world = World::new();
-    let _daemon = serve(&world, Settings::default());
+    let _daemon = serve(&world, settings());
     world.login();
     let work = shown(&world.work);
     assert_eq!(code(&world.scry(&["root", "add", &work], "")), 0);
@@ -1062,7 +1098,7 @@ fn a_shell_attached_through_pipes_runs_what_is_typed_and_keeps_running_while_awa
 #[test]
 fn cmd_exe_prompts_in_its_directory_and_runs_typed_commands() {
     let world = World::new();
-    let _daemon = serve(&world, Settings::default());
+    let _daemon = serve(&world, settings());
     world.login();
     let work = shown(&world.work);
     assert_eq!(code(&world.scry(&["root", "add", &work], "")), 0);
@@ -1089,7 +1125,7 @@ fn cmd_exe_prompts_in_its_directory_and_runs_typed_commands() {
 #[test]
 fn a_token_from_scryned_token_new_logs_in_and_a_revoked_token_is_listed_revoked() {
     let world = World::new();
-    let _daemon = serve(&world, Settings::default());
+    let _daemon = serve(&world, settings());
     let mut minted = std::process::Command::new(scryned());
     minted.args(["token", "new", "--label", "smoke"]);
     world.env(&mut minted);
@@ -1131,7 +1167,7 @@ fn a_token_from_scryned_token_new_logs_in_and_a_revoked_token_is_listed_revoked(
 #[test]
 fn a_notification_sent_with_nobody_attached_waits_in_the_inbox() {
     let world = World::new();
-    let _daemon = serve(&world, Settings::default());
+    let _daemon = serve(&world, settings());
     world.login();
     let work = shown(&world.work);
     assert_eq!(code(&world.scry(&["root", "add", &work], "")), 0);
@@ -1188,7 +1224,7 @@ fn a_notification_sent_with_nobody_attached_waits_in_the_inbox() {
 #[test]
 fn the_descriptor_and_its_directories_are_this_users_alone() {
     let world = World::new();
-    let _daemon = serve(&world, Settings::default());
+    let _daemon = serve(&world, settings());
     world.login();
     let descriptor = world.paths.descriptor();
     #[cfg(unix)]
@@ -1232,7 +1268,7 @@ fn the_descriptor_and_its_directories_are_this_users_alone() {
 #[test]
 fn saves_through_links_case_aliases_and_places_this_user_cannot_write() {
     let world = World::new();
-    let _daemon = serve(&world, Settings::default());
+    let _daemon = serve(&world, settings());
     world.login();
     let work = world.work.clone();
     let added = world.scry(&["root", "add", &shown(&work)], "");
@@ -1398,7 +1434,7 @@ fn tree(dir: &Path) -> Vec<(String, Option<Vec<u8>>)> {
 #[test]
 fn mkdir_mv_cp_and_rm_within_a_workspace() {
     let world = World::new();
-    let _daemon = serve(&world, Settings::default());
+    let _daemon = serve(&world, settings());
     let work = rooted(&world);
     let at = |name: &str| work.join(name);
 
@@ -1510,7 +1546,7 @@ fn failing_editor(world: &World) -> PathBuf {
 #[test]
 fn kept_edit_copies_are_listed_and_resumed() {
     let world = World::new();
-    let _daemon = serve(&world, Settings::default());
+    let _daemon = serve(&world, settings());
     let work = rooted(&world);
     let notes = work.join("notes.md");
     std::fs::write(&notes, "one\n").unwrap();
@@ -1573,10 +1609,10 @@ fn folders_copy_and_move_between_two_workspaces() {
     let (here, there) = (World::new(), World::new());
     // Files over 64 KiB cannot be read from this daemon: a transfer that
     // meets one stops there.
-    let mut settings = Settings::default();
-    settings.limits.file_observation_bytes = 65_536;
-    let _here_daemon = serve(&here, settings);
-    let _there_daemon = serve(&there, Settings::default());
+    let mut limited = settings();
+    limited.limits.file_observation_bytes = 65_536;
+    let _here_daemon = serve(&here, limited);
+    let _there_daemon = serve(&there, settings());
     let source = rooted(&here);
     login_to(&here, "there", &there);
     let dest = PathBuf::from(there.work.to_str().unwrap().trim_start_matches(r"\\?\"));

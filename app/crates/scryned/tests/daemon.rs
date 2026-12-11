@@ -6,9 +6,12 @@ use scryned::settings::{Settings, to_toml};
 use scryned::{daemon, ops};
 use serde_json::{Value, json};
 
-/// Settings from their JSON object, written as TOML and read back.
+/// Settings from their JSON object, written as TOML and read back, with
+/// profile detection off: no program of the developer's is listed.
 fn settings(value: &Value) -> Settings {
-    Settings::parse(&to_toml(value)).unwrap()
+    let mut value = value.clone();
+    value["profileDetection"] = json!({"enabled": false});
+    Settings::parse(&to_toml(&value)).unwrap()
 }
 
 fn paths(name: &str) -> Paths {
@@ -72,7 +75,7 @@ async fn a_daemon_starts_from_settings_toml_and_an_invalid_one_stops_the_start()
     let paths = paths("toml");
     std::fs::create_dir_all(paths.settings.parent().unwrap()).unwrap();
     assert!(paths.settings.ends_with("settings.toml"));
-    std::fs::write(&paths.settings, "# two loopback listeners\n[[listeners]]\naddress = \"127.0.0.1:0\"\n\n[[listeners]]\naddress = \"127.0.0.1:0\"\n").unwrap();
+    std::fs::write(&paths.settings, "# two loopback listeners\nprofileDetection.enabled = false\n\n[[listeners]]\naddress = \"127.0.0.1:0\"\n\n[[listeners]]\naddress = \"127.0.0.1:0\"\n").unwrap();
     let running = daemon::start_from_file(&paths, ops::system_clock()).await.unwrap();
     assert_eq!(running.addresses.len(), 2, "both listeners in the file are bound");
     drop(running);

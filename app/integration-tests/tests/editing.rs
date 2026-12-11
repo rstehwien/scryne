@@ -16,7 +16,7 @@ use scry::tui::link::Dialer;
 use scry::tui::model::Workspace;
 use scry::tui::panels::{ProjectRef, Resource};
 use scryne_integration_tests::inprocess::{Driver, config, project, screen, until};
-use scryne_integration_tests::{Key, Sandbox, Shot, World, serve};
+use scryne_integration_tests::{Key, Sandbox, Shot, World, serve, settings};
 use scryned::settings::{Settings, to_toml};
 
 /// A key pressed, and what it asks carried out.
@@ -32,7 +32,7 @@ fn press(app: &mut App, driver: &mut Driver<'_>, code: KeyCode, modifiers: KeyMo
 #[test]
 fn source_copies_through_osc_52_cuts_in_one_step_and_a_paste_replaces_the_selection() {
     let alpha = World::new();
-    let _daemon = serve(&alpha, Settings::default());
+    let _daemon = serve(&alpha, settings());
     let secret = alpha.mint();
     let repo = alpha.root.join("atlas");
     std::fs::create_dir_all(&repo).unwrap();
@@ -115,7 +115,7 @@ fn source_copies_through_osc_52_cuts_in_one_step_and_a_paste_replaces_the_select
 #[test]
 fn preview_copies_rendered_text_and_copy_as_markdown_the_source_lines_through_osc_52() {
     let alpha = World::new();
-    let _daemon = serve(&alpha, Settings::default());
+    let _daemon = serve(&alpha, settings());
     let secret = alpha.mint();
     let repo = alpha.root.join("atlas");
     std::fs::create_dir_all(&repo).unwrap();
@@ -236,7 +236,10 @@ fn fixture_agent(world: &World) -> Settings {
     let mut program: Vec<String> = program.iter().map(|word| (*word).to_string()).collect();
     program.push(path.to_str().unwrap().trim_start_matches(r"\\?\").to_string());
     let agent = serde_json::json!({"name": "Fixture agent", "kind": "program", "program": program, "agent": true});
-    Settings::parse(&to_toml(&serde_json::json!({"profiles": {"fixture-agent": agent}}))).unwrap()
+    Settings::parse(&to_toml(
+        &serde_json::json!({"profileDetection": {"enabled": false}, "profiles": {"fixture-agent": agent}}),
+    ))
+    .unwrap()
 }
 
 /// A terminal row's text, its cells' characters, trailing blanks dropped.

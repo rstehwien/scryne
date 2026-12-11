@@ -792,7 +792,8 @@ async fn an_idle_daemon_never_exits() {
     let mut store = Store::open(&paths.state, 64).unwrap();
     let secret = store.issue(new_id(), "test", CredentialSource::Cli, Time::from_unix_millis(T0), server::random32());
     let secret = secret.unwrap();
-    let settings = Settings::parse(&to_toml(&json!({"listeners": [{"address": "127.0.0.1:0"}]}))).unwrap();
+    let settings = json!({"listeners": [{"address": "127.0.0.1:0"}], "profileDetection": {"enabled": false}});
+    let settings = Settings::parse(&to_toml(&settings)).unwrap();
     let running = scryned::daemon::start(&paths, settings, scryned::ops::system_clock()).await.unwrap();
     // Eleven minutes with no client and no session, its periodic work and
     // all: it is still serving.

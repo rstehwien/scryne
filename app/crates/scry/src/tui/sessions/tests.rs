@@ -398,11 +398,7 @@ fn with_no_profile_of_a_kind_new_shell_or_new_agent_says_how_to_add_one() {
     // The host's platform names its file; unknown, both are named.
     let (before, after) = how_to_lines("beta", Some("windows"), true);
     assert!(before[1].contains(r"%APPDATA%\scryned\settings.toml"), "{before:?}");
-    let shell: Vec<&str> = example_profile(false).lines().collect();
-    assert!(
-        after.ends_with(&shell.iter().map(|line| (*line).to_string()).collect::<Vec<_>>()),
-        "keeps the Shell: {after:?}"
-    );
+    assert_eq!(after, [""], "no default Shell to keep beside it: {after:?}");
     let (before, _) = how_to_lines("beta", None, false);
     assert!(before[1].contains("~/.config/scryned/settings.toml on Linux and macOS"), "{before:?}");
 }

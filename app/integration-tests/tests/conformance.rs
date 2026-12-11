@@ -88,7 +88,7 @@ impl Nodes {
         let settings = serde_json::json!({"listeners": [
             {"address": "127.0.0.1:0"},
             {"address": format!("127.0.0.1:{port}"), "certificateFile": chain, "keyFile": key},
-        ]});
+        ], "profileDetection": {"enabled": false}, "profiles": {"shell": {"name": "Shell", "kind": "shell"}}});
         std::fs::write(&world.paths.settings, scryned::settings::to_toml(&settings)).unwrap();
         let daemon = ChildDaemon::serve(&world);
         let url = format!("wss://127.0.0.1:{port}/rpc");

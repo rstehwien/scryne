@@ -470,30 +470,30 @@ Developer observations added to Phase 16: none.
 Goal: the daemon lists the catalog's agents and shells found on the login `PATH` as detected profiles, and `scry profiles` shows every profile.
 
 ### Tasks
-- [ ] New `scryned/src/catalog.rs`: the spec's 19 agents and 7 shells.
+- [x] New `scryned/src/catalog.rs`: the spec's 19 agents and 7 shells.
       Each entry has an ID (its command), any command it also needs
       (Cursor CLI's `cursor-agent`), a kind, `agent` and an icon. Its
       `resume*` and `restore` come from that CLI's own documentation,
       cited in a comment; an entry whose resume flags cannot be confirmed
       gets none.
-- [ ] New `scryned/src/detect.rs` looks up names on the captured login
+- [x] New `scryned/src/detect.rs` looks up names on the captured login
       environment's `PATH`, with `PATHEXT` on Windows, and never runs a
       program. The login shell (`$SHELL`, PowerShell on Windows) is listed
       once, with ID `shell`.
-- [ ] `settings.rs`: `profileDetection {enabled, exclude}`. The default
+- [x] `settings.rs`: `profileDetection {enabled, exclude}`. The default
       `shell` profile goes, so the defaults define no profiles.
-- [ ] `scryne-protocol` `rows.rs`: profile rows gain `origin` and `path`.
+- [x] `scryne-protocol` `rows.rs`: profile rows gain `origin` and `path`.
       A settings profile with a catalog ID replaces that entry whole, and
       the settings file is never written.
-- [ ] Detection runs at start once the environment is captured, on
+- [x] Detection runs at start once the environment is captured, on
       reload (Phase 03's hook), and on `profile.detect`, which returns
       `{added, removed}`.
-- [ ] `scry profiles` lists each profile's ID, name, kind, origin and
+- [x] `scry profiles` lists each profile's ID, name, kind, origin and
       resolved path.
-- [ ] Docs: the Launch profiles section; `scryned-protocol-next.md` loses
+- [x] Docs: the Launch profiles section; `scryned-protocol-next.md` loses
       Detected launch profiles.
 
-- [ ] A leftover `settings.jsonc` with no `settings.toml` sets the settings
+- [x] A leftover `settings.jsonc` with no `settings.toml` sets the settings
       `error` naming it (draft answer to `021-protocol-next-questions-04.md`
       question 4), with a test.
 
@@ -523,6 +523,120 @@ Goal: the daemon lists the catalog's agents and shells found on the login `PATH`
 
 ### Notes
 - The catalog ships with the daemon build; nothing downloads it.
+
+### Evidence
+
+Modules changed:
+- `scryne-protocol`: `rows.rs` (`ProfileOrigin`; `ProfileValue` gains
+  `origin` and nullable `path`), `methods.rs` (`Detected`; `profile.detect`
+  (query) in the method table), `fixtures/watch-rule.jsonl` (the profile
+  row's two new fields).
+- `scryned`: new `catalog.rs` (19 agents, 7 shells; each agent's resume
+  commands cite its own documentation, read 2026-12-11); new `detect.rs`
+  (`lookup` on the environment's `PATH`, absolute folders only, an execute
+  bit on Unix, `PATHEXT` on Windows; the login shell as `shell`, its catalog
+  name skipped; never runs a program); `settings.rs` (`profileDetection`
+  as `Detection`, no default profiles, `origin`/`path` refused in a settings
+  profile, the example shows `profileDetection`, `leftover`);
+  `workspace.rs` (settings rows, the last detection's rows and the listed
+  profiles behind the settings lock; `listed` applies overrides,
+  exclusions and `enabled`; `detect` commits through the journal and
+  returns `{added, removed}`; the settings view shows `profileDetection`);
+  `server/reload.rs` (`detect` after every applied reload or save, waiting
+  for the environment's capture; a missing file beside a `settings.jsonc`
+  sets the error); `server/dispatch.rs` (`profile.detect` off the async
+  threads); `daemon.rs` (detection at start once the environment is
+  captured; the leftover check).
+- `scry`: `main.rs`, `terminal.rs` (`scry profiles`: ID, name, kind,
+  origin, path or `-`); `tui/sessions.rs` (the how-to dialog loses its note
+  about the default Shell).
+- Test daemons keep detection off: `integration-tests` `world.rs`
+  (`SETTINGS`, written by `World::new`: detection off and the Shell profile
+  the defaults used to give), `daemons.rs` (`settings()`), `sandbox.rs`;
+  in-process daemons in `tests/cli.rs`, `lifecycle.rs`, `routes.rs`,
+  `tui.rs`, `editing.rs` take `settings()` in place of
+  `Settings::default()`; `conformance.rs`, `routes.rs`, `tui.rs`,
+  `editing.rs` settings add `profileDetection` (and the Shell profile where
+  the defaults gave it); `scryned/tests` `daemon.rs`, `availability.rs`,
+  `settings.rs` (`QUIET` after every file; a missing file runs with
+  detection off). `scripts/tui-sandbox.sh` and `.ps1` turn detection off.
+- Docs: `scryned-protocol.md` (settings keys `profiles` and
+  `profileDetection`, the TOML example, the `profile` row, detection and
+  listing rules in Launch profiles and sessions, `profile.detect` with an
+  exchange the golden test decodes, the settings view, the leftover
+  `settings.jsonc`); `scryned-protocol-next.md` loses Detected launch
+  profiles and its acceptance bullet.
+
+Tests added:
+- `scryned` `catalog::tests::the_spec_s_nineteen_agents_and_seven_shells`,
+  `every_entry_is_a_profile_a_restore_can_resume`;
+  `detect::tests::programs_are_found_by_name_in_path_order_and_never_in_relative_folders`,
+  `an_entry_that_needs_a_second_command_is_found_only_with_both`,
+  `a_file_without_an_execute_bit_is_not_a_program` (Unix),
+  `the_login_shell_is_listed_once_as_shell` (Unix),
+  `windows_finds_a_name_through_pathext` and `the_login_shell_is_powershell`
+  (Windows); `settings::tests::profile_detection_is_on_by_default_and_can_exclude_or_turn_off`,
+  `a_leftover_settings_jsonc_is_named_and_never_read`.
+- `scryned/tests/profiles.rs` (new):
+  `detection_is_by_command_and_cursor_cli_needs_both_commands`,
+  `a_settings_profile_is_listed_while_its_program_is_missing`,
+  `an_override_replaces_a_catalog_entry_whole`,
+  `an_excluded_id_is_not_listed_and_detection_can_be_turned_off`,
+  `profile_detect_reports_programs_added_and_removed`,
+  `the_login_shell_is_listed_as_shell_and_the_settings_file_is_unchanged`,
+  `windows_finds_cmd_and_exe_fixtures_through_pathext` (Windows).
+- `scryned/tests/settings.rs`
+  `a_leftover_settings_jsonc_is_reported_until_settings_toml_exists`.
+- `tests/cli.rs` `profiles_prints_each_profiles_origin_and_path`.
+
+Test count: 1111 before, 1127 after (`cargo test --workspace`, Linux; three
+more run on Windows only).
+
+Expected text changed, each because the behaviour changed:
+- `scryne-protocol` `every_method_has_a_class`: 73 methods to 74.
+- `settings::tests::defaults_and_refusals`: the defaults define no
+  profiles; `every_refusal_names_its_keys_line_and_column` gains the new
+  refusals.
+- `scry` `sessions/tests.rs`: the agent how-to dialog no longer says a
+  file starts with the default Shell.
+- `scryned/tests/settings.rs`: file text compared with detection off
+  appended (`quiet`).
+
+Checks: `cargo fmt --check` pass; `cargo clippy` (pedantic, `-D warnings`)
+pass; `cargo test --workspace` pass (1127); wasm32 `scryne-protocol` pass;
+wasm32 `scryne-client` pass; Windows clippy pass; Windows build pass;
+`cargo audit` pass (11 allowed warnings); `cargo deny check licenses` pass.
+`shellcheck` passes on `tui-sandbox.sh`; `tui-sandbox.ps1` was not parsed
+locally (no PowerShell here).
+
+Drafts used: questions 04, 4 (a `settings.jsonc` with no `settings.toml`:
+the defaults, and `error` "…settings.jsonc is no longer read; move its
+settings to settings.toml" at line 1, column 1, until a `settings.toml`
+is written; nothing converted).
+
+Deviations:
+- Resume commands come from each CLI's own documentation, not `--help`.
+  Claude Code, Copilot CLI and pi document starting a conversation with a
+  chosen ID, so their launch command passes `{agent_session}` and `resume`
+  resumes it; the others continue the latest. Cursor CLI's pages now
+  redirect to another product's, Amp, DeepSeek Harness and Cline document
+  resuming only by an ID a launch cannot choose: those four have none.
+- A detected agent is typed into the login shell by its catalog command;
+  a detected shell's `shell` is the program found.
+- On Unix the login shell is the captured environment's `SHELL`, else the
+  daemon's own, so a daemon whose login shell sets none still lists
+  `shell`.
+- `profile.detect`'s `added`/`removed` name detected rows that became
+  listed or stopped being listed.
+- Detection's exclusions and overrides apply at once on reload; the new
+  lookups follow when the environment is captured.
+- Test daemons need the Shell profile the defaults used to give, so
+  `World` writes `SETTINGS` and in-process daemons take `settings()`.
+- The sandbox scripts turn detection off, so a manual sandbox lists only
+  its own profiles, as the tests' sandbox does.
+- Left for Phase 14: `docs/scryned-design.html`'s default profile text.
+
+Developer observations added to Phase 16: none.
 
 ## Phase 05 - Git program
 

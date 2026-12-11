@@ -1,4 +1,5 @@
-//! `scry ls`, `new`, `attach`, `resume`, `rename`, `end` and `remove`.
+//! `scry ls`, `profiles`, `new`, `attach`, `resume`, `rename`, `end` and
+//! `remove`.
 //! `attach` puts the local terminal in raw mode, draws the daemon's
 //! canonical screen from a verified checkpoint and the updates after it,
 //! and sends keystrokes as input; `Ctrl+]` detaches.
@@ -15,7 +16,7 @@ use scryne_protocol::frame::Frame;
 use scryne_protocol::methods::Attachment;
 use scryne_protocol::rpc::{ErrorKind, RpcError};
 use scryne_protocol::screen::{Color, RowData, Run, Screen, flags};
-use scryne_protocol::types::{Id, Row, U64};
+use scryne_protocol::types::{Id, Page, Row, U64};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
@@ -59,6 +60,37 @@ pub async fn ls(context: &Context) -> Result<()> {
     for row in rows {
         println!("{}", session_line(row));
     }
+    Ok(())
+}
+
+/// One line per launch profile: ID, name, kind, origin, and the program a
+/// detected one resolved to (`-` for a settings profile).
+fn profile_line(row: &Row) -> String {
+    let path = row.value.get("path").and_then(Value::as_str).unwrap_or("-");
+    let (name, kind, origin) = (text(row, "name"), text(row, "kind"), text(row, "origin"));
+    format!("{}\t{name}\t{kind}\t{origin}\t{path}", row.id.as_str())
+}
+
+/// `scry profiles`: every launch profile, settings ones first, as
+/// `profile.list` gives them.
+pub async fn profiles(context: &Context) -> Result<()> {
+    let mut connected = connect_to(context).await?;
+    let mut cursor: Option<Id> = None;
+    loop {
+        let params = match &cursor {
+            None => json!({}),
+            Some(cursor) => json!({"cursor": cursor}),
+        };
+        let page: Page<Row> = connected.query("profile.list", params).await?;
+        for row in &page.items {
+            println!("{}", profile_line(row));
+        }
+        match page.next_cursor {
+            None => break,
+            next => cursor = next,
+        }
+    }
+    connected.session.close().await;
     Ok(())
 }
 

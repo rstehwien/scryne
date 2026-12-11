@@ -138,6 +138,10 @@ function Write-Settings([string]$Name, [string]$Address) {
     $agent = "'" + (Join-Path $Dir 'fixtures\fixture-agent.ps1') + "'"
     $text = @"
 # Written by scripts/tui-sandbox.ps1 for the $Name sandbox workspace.
+# Only the sandbox's own launch profiles: no agent or shell detected on
+# this machine's PATH, so a run lists what the tests' sandbox lists.
+profileDetection.enabled = false
+
 [[listeners]]
 address = "$Address"
 

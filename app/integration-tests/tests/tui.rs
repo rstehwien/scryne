@@ -19,7 +19,7 @@ use scry::tui::summary;
 use scryne_integration_tests::inprocess::{
     config, drive, drive_with, first_field, perform, perform_with, project, screen, until,
 };
-use scryne_integration_tests::{Key, Sandbox, Shot, World, git, serve};
+use scryne_integration_tests::{Key, Sandbox, Shot, World, git, serve, settings};
 use scryne_protocol::screen::{Color, Mouse, MouseEncoding, ScreenName, flags};
 use scryne_protocol::types::Id;
 use scryned::settings::{Settings, to_toml};
@@ -36,8 +36,8 @@ fn nav_line(shown: &str, needle: &str) -> String {
 fn two_workspaces_connect_and_a_stopped_daemon_goes_stale_alone_then_reconnects() {
     let alpha = World::new();
     let beta = World::new();
-    let _alpha_daemon = serve(&alpha, Settings::default());
-    let first_beta = serve(&beta, Settings::default());
+    let _alpha_daemon = serve(&alpha, settings());
+    let first_beta = serve(&beta, settings());
     let (alpha_secret, beta_secret) = (alpha.mint(), beta.mint());
 
     // A repository with a file staged and changed again, and an untracked one.
@@ -61,7 +61,8 @@ fn two_workspaces_connect_and_a_stopped_daemon_goes_stale_alone_then_reconnects(
     let descriptor = beta.descriptor();
     let address = descriptor.url.trim_start_matches("wss://").trim_end_matches("/rpc").to_string();
     drop(first_beta);
-    let fixed = Settings::parse(&to_toml(&serde_json::json!({"listeners": [{"address": address}]}))).unwrap();
+    let fixed = serde_json::json!({"listeners": [{"address": address}], "profileDetection": {"enabled": false}, "profiles": {"shell": {"name": "Shell", "kind": "shell"}}});
+    let fixed = Settings::parse(&to_toml(&fixed)).unwrap();
     let beta_daemon = serve(&beta, fixed.clone());
 
     let alpha_workspace = alpha.descriptor().workspace_id;
@@ -136,7 +137,7 @@ fn two_workspaces_connect_and_a_stopped_daemon_goes_stale_alone_then_reconnects(
 fn a_refused_token_and_a_missing_daemon_are_told_apart() {
     let alpha = World::new();
     let gone = World::new();
-    let daemon = serve(&alpha, Settings::default());
+    let daemon = serve(&alpha, settings());
     let descriptor = alpha.descriptor();
     let dialers = vec![
         Dialer {
@@ -198,7 +199,7 @@ fn closing_a_live_session_view_or_switching_layouts_leaves_the_session_running()
     use scry::tui::panels::Resource;
 
     let alpha = World::new();
-    let _daemon = serve(&alpha, Settings::default());
+    let _daemon = serve(&alpha, settings());
     let secret = alpha.mint();
     let work = alpha.root.join("work");
     std::fs::create_dir_all(&work).unwrap();
@@ -360,8 +361,10 @@ mod terminals {
         let work = std::fs::canonicalize(&work).unwrap();
         let agent = alpha.root.join("fixture-agent.sh");
         std::fs::write(&agent, include_str!("../fixtures/fixture-agent.sh")).unwrap();
-        let settings = Settings::parse(&to_toml(&serde_json::json!({"profiles": {"fixture-agent": {
-            "name": "Fixture agent", "kind": "program", "program": ["/bin/sh", agent], "agent": true}}})))
+        let settings = Settings::parse(&to_toml(
+            &serde_json::json!({"profileDetection": {"enabled": false}, "profiles": {"fixture-agent": {
+            "name": "Fixture agent", "kind": "program", "program": ["/bin/sh", agent], "agent": true}}}),
+        ))
         .unwrap();
         let _daemon = serve(&alpha, settings);
         let secret = alpha.mint();
@@ -512,7 +515,7 @@ fn a_rewritten_file_refreshes_its_document_without_taking_focus() {
     use scry::tui::panels::{ProjectRef, Resource};
 
     let alpha = World::new();
-    let _daemon = serve(&alpha, Settings::default());
+    let _daemon = serve(&alpha, settings());
     let secret = alpha.mint();
     let repo = alpha.root.join("atlas");
     std::fs::create_dir_all(repo.join("images")).unwrap();
@@ -623,7 +626,7 @@ fn saves_check_the_revision_and_unknown_outcomes_resolve_after_a_daemon_restart(
     }
 
     let alpha = World::new();
-    let mut daemon = Some(serve(&alpha, Settings::default()));
+    let mut daemon = Some(serve(&alpha, settings()));
     let secret = alpha.mint();
     let repo = alpha.root.join("atlas");
     std::fs::create_dir_all(&repo).unwrap();
@@ -740,7 +743,7 @@ fn saves_check_the_revision_and_unknown_outcomes_resolve_after_a_daemon_restart(
         // link too. Save itself reads the document again from the new
         // daemon before it goes, since a revision belongs to the daemon
         // that minted it.
-        daemon = Some(serve(&alpha, Settings::default()));
+        daemon = Some(serve(&alpha, settings()));
         commands[0].send(LinkCommand::Reconnect).unwrap();
         let mut earlier = false;
         drive(&mut app, &mut updates, &commands, "the lookups", |app| {
@@ -785,7 +788,7 @@ fn a_save_pressed_before_a_restarted_daemons_read_saves_an_unchanged_file_and_co
     }
 
     let alpha = World::new();
-    let mut daemon = Some(serve(&alpha, Settings::default()));
+    let mut daemon = Some(serve(&alpha, settings()));
     let secret = alpha.mint();
     let repo = alpha.root.join("atlas");
     std::fs::create_dir_all(&repo).unwrap();
@@ -841,7 +844,7 @@ fn a_save_pressed_before_a_restarted_daemons_read_saves_an_unchanged_file_and_co
             if let Some(text) = change {
                 std::fs::write(&readme, text).unwrap();
             }
-            daemon = Some(serve(&alpha, Settings::default()));
+            daemon = Some(serve(&alpha, settings()));
             commands[0].send(LinkCommand::Reconnect).unwrap();
             until(app, &mut updates, "the reconnect", |app| app.workspaces()[0].live()).await;
             assert!(app.docs()[&key].reading.is_none(), "not read again yet");
@@ -907,7 +910,7 @@ fn unchanged_files_open_from_files_and_find_file_and_new_file_here_creates_once(
     }
 
     let alpha = World::new();
-    let _daemon = serve(&alpha, Settings::default());
+    let _daemon = serve(&alpha, settings());
     let secret = alpha.mint();
     let repo = alpha.root.join("atlas");
     std::fs::create_dir_all(repo.join("notes")).unwrap();
@@ -1135,8 +1138,8 @@ fn file_commands_run_against_two_daemons_and_open_documents_follow() {
 
     let alpha = World::new();
     let beta = World::new();
-    let _alpha_daemon = serve(&alpha, Settings::default());
-    let _beta_daemon = serve(&beta, Settings::default());
+    let _alpha_daemon = serve(&alpha, settings());
+    let _beta_daemon = serve(&beta, settings());
     let (alpha_secret, beta_secret) = (alpha.mint(), beta.mint());
     let repo = alpha.root.join("atlas");
     std::fs::create_dir_all(repo.join("notes")).unwrap();
@@ -1779,7 +1782,8 @@ fn a_stopped_workspace_goes_stale_alone_and_ctrl_k_p_r_reconnects_it() {
     assert!(nav_row(&shot, "▸ ◇ atlas").ends_with("± 3"), "alpha stays live:\n{}", shot.text());
 
     // Beta again, on the port its profile names.
-    let settings = to_toml(&serde_json::json!({"listeners": [{"address": address}],
+    let settings =
+        to_toml(&serde_json::json!({"listeners": [{"address": address}], "profileDetection": {"enabled": false},
         "profiles": {"shell": {"name": "Shell", "kind": "shell"}}}));
     std::fs::write(&sandbox.beta.paths.settings, settings).unwrap();
     sandbox.daemons.push(scryne_integration_tests::ChildDaemon::serve(&sandbox.beta));

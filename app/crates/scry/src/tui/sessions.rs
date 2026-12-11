@@ -468,16 +468,8 @@ fn how_to_lines(workspace: &str, platform: Option<&str>, agent: bool) -> (Vec<St
         ),
         String::new(),
     ];
-    let mut after = vec![String::new()];
-    if agent {
-        after.push(
-            "A file with no profiles yet starts with only the default Shell; add it beside the new table to \
-             keep it:"
-                .to_string(),
-        );
-        after.extend(example_profile(false).lines().map(String::from));
-    }
-    (before, after)
+    // The daemon's defaults define no profiles, so a new table replaces none.
+    (before, vec![String::new()])
 }
 
 impl App {

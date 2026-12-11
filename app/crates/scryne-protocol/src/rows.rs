@@ -88,6 +88,15 @@ pub enum ProfileKind {
     Agent,
 }
 
+/// Where a launch profile comes from: the daemon's settings file, or the
+/// daemon's catalog of agents and shells found on the login `PATH`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ProfileOrigin {
+    Settings,
+    Detected,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Restore {
@@ -129,6 +138,11 @@ pub struct ProfileValue {
     #[serde(deserialize_with = "nullable")]
     pub area: Option<String>,
     pub shift_enter: bool,
+    pub origin: ProfileOrigin,
+    /// The program a detected profile resolved to; null for a settings
+    /// profile.
+    #[serde(deserialize_with = "nullable")]
+    pub path: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]

@@ -27,9 +27,11 @@ pub struct Sandbox {
     pub host: World,
 }
 
-/// A daemon's settings: a loopback listener and one Shell launch profile.
+/// A daemon's settings: a loopback listener and one Shell launch profile,
+/// profile detection off.
 fn settings() -> String {
-    to_toml(&serde_json::json!({"profiles": {"shell": {"name": "Shell", "kind": "shell", "icon": "shell"}}}))
+    to_toml(&serde_json::json!({"profileDetection": {"enabled": false},
+        "profiles": {"shell": {"name": "Shell", "kind": "shell", "icon": "shell"}}}))
 }
 
 impl Sandbox {
@@ -361,7 +363,7 @@ fn with_agent(world: &World, profiles: Profiles) -> String {
         }
         Profiles::Shell | Profiles::Agent | Profiles::AgentInBeta => {}
     }
-    to_toml(&serde_json::json!({"profiles": listed}))
+    to_toml(&serde_json::json!({"profileDetection": {"enabled": false}, "profiles": listed}))
 }
 
 /// Registers `dir` as a root on the profile's daemon and makes a project of

@@ -54,38 +54,6 @@ The current operation deadline and deduplication rules apply to resize. Resize
 responses return the newly observed control alongside size. Passive viewers use
 the canonical dimensions, background padding and viewport scrolling.
 
-## Detected launch profiles
-
-The daemon carries a catalog of known agents and shells. Each entry has an ID,
-the program names to look for on each platform, `kind`, `agent`, an `icon` glyph
-name and the `resume*` and `restore` values for that agent. Examples are
-`claude`, `codex`, `agy`, `aider` and `opencode`; `bash`, `zsh`, `fish`, `nu`,
-`pwsh`, `powershell` and `cmd`. The catalog ships with the daemon build.
-
-At start, on settings reload and on `profile.detect`, the daemon looks up each
-catalog program with the same login-shell lookup `profile.probe` uses. Lookup is
-by name; detection never runs a program. An entry may also require a second
-program, as Cursor CLI's `agent` requires `cursor-agent`. Each entry found
-becomes a `profile` row with `origin: "detected"`; settings profiles have
-`origin: "settings"` and are listed whether or not their program is found. A
-settings profile with a catalog entry's ID replaces that entry whole; fields
-are never merged. Detection never writes the settings file. The `profile` row
-gains `origin: "settings"|"detected"` and `path: string|null`, the program a
-detected profile resolved to, and its revision changes when detection changes it.
-
-| Method | Parameters | Result and semantics |
-| --- | --- | --- |
-| `profile.detect` | `{}` | `{added: [Id], removed: [Id]}`; reruns detection now; rows update through the journal |
-
-| Settings key | Value |
-| --- | --- |
-| `profileDetection` | `{enabled?: boolean, exclude?: [Id]}`; default enabled with no exclusions; excluded IDs produce no detected row |
-
-Clients offer a detected profile's full settings entry as copyable TOML, with its
-resolved path, so a user can pin or edit it in the settings file. A wrong
-detection is corrected there: `profileDetection.exclude` removes it, and a
-settings profile with its ID replaces it.
-
 ## Git program
 
 | Settings key | Value |
@@ -128,8 +96,6 @@ the request with `allowExecutable: true`. `show` never executes the item.
 - Old-generation requests after takeover cannot resize the terminal.
 - A duplicate resize operation returns its stored outcome without renewing a lease.
 - An idle client receiving a server-size update never resizes it back.
-- Detection adds a row for each catalog program found, a settings profile with
-  the same ID replaces it, and the settings file is unchanged.
 - With `git.path` unset and Git only on the login `PATH`, Git reads succeed and
   `daemon.settings` reports that path and version.
 - `host.open` on an executable without `allowExecutable` opens nothing; without

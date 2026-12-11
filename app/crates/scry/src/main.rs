@@ -157,6 +157,9 @@ enum Command {
     },
     /// Terminal sessions: ID, revision, state, control, name, project.
     Ls,
+    /// Launch profiles: ID, name, kind, origin (`settings` or `detected`)
+    /// and the program a detected one resolved to.
+    Profiles,
     /// Start a terminal session in a registered root and print its ID.
     New {
         /// The project the session belongs to.
@@ -720,6 +723,7 @@ async fn dispatch(cli: Cli) -> run::Result<()> {
             repos::text(&context, &search, &within.scope()).await
         }
         Command::Ls => terminal::ls(&context).await,
+        Command::Profiles => terminal::profiles(&context).await,
         Command::New { project, profile, cwd, label, argv } => {
             let new = New {
                 project: project.as_deref(),

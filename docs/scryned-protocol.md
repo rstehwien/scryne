@@ -195,7 +195,8 @@ list of objects an array of tables, so each launch profile is a
 | `allowedOrigins` | `[string]`, exact `scheme://host[:port]` browser origins; default none |
 | `limits` | Table of limit-table keys to values; absent keys keep their defaults |
 | `discovery` | `{depth?: Count, directories?: Count, ms?: Count, excludes?: [string]}` |
-| `profiles` | Table of profile ID to the `profile` row value without presentation defaults; order is the file's; default one profile, `shell`, named `Shell` of kind `shell` |
+| `profiles` | Table of profile ID to the `profile` row value without presentation defaults, `origin` or `path` (the daemon sets those); order is the file's; default none. A profile with a catalog entry's ID replaces that [detected profile](#launch-profiles-and-sessions) whole |
+| `profileDetection` | `{enabled?: boolean, exclude?: [Id]}`; default enabled with no exclusions; an excluded ID produces no detected profile |
 | `env` | Table of variable name to value, applied to the captured login environment, in the file's order |
 | `scrubEnv` | `[string]`, variables removed from it; default `["CLAUDECODE"]` |
 
@@ -218,6 +219,10 @@ sessions = 64
 [discovery]
 depth = 3
 excludes = ["node_modules"]
+
+# Goose found on PATH is not an agent here.
+[profileDetection]
+exclude = ["goose"]
 
 [profiles.shell]
 name = "Shell"
@@ -675,7 +680,7 @@ settings reported through `daemon.settings`, not client behavior.
 | --- | --- |
 | `project` | `{name: string, items: [{kind: "root", rootId: Id} \| {kind: "file", file: FileRef}], meta: Meta, createdAt: Time}`; item order is significant; roots may belong to several projects; the daemon never deletes a project implicitly |
 | `root` | `{displayPath: string, platform: "unix"\|"windows", caseSensitive: boolean, exists: boolean, repositoryId: Id\|null}`; a registered native directory; `exists` false keeps the row with its projects visibly stale |
-| `profile` | `{name: string, kind: "shell"\|"command"\|"program"\|"agent", command: string\|null, program: [string]\|null, shell: string\|null, agent: boolean, resume: string\|null, resumeFallback: string\|null, resumePick: string\|null, resumeLatest: string\|null, restore: "ask"\|"shell"\|"resume"\|"restart", monitor: boolean, watch: [WatchRule], icon: string\|null, label: string\|null, color: string\|null, area: string\|null, shiftEnter: boolean}`; read from daemon settings; revision changes on settings reload; presentation fields ride along and clients may override them locally |
+| `profile` | `{name: string, kind: "shell"\|"command"\|"program"\|"agent", command: string\|null, program: [string]\|null, shell: string\|null, agent: boolean, resume: string\|null, resumeFallback: string\|null, resumePick: string\|null, resumeLatest: string\|null, restore: "ask"\|"shell"\|"resume"\|"restart", monitor: boolean, watch: [WatchRule], icon: string\|null, label: string\|null, color: string\|null, area: string\|null, shiftEnter: boolean, origin: "settings"\|"detected", path: string\|null}`; read from daemon settings, or detected; `path` is the program a detected profile resolved to, null for a settings profile; the revision changes when a reload or detection changes the value; presentation fields ride along and clients may override them locally |
 | `session` | `{projectId: Id\|null, profileId: Id\|null, argv: [string], cwd: Location, liveCwd: Location\|null, label: string\|null, title: string\|null, agentConversationId: string\|null, meta: Meta, state: "starting"\|"running"\|"ending"\|"exited"\|"lost", size: Size, control: Control, exit: object\|null, history: "available"\|"unavailable", startedAt: Time}`; `label` is the pinned user title, `title` the last reported one, `liveCwd` the directory of the last OSC 7 report naming this host, as a location under the closest root, and null while that directory is outside every root; a report naming another host is not this machine's directory and leaves the value as it was, so a client acting "here" acts on the last local directory |
 | `attention` | `{sessionId: Id, status: "unknown"\|"working"\|"needsPermission"\|"needsInput"\|"needsAuth"\|"done"\|"error"\|"idle"\|"exited", source: "shell"\|"report"\|"inferred"\|"pattern"\|"bell"\|"command"\|"typing"\|"exit"\|"manual", unread: boolean, isAgent: boolean, app: string\|null, message: string\|null, since: Time, exit: object\|null}`; one row per session, persisted with its read/dismissed state across daemon restart |
 | `repository` | `{rootId: Id, location: Location, head: string\|null, detached: boolean, upstream: string\|null, ahead: Count\|null, behind: Count\|null, localOnly: boolean, operation: "none"\|"merge"\|"rebase"\|"cherryPick"\|"revert"\|"bisect"\|"conflict", counts: {staged: Count, unstaged: Count, untracked: Count, conflicts: Count}, truncated: boolean, observedAt: Time, slow: boolean}` |
@@ -735,10 +740,45 @@ uses the result for every launch together with `TERM`, `COLORTERM`,
 daemon therefore still gives agents `PATH`, `SSH_AUTH_SOCK` and locale.
 `~` and `$VAR` in profiles expand in that environment, never the client's.
 
+The daemon carries a catalog of known agents and shells, built in; nothing
+downloads it. At start once the launch environment is captured, on every
+applied settings reload and on `profile.detect`, it looks each catalog
+command up by name on that environment's `PATH` (with `PATHEXT` on
+Windows), never running a program, and lists each one found as a `profile`
+row with `origin: "detected"` and `path` the program found. An entry's ID
+is its command; Cursor CLI's `agent` is detected only when `cursor-agent`
+is found too. The catalog's agents are Claude Code (`claude`), Codex
+(`codex`), Antigravity CLI (`agy`), GitHub Copilot CLI (`copilot`), Cursor
+CLI (`agent`), Amp (`amp`), Factory Droid (`droid`), DeepSeek Harness
+(`dsh`), Qwen Code (`qwen`), Kimi Code CLI (`kimi`), AWS Kiro CLI
+(`kiro-cli`), Kilo CLI (`kilo`), Cline CLI (`cline`), OpenCode
+(`opencode`), Crush (`crush`), Goose (`goose`), Hermes Agent (`hermes`),
+pi (`pi`) and Aider (`aider`); each carries the `resume*` and `restore`
+values its CLI documents, or none. Its shells are `bash`, `zsh`, `fish`,
+`nu`, `pwsh`, `powershell` and `cmd`. The login shell (the environment's
+`SHELL` on Unix, else the daemon's; PowerShell on Windows) is listed once,
+with ID `shell`, and not again under its catalog name.
+
+`profile.list` gives the settings file's profiles in its order, then the
+detected ones. A settings profile is listed whether or not its program is
+found; one with a detected profile's ID replaces it whole, its fields never
+merged. `profileDetection.exclude` removes a detected profile and
+`profileDetection.enabled = false` removes them all. Detection never writes
+the settings file; a wrong detection is corrected there. An agent the
+catalog lacks is added as a settings profile marked as an agent. Until the
+login environment is captured, `profile.list` holds only settings profiles;
+detected rows follow through the journal.
+
+```json
+{"jsonrpc":"2.0","id":"p1","method":"profile.detect","params":{}}
+{"jsonrpc":"2.0","method":"event.state","params":{"subscriptionId":"sub1","sequence":"51","changes":[{"action":"put","kind":"profile","id":"codex","row":{"kind":"profile","id":"codex","revision":"rv1c0d","value":{"name":"Codex","kind":"agent","command":"codex","program":null,"shell":null,"agent":true,"resume":null,"resumeFallback":"codex resume --last","resumePick":"codex resume","resumeLatest":"codex resume --last","restore":"resume","monitor":false,"watch":[],"icon":"agent","label":null,"color":null,"area":null,"shiftEnter":false,"origin":"detected","path":"/home/me/.local/bin/codex"}}}]}}
+{"jsonrpc":"2.0","id":"p1","result":{"added":["codex"],"removed":[]}}
+```
 | Method | Params | Result / effect |
 | --- | --- | --- |
 | `profile.list` (V) | Page fields | `profile` rows |
 | `profile.probe` | `{}` | `{available: [string]}`; runs the daemon-environment login-shell `command -v` probe for each profile's program |
+| `profile.detect` | `{}` | `{added: [Id], removed: [Id]}`; detects again now, waiting for the launch environment's capture; the detected profiles that appeared and went; rows update through the journal first |
 | `terminal.create` (V) | Mutation fields; `projectId: Id\|null, cwd: Location, size: Size, meta: Meta`, exactly one of `profileId: Id` or `argv: [string]`; optional `env: object` (additions), `command: string\|null`, `watch: [WatchRule]`, `monitor: boolean`, `label: string\|null` | `{sessionId: Id}` after successful process launch; accepted/running while launching; failed/unknown if spawn cannot be proved; deduplicates by operation ID |
 | `terminal.resume` | Mutation fields; `sessionId` (exited or lost), `mode: "resume"\|"restart"\|"shell"\|"auto"`, `projectId?: Id` | `{sessionId: Id}` of a new session; `auto` applies the profile's `restore`/`resume*` rules with the recorded `agentConversationId`; result details say which command line was typed; never reuses the old session ID |
 | `terminal.rename` (V) | Mutation fields; `sessionId, expectedRevision, label: string\|null` | `{row: Row}`; null restores the automatic label |
@@ -861,11 +901,13 @@ changed) and listener certificate files. A change to `listeners`,
 effective settings keep the running values and `pendingRestart` names the key.
 An invalid file leaves every running setting in place and is reported as
 `error`. Either way `event.settingsChanged` follows, so clients read the new
-state. A missing file is the defaults.
+state. A missing file is the defaults; a `settings.jsonc` left beside a
+missing `settings.toml` is never read, and `error` names it at line 1,
+column 1 until a `settings.toml` is written.
 
 | Method | Params | Result / effect |
 | --- | --- | --- |
-| `daemon.settings` (V) | `{}` | `{settings: object, revision: Revision, error: SettingsError\|null, pendingRestart: [string]}`; effective daemon settings (listeners, origins, limits, discovery, profiles, launch environment names) with secrets omitted; `error` is the last reload's refusal, cleared by a valid file; `pendingRestart` lists the settings keys whose file value waits for the next start; the revision changes with any of them |
+| `daemon.settings` (V) | `{}` | `{settings: object, revision: Revision, error: SettingsError\|null, pendingRestart: [string]}`; effective daemon settings (listeners, origins, limits, discovery, profiles, profile detection, launch environment names) with secrets omitted; `error` is the last reload's refusal, cleared by a valid file; `pendingRestart` lists the settings keys whose file value waits for the next start; the revision changes with any of them |
 | `daemon.settingsFile` (V) | `{}` | `{path: string, text: string, revision: Revision\|null}`; the file's native path on the daemon's host, its text and a revision that is the digest of its bytes; when the file is missing, `text` is a commented example of every key, which as given means the defaults, and `revision` is null |
 | `daemon.saveSettings` (V) | Mutation fields; `text: string, expectedRevision: Revision\|null` | `{revision: Revision}`; null writes only if the file is absent; a stale revision returns `conflict` with the current revision (null when the file is missing); the text is parsed and validated before admission, and invalid text returns -32602 with `data.details` a `SettingsError`; neither failure changes the file or the running settings; valid text is written atomically (a staged file renamed over the file, or over the file a link names), applied as a reload is, and followed by `event.settingsChanged`; deduplicates by operation ID |
 | `daemon.environment` | `{}` | `{variables: [string]}`; names only, so a client can show what agents inherit without revealing values |
@@ -886,7 +928,7 @@ through these methods.
 {"jsonrpc":"2.0","id":"d3","result":{"operation":{"operationId":"opS2","method":"daemon.saveSettings","state":"succeeded","disposition":"committed","acceptedAt":"2026-12-11T10:00:00.000Z","retainUntil":"2026-12-12T10:00:00.000Z","value":{"revision":"sf9e02"}}}}
 {"jsonrpc":"2.0","method":"event.settingsChanged","params":{"revision":"rv41d7"}}
 {"jsonrpc":"2.0","id":"d4","method":"daemon.settings","params":{}}
-{"jsonrpc":"2.0","id":"d4","result":{"settings":{"listeners":[{"address":"127.0.0.1:0"}],"allowedOrigins":[],"limits":{"sessions":64},"discovery":{},"profiles":{},"env":[],"scrubEnv":["CLAUDECODE"]},"revision":"rv41d7","error":null,"pendingRestart":["limits"]}}
+{"jsonrpc":"2.0","id":"d4","result":{"settings":{"listeners":[{"address":"127.0.0.1:0"}],"allowedOrigins":[],"limits":{"sessions":64},"discovery":{},"profiles":{},"profileDetection":{"enabled":true,"exclude":[]},"env":[],"scrubEnv":["CLAUDECODE"]},"revision":"rv41d7","error":null,"pendingRestart":["limits"]}}
 ```
 
 The daemon applied the save, but a changed limit waits for the next start: the

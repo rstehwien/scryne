@@ -127,6 +127,10 @@ write_settings() {
     local address=$2
     cat >"$dir/$1/settings.toml" <<EOF
 # Written by scripts/tui-sandbox.sh for the $1 sandbox workspace.
+# Only the sandbox's own launch profiles: no agent or shell detected on
+# this machine's PATH, so a run lists what the tests' sandbox lists.
+profileDetection.enabled = false
+
 [[listeners]]
 address = "$address"
 

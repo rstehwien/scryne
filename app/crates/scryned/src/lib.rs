@@ -2,8 +2,10 @@
 //! sessions, files and shared state.
 
 pub mod attention;
+pub mod catalog;
 pub mod credentials;
 pub mod daemon;
+pub mod detect;
 pub mod environment;
 pub mod files;
 pub mod git;

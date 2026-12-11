@@ -178,13 +178,14 @@ pub async fn start(paths: &Paths, settings: Settings, clock: Clock) -> io::Resul
         crate::workspace::Workspace::open(workspace_id.clone(), &paths.state, &settings)?,
         server::Adapters { spawner: Arc::new(platform::NativeTerminals), disk, version },
     );
-    {
-        // Once per start, off the async threads: a login shell may be slow.
-        let shared = Arc::clone(&shared);
-        tokio::task::spawn_blocking(move || {
-            shared.workspace.environment();
-        });
+    // A settings.jsonc left beside a missing settings.toml is named.
+    if let Some(error) = crate::settings::leftover(&paths.settings) {
+        crate::log!("{}", error.message);
+        shared.workspace.refuse(error);
     }
+    // Once the environment is captured, once per start: detection waits
+    // for the login shell off the async threads.
+    server::reload::detect(&shared);
     let mut names = vec!["localhost".to_string(), "127.0.0.1".to_string(), "::1".to_string()];
     names.extend(settings.listeners.iter().map(|listener| host(&listener.address)));
     names.sort();

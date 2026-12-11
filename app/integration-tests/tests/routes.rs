@@ -96,7 +96,7 @@ fn session_flow(world: &World, name: &str, dir: &str, cut: &dyn Fn(u32)) {
 #[test]
 fn the_local_route_survives_losing_its_connection() {
     let world = World::new();
-    let daemon = serve(&world, Settings::default());
+    let daemon = serve(&world, scryne_integration_tests::settings());
     let secret = world.mint();
     let login = world.scry(&["login"], &format!("{secret}\n"));
     assert_eq!(code(&login), 0, "{}", err(&login));
@@ -145,7 +145,7 @@ fn private_wss_trusts_a_local_ca_or_a_provisioned_pin() {
     let settings = Settings::parse(&to_toml(&serde_json::json!({"listeners": [
         {"address": "127.0.0.1:0"},
         {"address": "127.0.0.1:0", "certificateFile": issued.chain, "keyFile": issued.key},
-    ]})))
+    ], "profileDetection": {"enabled": false}, "profiles": {"shell": {"name": "Shell", "kind": "shell"}}})))
     .unwrap();
     let daemon = serve(&world, settings);
     let private = daemon.addresses[1];

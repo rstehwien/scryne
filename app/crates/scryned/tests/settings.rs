@@ -1,8 +1,10 @@
 //! The settings file at run time: a change on disk applied within five
 //! seconds, or refused with its line and column while the running settings
 //! stay; keys that wait for the next start; `daemon.settingsFile` and
-//! `daemon.saveSettings`; listener certificates read again. Every daemon
-//! here starts in a temporary folder from its own `settings.toml`.
+//! `daemon.saveSettings`; listener certificates read again; a leftover
+//! `settings.jsonc` named. Every daemon here starts in a temporary folder
+//! from its own `settings.toml`, with profile detection off, so no program
+//! of the developer's is ever listed.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -42,15 +44,29 @@ impl Drop for Daemon {
     }
 }
 
-/// Writes `text` as an editor that saves atomically does.
+/// Turns profile detection off, after any settings text.
+const QUIET: &str = "\n[profileDetection]\nenabled = false\n";
+
+/// `text` with profile detection off.
+fn quiet(text: &str) -> String {
+    format!("{text}{QUIET}")
+}
+
+/// Writes `text`, detection off, as an editor that saves atomically does.
 fn put(path: &Path, text: &str) {
     let staged = path.with_extension("staged");
-    std::fs::write(&staged, text).unwrap();
+    std::fs::write(&staged, quiet(text)).unwrap();
     std::fs::rename(&staged, path).unwrap();
 }
 
-/// A daemon started from `text` as its `settings.toml`, or with no file.
+/// A daemon started from `text` as its `settings.toml`, detection off; or
+/// with no file, running with detection off.
 async fn start(text: Option<&str>) -> Daemon {
+    start_beside(text, None).await
+}
+
+/// [`start`], with `old` as a `settings.jsonc` beside the settings file.
+async fn start_beside(text: Option<&str>, old: Option<&str>) -> Daemon {
     let n = DIRS.fetch_add(1, Ordering::SeqCst);
     let dir = std::env::temp_dir().join(format!("scryned-settings-{}-{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -66,11 +82,17 @@ async fn start(text: Option<&str>) -> Daemon {
     if let Some(text) = text {
         put(&paths.settings, text);
     }
+    if let Some(old) = old {
+        std::fs::write(paths.settings.with_file_name("settings.jsonc"), old).unwrap();
+    }
     platform::private_dir(&paths.state).unwrap();
     let mut store = Store::open(&paths.state, 64).unwrap();
     let now = Time::from_unix_millis(ops::system_clock()());
     let secret = store.issue(new_id(), "test", CredentialSource::Cli, now, server::random32()).unwrap();
-    let running = daemon::start_from_file(&paths, ops::system_clock()).await.unwrap();
+    let running = match text {
+        Some(_) => daemon::start_from_file(&paths, ops::system_clock()).await.unwrap(),
+        None => daemon::start(&paths, Settings::parse(QUIET).unwrap(), ops::system_clock()).await.unwrap(),
+    };
     Daemon { running, secret, paths, dir }
 }
 
@@ -302,7 +324,7 @@ async fn saving_refuses_invalid_text_and_a_stale_revision_and_applies_valid_text
     let daemon = start(Some(PROFILES)).await;
     let mut client = connect(&daemon).await;
     let file = client.result("daemon.settingsFile", json!({})).await;
-    assert_eq!(file["text"], PROFILES);
+    assert_eq!(file["text"], quiet(PROFILES));
     let revision = file["revision"].clone();
     assert!(revision.is_string());
 
@@ -315,10 +337,10 @@ async fn saving_refuses_invalid_text_and_a_stale_revision_and_applies_valid_text
     assert_eq!(error["data"]["details"]["line"], 2);
     assert_eq!(error["data"]["details"]["column"], 1);
     assert!(error["data"]["details"]["message"].as_str().unwrap().contains("sessions"), "{invalid}");
-    assert_eq!(std::fs::read_to_string(&daemon.paths.settings).unwrap(), PROFILES);
+    assert_eq!(std::fs::read_to_string(&daemon.paths.settings).unwrap(), quiet(PROFILES));
 
     // A stale revision: conflict with the current one; nothing changes.
-    let text = format!("{PROFILES}\n[profiles.aider]\nname = \"Aider\"\nkind = \"agent\"\n");
+    let text = quiet(&format!("{PROFILES}\n[profiles.aider]\nname = \"Aider\"\nkind = \"agent\"\n"));
     let stale = client.save(&new_id().to_string(), &text, &json!("sf0")).await;
     let operation = &stale["result"]["operation"];
     assert_eq!(operation["state"], "failed", "{stale}");
@@ -326,7 +348,7 @@ async fn saving_refuses_invalid_text_and_a_stale_revision_and_applies_valid_text
     assert_eq!(operation["error"]["data"]["details"]["revision"], revision);
     let absent = client.save(&new_id().to_string(), &text, &Value::Null).await;
     assert_eq!(absent["result"]["operation"]["error"]["data"]["details"]["revision"], revision, "null: only if absent");
-    assert_eq!(std::fs::read_to_string(&daemon.paths.settings).unwrap(), PROFILES);
+    assert_eq!(std::fs::read_to_string(&daemon.paths.settings).unwrap(), quiet(PROFILES));
     assert_eq!(client.profile_ids().await, ["zsh"]);
 
     // Valid text at the current revision: written, applied, announced.
@@ -356,9 +378,28 @@ async fn saving_refuses_invalid_text_and_a_stale_revision_and_applies_valid_text
 async fn saving_a_missing_file_creates_it() {
     let daemon = start(None).await;
     let mut client = connect(&daemon).await;
-    let saved = client.save(&new_id().to_string(), PROFILES, &Value::Null).await;
+    let saved = client.save(&new_id().to_string(), &quiet(PROFILES), &Value::Null).await;
     assert_eq!(saved["result"]["operation"]["state"], "succeeded", "{saved}");
-    assert_eq!(std::fs::read_to_string(&daemon.paths.settings).unwrap(), PROFILES);
+    assert_eq!(std::fs::read_to_string(&daemon.paths.settings).unwrap(), quiet(PROFILES));
+    assert_eq!(client.profile_ids().await, ["zsh"]);
+}
+
+/// A `settings.jsonc` left with no `settings.toml` is named as the
+/// settings error, never read; a `settings.toml` written later clears it.
+#[tokio::test]
+async fn a_leftover_settings_jsonc_is_reported_until_settings_toml_exists() {
+    let daemon = start_beside(None, Some("{\"profiles\": {\"old\": {\"name\": \"Old\", \"kind\": \"shell\"}}}")).await;
+    let mut client = connect(&daemon).await;
+    let view = client.result("daemon.settings", json!({})).await;
+    let message = view["error"]["message"].as_str().unwrap_or_else(|| panic!("{view}"));
+    assert!(message.contains("settings.jsonc is no longer read; move its settings to settings.toml"), "{message}");
+    assert_eq!((view["error"]["line"].clone(), view["error"]["column"].clone()), (json!(1), json!(1)));
+    assert_eq!(client.profile_ids().await, Vec::<String>::new(), "the old file's profiles are not read");
+
+    put(&daemon.paths.settings, PROFILES);
+    client.until_settings_changed().await;
+    let view = client.result("daemon.settings", json!({})).await;
+    assert_eq!(view["error"], Value::Null, "{view}");
     assert_eq!(client.profile_ids().await, ["zsh"]);
 }
 

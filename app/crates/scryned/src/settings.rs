@@ -22,6 +22,20 @@ pub struct Listener {
     pub certificate: Option<(PathBuf, PathBuf)>,
 }
 
+/// `profileDetection`: whether the daemon lists the catalog's agents and
+/// shells it finds, and the IDs it leaves out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Detection {
+    pub enabled: bool,
+    pub exclude: Vec<Id>,
+}
+
+impl Default for Detection {
+    fn default() -> Self {
+        Self { enabled: true, exclude: Vec::new() }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     pub listeners: Vec<Listener>,
@@ -29,6 +43,7 @@ pub struct Settings {
     pub limits: Limits,
     /// Launch profiles in the file's order.
     pub profiles: Vec<(Id, ProfileValue)>,
+    pub detection: Detection,
     /// Variables applied to the captured login environment, in order.
     pub env: Vec<(String, String)>,
     /// Variables removed from it.
@@ -43,7 +58,8 @@ impl Default for Settings {
     }
 }
 
-const KEYS: &[&str] = &["listeners", "allowedOrigins", "limits", "discovery", "profiles", "env", "scrubEnv"];
+const KEYS: &[&str] =
+    &["listeners", "allowedOrigins", "limits", "discovery", "profiles", "profileDetection", "env", "scrubEnv"];
 
 impl Settings {
     /// Reads `path`; a missing file is the defaults. A refused file's error
@@ -120,7 +136,7 @@ impl Settings {
             return Err(refused.under("discovery"));
         }
         let profiles = match raw.get("profiles") {
-            None => vec![(Id::new("shell").expect("an Id"), profile(&json!({"name": "Shell", "kind": "shell"}))?)],
+            None => Vec::new(),
             Some(Value::Object(entries)) => entries
                 .iter()
                 .map(|(id, value)| {
@@ -134,6 +150,10 @@ impl Settings {
                 })
                 .collect::<Result<_, Refused>>()?,
             Some(_) => return Err(Refused::new("profiles must be a table").under("profiles")),
+        };
+        let detection = match raw.get("profileDetection") {
+            None => Detection::default(),
+            Some(value) => detection(value).map_err(|refused| refused.under("profileDetection"))?,
         };
         let env = match raw.get("env") {
             None => Vec::new(),
@@ -164,7 +184,7 @@ impl Settings {
                 .collect::<Result<_, _>>()?,
             Some(_) => return Err(Refused::new("scrubEnv must be an array").under("scrubEnv")),
         };
-        Ok(Self { listeners, allowed_origins, limits, profiles, env, scrub_env, raw })
+        Ok(Self { listeners, allowed_origins, limits, profiles, detection, env, scrub_env, raw })
     }
 }
 
@@ -198,6 +218,12 @@ pub const EXAMPLE: &str = r##"# The settings of this workspace's daemon, scryned
 # [discovery]
 # depth = 3
 # excludes = ["node_modules"]
+
+# The agents and shells of the daemon's catalog found on the login PATH are
+# listed as detected profiles. A profile below with one's ID replaces it.
+# [profileDetection]
+# enabled = true
+# exclude = ["goose"]
 
 # A launch profile, which New agent or New shell lists.
 # [profiles.claude]
@@ -409,11 +435,55 @@ fn variable(name: &str) -> bool {
     !name.is_empty() && !name.contains(['=', '\0'])
 }
 
+/// `profileDetection`: `enabled` and `exclude`, each optional.
+fn detection(value: &Value) -> Result<Detection, Refused> {
+    let Value::Object(fields) = value else { return Err(Refused::new("profileDetection must be a table")) };
+    if let Some(key) = fields.keys().find(|key| !["enabled", "exclude"].contains(&key.as_str())) {
+        return Err(Refused::new(format!("unknown profileDetection field {key:?}")).under(key.as_str()));
+    }
+    let enabled = match fields.get("enabled") {
+        None => true,
+        Some(Value::Bool(enabled)) => *enabled,
+        Some(_) => return Err(Refused::new("profileDetection enabled must be true or false").under("enabled")),
+    };
+    let exclude = match fields.get("exclude") {
+        None => Vec::new(),
+        Some(Value::Array(ids)) => ids
+            .iter()
+            .enumerate()
+            .map(|(n, id)| {
+                id.as_str().and_then(|id| Id::new(id).ok()).ok_or_else(|| {
+                    Refused::new(format!("profileDetection exclude entry {id} is not a profile ID"))
+                        .under(n)
+                        .under("exclude")
+                })
+            })
+            .collect::<Result<_, _>>()?,
+        Some(_) => return Err(Refused::new("profileDetection exclude must be an array").under("exclude")),
+    };
+    Ok(Detection { enabled, exclude })
+}
+
+/// The settings error of a `settings.jsonc` left beside a missing
+/// `settings.toml`: the daemon reads no other format, so its profiles would
+/// otherwise vanish without a word.
+pub fn leftover(path: &Path) -> Option<SettingsError> {
+    let old = path.with_file_name("settings.jsonc");
+    (!path.exists() && old.is_file()).then(|| SettingsError {
+        message: format!("{} is no longer read; move its settings to settings.toml", old.display()),
+        line: 1,
+        column: 1,
+    })
+}
+
 /// A profile entry: the row value, with the fields it leaves out taking
 /// their defaults. A refusal serde gives has no key and is placed at the
-/// profile's own.
+/// profile's own. `origin` and `path` are the daemon's to set.
 fn profile(value: &Value) -> Result<ProfileValue, Refused> {
     let Value::Object(fields) = value else { return Err(Refused::new("a profile is a table")) };
+    if let Some(key) = fields.keys().find(|key| ["origin", "path"].contains(&key.as_str())) {
+        return Err(Refused::new(format!("unknown field `{key}`; the daemon sets it")).under(key.as_str()));
+    }
     let mut filled = fields.clone();
     for key in ["command", "program", "shell", "resume", "resumeFallback", "resumePick", "resumeLatest"] {
         filled.entry(key).or_insert(Value::Null);
@@ -425,6 +495,8 @@ fn profile(value: &Value) -> Result<ProfileValue, Refused> {
         filled.entry(key).or_insert(Value::Bool(false));
     }
     filled.entry("restore").or_insert(json!("ask"));
+    filled.insert("origin".into(), json!("settings"));
+    filled.insert("path".into(), Value::Null);
     let watch = filled.entry("watch").or_insert(json!([]));
     for rule in watch.as_array_mut().into_iter().flatten().filter_map(Value::as_object_mut) {
         for key in ["label", "until"] {
@@ -514,8 +586,8 @@ mod tests {
     fn defaults_and_refusals() {
         let settings = Settings::default();
         assert_eq!(settings.listeners[0].address, "127.0.0.1:0");
-        assert_eq!(settings.profiles.len(), 1);
-        assert_eq!(settings.profiles[0].0.as_str(), "shell");
+        assert!(settings.profiles.is_empty(), "the defaults define no profiles");
+        assert_eq!(settings.detection, Detection { enabled: true, exclude: Vec::new() });
         assert_eq!(settings.scrub_env, ["CLAUDECODE"]);
         let custom = Settings::parse(
             r#"scrubEnv = []
@@ -576,12 +648,49 @@ mod tests {
             ("[profiles.x]\nname = \"\"\nkind = \"shell\"", 2, 1, "a name is 1 to"),
             ("[profiles.\"a b\"]\nname = \"X\"\nkind = \"shell\"", 1, 11, "is not an Id"),
             ("[env]\nOK = \"1\"\n\"A=B\" = \"c\"", 3, 1, "env \"A=B\" must name a variable"),
+            ("[profiles.x]\nname = \"X\"\nkind = \"shell\"\npath = \"/bin/x\"", 4, 1, "unknown field `path`"),
+            ("profileDetection = true", 1, 1, "profileDetection must be a table"),
+            ("[profileDetection]\nenabled = 1", 2, 1, "enabled must be true or false"),
+            ("[profileDetection]\nexclude = [\"a\", \"b c\"]", 2, 17, "\"b c\" is not a profile ID"),
+            ("[profileDetection]\nskip = []", 2, 1, "unknown profileDetection field \"skip\""),
             ("scrubEnv = [\"X\", \"\"]", 1, 18, "scrubEnv entry \"\" is not a variable name"),
         ] {
             let (at_line, at_column, message) = refused_at(text);
             assert_eq!((at_line, at_column), (line, column), "{text:?}: {message}");
             assert!(message.contains(says), "{text:?}: {message}");
         }
+    }
+
+    #[test]
+    fn profile_detection_is_on_by_default_and_can_exclude_or_turn_off() {
+        let settings = Settings::parse("[profileDetection]\nexclude = [\"goose\", \"pi\"]\n").unwrap();
+        let excluded: Vec<&str> = settings.detection.exclude.iter().map(Id::as_str).collect();
+        assert_eq!((settings.detection.enabled, excluded), (true, vec!["goose", "pi"]));
+        assert!(!Settings::parse("profileDetection.enabled = false\n").unwrap().detection.enabled);
+        let shell = Settings::parse("[profiles.shell]\nname = \"Shell\"\nkind = \"shell\"\n").unwrap();
+        let value = &shell.profiles[0].1;
+        assert_eq!((value.origin, value.path.as_deref()), (scryne_protocol::rows::ProfileOrigin::Settings, None));
+    }
+
+    /// A `settings.jsonc` beside a missing `settings.toml` is named, never
+    /// read; once `settings.toml` exists it no longer matters.
+    #[test]
+    fn a_leftover_settings_jsonc_is_named_and_never_read() {
+        let dir = std::env::temp_dir().join(format!("scryned-settings-leftover-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.toml");
+        assert_eq!(leftover(&path), None, "nothing is left over");
+        std::fs::write(dir.join("settings.jsonc"), "{\"profiles\": {}}").unwrap();
+        let error = leftover(&path).expect("the old file is named");
+        assert_eq!((error.line, error.column), (1, 1));
+        assert!(
+            error.message.contains("settings.jsonc is no longer read; move its settings to settings.toml"),
+            "{error}"
+        );
+        assert_eq!(Settings::load(&path).unwrap(), Settings::default(), "the defaults, the old file unread");
+        std::fs::write(&path, "").unwrap();
+        assert_eq!(leftover(&path), None, "settings.toml exists");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

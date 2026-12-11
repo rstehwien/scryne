@@ -28,6 +28,11 @@ impl Drop for InProcess {
     }
 }
 
+/// A world's settings unless a test writes its own: [`crate::world::SETTINGS`].
+pub fn settings() -> Settings {
+    Settings::parse(crate::world::SETTINGS).expect("the test settings parse")
+}
+
 /// A daemon with `world`'s directories and `settings`, in this process, once
 /// it has started.
 pub fn serve(world: &World, settings: Settings) -> InProcess {

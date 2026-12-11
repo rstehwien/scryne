@@ -3,6 +3,8 @@
 //! `state/shared.json`, written before a change is published. Profiles,
 //! the settings view, discovery and the launch environment's settings
 //! live behind one lock, so a settings reload replaces them together.
+//! Profiles are the settings file's, then the detected ones it neither
+//! replaces nor excludes.
 
 use std::collections::{BTreeMap, HashMap};
 use std::io;
@@ -12,10 +14,10 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use scryne_protocol::Limits;
 use scryne_protocol::events::RowChange;
 use scryne_protocol::methods::{
-    ProjectPut, ProjectRemove, ProjectSessions, RootAdd, RootRemove, SessionAt, SessionMetadata, SessionMove,
+    Detected, ProjectPut, ProjectRemove, ProjectSessions, RootAdd, RootRemove, SessionAt, SessionMetadata, SessionMove,
     SettingsError, TerminalRename,
 };
-use scryne_protocol::rows::{AttentionValue, NAME_BYTES, ProjectItem, RootPlatform, RootValue};
+use scryne_protocol::rows::{AttentionValue, NAME_BYTES, ProfileValue, ProjectItem, RootPlatform, RootValue};
 use scryne_protocol::rpc::{ErrorKind, RpcError};
 use scryne_protocol::types::{Digest, Id, META_BYTES, Object, Revision, Row, Time};
 use serde::{Deserialize, Serialize};
@@ -25,7 +27,7 @@ use crate::attention::{self, Action};
 use crate::environment::{self, Variables};
 use crate::git::Discovery;
 use crate::server::new_id;
-use crate::settings::Settings;
+use crate::settings::{Detection, Settings};
 use crate::state::{Hub, put, remove};
 use crate::{names, platform};
 
@@ -83,7 +85,12 @@ pub struct Workspace {
 
 /// What a settings reload replaces, together.
 struct Live {
-    /// Profile rows in the settings file's order.
+    /// The settings file's profile rows, in its order.
+    configured: Vec<Row>,
+    detection: Detection,
+    /// The rows of every catalog entry the last detection found.
+    found: Vec<Row>,
+    /// Every listed profile: the settings file's, then the detected ones.
     profiles: Vec<Row>,
     /// The effective settings, secrets omitted.
     view: Object,
@@ -109,11 +116,11 @@ impl Capture {
     }
 }
 
-/// Profile rows in the settings file's order. A row's revision is its
-/// value's digest, so an unchanged profile keeps its revision.
-fn profile_rows(settings: &Settings) -> Vec<Row> {
-    settings
-        .profiles
+/// Profile rows in the given order. A row's revision is its value's
+/// digest, so an unchanged profile keeps its revision, and a detected one's
+/// changes with the program it found.
+fn profile_rows(profiles: &[(Id, ProfileValue)]) -> Vec<Row> {
+    profiles
         .iter()
         .map(|(id, value)| Row {
             kind: "profile".into(),
@@ -121,6 +128,47 @@ fn profile_rows(settings: &Settings) -> Vec<Row> {
             revision: revision_of(value),
             value: object(value),
         })
+        .collect()
+}
+
+/// The listed profiles: the settings file's, then each detected one that
+/// detection is on for, no settings profile replaces and no exclusion
+/// names.
+fn listed(configured: &[Row], detection: &Detection, found: &[Row]) -> Vec<Row> {
+    let mut rows = configured.to_vec();
+    if detection.enabled {
+        rows.extend(
+            found
+                .iter()
+                .filter(|row| !configured.iter().any(|kept| kept.id == row.id) && !detection.exclude.contains(&row.id))
+                .cloned(),
+        );
+    }
+    rows
+}
+
+/// The changes that make the hub's profile rows `profiles`.
+fn profile_changes(rows: &Rows, profiles: &[Row]) -> Vec<RowChange> {
+    let mut changes: Vec<RowChange> = rows
+        .values()
+        .filter(|row| row.kind == "profile" && !profiles.iter().any(|kept| kept.id == row.id))
+        .map(|row| remove("profile", &row.id))
+        .collect();
+    changes.extend(
+        profiles
+            .iter()
+            .filter(|row| rows.get(&("profile".to_string(), row.id.clone())) != Some(row))
+            .map(|row| put(row.clone())),
+    );
+    changes
+}
+
+/// The IDs of the detected rows among `profiles`.
+fn detected_ids(profiles: &[Row]) -> Vec<Id> {
+    profiles
+        .iter()
+        .filter(|row| row.value.get("origin") == Some(&json!("detected")))
+        .map(|row| row.id.clone())
         .collect()
 }
 
@@ -200,10 +248,13 @@ impl Workspace {
         }
         // Attention keeps its read and dismissed state across a restart.
         initial.extend(stored.attention);
-        let profiles = profile_rows(settings);
-        initial.extend(profiles.iter().cloned());
+        let configured = profile_rows(&settings.profiles);
+        initial.extend(configured.iter().cloned());
         let live = Live {
-            profiles,
+            profiles: configured.clone(),
+            configured,
+            detection: settings.detection.clone(),
+            found: Vec::new(),
             view: Self::view(settings, settings),
             discovery: Self::discovery_of(settings, &settings.limits)?,
             environment: Capture::new(settings),
@@ -277,6 +328,10 @@ impl Workspace {
         view.insert("limits".into(), json!(running.limits));
         view.insert("discovery".into(), file.raw.get("discovery").cloned().unwrap_or_else(|| json!({})));
         view.insert("profiles".into(), Value::Object(profiles));
+        view.insert(
+            "profileDetection".into(),
+            json!({"enabled": file.detection.enabled, "exclude": file.detection.exclude}),
+        );
         view.insert("env".into(), json!(env));
         view.insert("scrubEnv".into(), json!(file.scrub_env));
         view
@@ -314,9 +369,38 @@ impl Workspace {
         Arc::clone(variables)
     }
 
-    /// Profile rows in the settings file's order.
+    /// Every listed profile: the settings file's in its order, then the
+    /// detected ones.
     pub fn profiles(&self) -> Vec<Row> {
         self.live().profiles.clone()
+    }
+
+    /// Detects the catalog's programs in the launch environment and lists
+    /// them, through the journal, with the settings applied when the rows
+    /// are committed. Blocking: it waits for the environment's capture.
+    /// Returns the detected profiles that appeared and went.
+    pub fn detect(&self, hub: &Hub, now_ms: impl FnOnce() -> u64) -> Result<Detected, RpcError> {
+        let enabled = self.live().detection.enabled;
+        let found = if enabled {
+            {
+                let shell = environment::shell();
+                profile_rows(&crate::detect::detect(&self.environment(), Some(&shell)))
+            }
+        } else {
+            Vec::new()
+        };
+        hub.commit(now_ms(), |rows| {
+            let mut live = self.live();
+            let before = detected_ids(&live.profiles);
+            let profiles = listed(&live.configured, &live.detection, &found);
+            let after = detected_ids(&profiles);
+            let changes = profile_changes(rows, &profiles);
+            live.found = found;
+            live.profiles = profiles;
+            let added = after.iter().filter(|id| !before.contains(id)).cloned().collect();
+            let removed = before.into_iter().filter(|id| !after.contains(id)).collect();
+            Ok((changes, Detected { added, removed }))
+        })
     }
 
     /// The keys whose value in `file` differs from the running one and
@@ -340,30 +424,25 @@ impl Workspace {
     /// replaced with them. True when `env` or `scrubEnv` changed, so the
     /// launch environment must be captured again.
     pub fn apply(&self, hub: &Hub, file: &Settings, now_ms: u64) -> Result<bool, RpcError> {
-        let profiles = profile_rows(file);
+        let configured = profile_rows(&file.profiles);
         let discovery = Self::discovery_of(file, &self.limits)
             .map_err(|error| RpcError::app(ErrorKind::Io, format!("discovery: {error}")))?;
         let view = Self::view(&self.started, file);
         let pending_restart = self.waiting(file);
         // Under the hub's lock, so `profile.list` and the journal agree.
         hub.commit(now_ms, |rows| {
-            let mut changes: Vec<RowChange> = rows
-                .values()
-                .filter(|row| row.kind == "profile" && !profiles.iter().any(|kept| kept.id == row.id))
-                .map(|row| remove("profile", &row.id))
-                .collect();
-            changes.extend(
-                profiles
-                    .iter()
-                    .filter(|row| rows.get(&("profile".to_string(), row.id.clone())) != Some(row))
-                    .map(|row| put(row.clone())),
-            );
             let mut live = self.live();
+            // The last detection's rows, with the new file's overrides and
+            // exclusions; detection itself runs again after.
+            let profiles = listed(&configured, &file.detection, &live.found);
+            let changes = profile_changes(rows, &profiles);
             let recapture = live.environment.env != file.env || live.environment.scrub_env != file.scrub_env;
             if recapture {
                 live.environment = Capture::new(file);
             }
             live.profiles = profiles;
+            live.configured = configured;
+            live.detection = file.detection.clone();
             live.view = view;
             live.discovery = discovery;
             live.error = None;

@@ -22,6 +22,13 @@ use crate::programs;
 
 static WORLDS: AtomicUsize = AtomicUsize::new(0);
 
+/// The settings a world's daemons start with unless a test writes its
+/// own: the Shell launch profile, and profile detection off, so no program
+/// of the developer's is ever listed. A test that writes settings keeps
+/// detection off too, unless it is a detection test with `env.PATH` a
+/// folder of fixtures.
+pub const SETTINGS: &str = "profileDetection.enabled = false\n\n[profiles.shell]\nname = \"Shell\"\nkind = \"shell\"\n";
+
 /// How long one `scry` command may run before its test fails: far past the
 /// slowest a CI runner takes, so only a hang reaches it.
 pub const SCRY_LIMIT: Duration = Duration::from_secs(120);
@@ -53,6 +60,7 @@ impl World {
             test_trash: Some(root.join("trash")),
             test_version: None,
         };
+        std::fs::write(&paths.settings, SETTINGS).unwrap();
         Self { client: root.join("client"), root, paths, work, env: Vec::new() }
     }
 

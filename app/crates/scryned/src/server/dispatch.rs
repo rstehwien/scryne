@@ -205,6 +205,17 @@ async fn answer(
                     .map_err(|_| RpcError::app(ErrorKind::Io, "The name search stopped"))??;
                 Ok(to_value(&hits))
             }
+            Call::ProfileDetect(_) => {
+                // Detection waits for the environment's capture.
+                let shared = Arc::clone(shared);
+                let detected = tokio::task::spawn_blocking(move || {
+                    let clock = Arc::clone(&shared);
+                    shared.workspace.detect(&shared.state, || clock.ops.now_ms())
+                })
+                .await
+                .map_err(|_| RpcError::app(ErrorKind::Io, "Detection stopped"))??;
+                Ok(to_value(&detected))
+            }
             call => query(shared, context, call, &request.id),
         }
     };

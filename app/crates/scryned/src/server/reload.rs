@@ -133,18 +133,25 @@ impl SettingsFile {
     }
 }
 
+/// Detects launch profiles once the launch environment is captured, off
+/// the async threads: a login shell may be slow.
+pub fn detect(shared: &Arc<Shared>) {
+    let shared = Arc::clone(shared);
+    tokio::task::spawn_blocking(move || {
+        let clock = Arc::clone(&shared);
+        if let Err(error) = shared.workspace.detect(&shared.state, || clock.ops.now_ms()) {
+            crate::log!("detecting launch profiles: {error}");
+        }
+    });
+}
+
 /// Applies valid settings: the workspace's settings, a new capture of the
-/// launch environment when it changed, and listener certificates.
+/// launch environment when it changed, detection again, and listener
+/// certificates.
 fn apply(shared: &Arc<Shared>, file: &SettingsFile, settings: &Settings) {
     match shared.workspace.apply(&shared.state, settings, shared.ops.now_ms()) {
-        Ok(true) => {
-            // Off the async threads: a login shell may be slow.
-            let shared = Arc::clone(shared);
-            tokio::task::spawn_blocking(move || {
-                shared.workspace.environment();
-            });
-        }
-        Ok(false) => {}
+        // A changed environment is captured as detection asks for it.
+        Ok(_) => detect(shared),
         Err(error) => {
             crate::log!("applying settings: {error}");
             shared.workspace.refuse(SettingsError { message: error.message, line: 1, column: 1 });
@@ -177,6 +184,7 @@ pub fn check(shared: &Arc<Shared>) {
     if stamp.is_some() && stamp == seen.stamp {
         return;
     }
+    let missing = stamp.is_none();
     let digest = stamp.is_some().then(|| Digest::of(&bytes));
     let changed = digest != seen.digest;
     *seen = Seen { stamp, digest };
@@ -187,6 +195,11 @@ pub fn check(shared: &Arc<Shared>) {
         Ok(settings) => {
             apply(shared, file, &settings);
             crate::log!("settings reloaded from {}", file.path.display());
+            // A missing file is the defaults, unless an old one is left.
+            if missing && let Some(error) = crate::settings::leftover(&file.path) {
+                crate::log!("{}", error.message);
+                shared.workspace.refuse(error);
+            }
         }
         Err(error) => {
             crate::log!(

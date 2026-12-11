@@ -599,6 +599,14 @@ pub struct Available {
     pub available: Vec<String>,
 }
 
+/// `profile.detect`: the detected profiles that appeared and went.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Detected {
+    pub added: Vec<Id>,
+    pub removed: Vec<Id>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TerminalCreate {
@@ -1826,6 +1834,7 @@ methods! {
     "file.list" => FileList(FileList) -> Page<FileEntry>, Query;
     "profile.list" => ProfileList(PageParams) -> Page<Row>, Query;
     "profile.probe" => ProfileProbe(Empty) -> Available, Query;
+    "profile.detect" => ProfileDetect(Empty) -> Detected, Query;
     "terminal.create" => TerminalCreate(TerminalCreate) -> SessionCreated, Mutation;
     "terminal.resume" => TerminalResume(TerminalResume) -> SessionCreated, Mutation;
     "terminal.rename" => TerminalRename(TerminalRename) -> RowResult, Mutation;
@@ -1999,7 +2008,7 @@ mod tests {
 
     #[test]
     fn every_method_has_a_class() {
-        assert_eq!(METHODS.len(), 73);
+        assert_eq!(METHODS.len(), 74);
         assert!(METHODS.iter().all(|method| class(method).is_some()));
     }
 }

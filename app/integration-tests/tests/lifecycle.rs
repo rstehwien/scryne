@@ -15,11 +15,12 @@ use std::time::{Duration, Instant};
 
 #[cfg(windows)]
 use scryne_integration_tests::stop_children;
-use scryne_integration_tests::{ChildDaemon, Detached, Watched, World, code, err, fields, gone, out, scryned, serve};
+use scryne_integration_tests::{
+    ChildDaemon, Detached, Watched, World, code, err, fields, gone, out, scryned, serve, settings,
+};
 #[cfg(unix)]
 use scryne_integration_tests::{alive, ends, reap};
 use scryned::daemon;
-use scryned::settings::Settings;
 
 /// Logs in and registers the work directory as a root.
 #[cfg(unix)]
@@ -216,7 +217,7 @@ fn a_retiring_daemon_keeps_the_lock_until_its_sessions_end() {
 #[test]
 fn a_replacement_waits_for_a_stopped_daemon_to_exit() {
     let world = World::new();
-    let old = serve(&world, Settings::default());
+    let old = serve(&world, settings());
     world.login();
     let before = daemon::read_descriptor(&world.paths).unwrap().incarnation;
     assert!(world.stop(), "the daemon stops");
