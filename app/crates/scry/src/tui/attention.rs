@@ -58,31 +58,13 @@ pub struct Panel {
     top: usize,
 }
 
-fn glyph(need: Need) -> Glyph {
-    match need {
-        Need::Input => Glyph::Input,
-        Need::Error => Glyph::Error,
-        Need::FinishedUnread => Glyph::Finished,
-        Need::FinishedRead => Glyph::FinishedRead,
-    }
-}
-
-/// The state word at an item's right.
-fn word(need: Need) -> &'static str {
-    match need {
-        Need::Input => "input",
-        Need::Error => "error",
-        Need::FinishedUnread | Need::FinishedRead => "done",
-    }
-}
-
 /// One item's line in `width` cells: glyph, workspace · project · session,
 /// message, cut to end in `…` when it does not fit; at the right, one cell
-/// short of the end, its state word, after `◌` while the workspace is not
-/// live.
+/// short of the end, its state word as the session's row says it, after
+/// `◌` while the workspace is not live.
 pub fn line(workspaces: &[Workspace], item: &Item, glyphs: &Glyphs, styles: &Styles, width: usize) -> Line<'static> {
     let workspace = &workspaces[item.workspace];
-    let mark = glyph(item.need);
+    let mark = summary::need_glyph(item.need);
     let session = workspace.row("session", &item.session);
     let label = session.map(|session| workspace.session_label(session)).unwrap_or_default();
     let project =
@@ -99,7 +81,7 @@ pub fn line(workspaces: &[Workspace], item: &Item, glyphs: &Glyphs, styles: &Sty
     if !workspace.live() {
         right.push(Span::styled(format!("{} ", glyphs.get(Glyph::Stale)), styles.of(summary::role(Glyph::Stale))));
     }
-    right.push(Span::styled(word(item.need), styles.of(summary::role(mark))));
+    right.push(Span::styled(summary::word(item.need, session), styles.of(summary::role(mark))));
     let right_width: usize = right.iter().map(Span::width).sum();
     let end = width.saturating_sub(1);
     let left = super::chrome::fit_end(&Line::from(spans), end.saturating_sub(right_width + 2), glyphs.set());
@@ -267,6 +249,38 @@ mod tests {
         assert_eq!(panel.current(&items).map(|item| item.session.as_str()), Some("s9"));
         panel.step(&items, 1);
         assert_eq!(panel.current(&items).map(|item| item.session.as_str()), Some("s1"));
+    }
+
+    /// A read exit is worded as the session's row words it: `ended` for a
+    /// session ended on purpose, `done` for one that finished by itself.
+    #[test]
+    fn a_read_exit_is_worded_as_its_sessions_row_words_it() {
+        let now = Instant::now();
+        let mut ended = session("s1", Some("p1"), "exited", "reviewer");
+        ended.value.insert("exit".into(), serde_json::json!({"code": null, "signal": "SIGHUP", "reason": "ended"}));
+        let mut alpha = Workspace::new("alpha", id("w1"), true);
+        alpha.apply(
+            Update::Snapshot(vec![
+                project("p1", "atlas", &[]),
+                ended,
+                attention("s1", "exited", false, true),
+                session("s2", Some("p1"), "exited", "build"),
+                attention("s2", "exited", false, false),
+            ]),
+            now,
+        );
+        alpha.apply(Update::Link(Link::Connected), now);
+        let workspaces = vec![alpha];
+        let glyphs = Glyphs::new(GlyphSet::Unicode, &BTreeMap::new()).0;
+        let styles = Styles::terminal(false);
+        let words: Vec<(String, String)> = items(&workspaces)
+            .iter()
+            .map(|item| {
+                let text = summary::plain(&line(&workspaces, item, &glyphs, &styles, 60));
+                (item.session.as_str().to_string(), text.rsplit(' ').next().unwrap_or_default().to_string())
+            })
+            .collect();
+        assert_eq!(words, [("s1".to_string(), "ended".to_string()), ("s2".to_string(), "done".to_string())]);
     }
 
     #[test]

@@ -40,7 +40,7 @@ use super::model::{Branch, DaemonSettings, Link, Workspace, field};
 use super::scratch::{Listed, Scratches};
 use super::scrollbar::Extent;
 use super::style::{Role, Styles};
-use super::summary::{self, Need, need};
+use super::summary::{self, need};
 use crate::native::incompatible;
 
 /// A labelled group under a project.
@@ -1010,6 +1010,9 @@ impl Navigator {
                 if listing.unnamed > 0 {
                     parts.push(format!("{} with names that are not UTF-8, not shown", listing.unnamed));
                 }
+                if workspace.live() && workspace.unwatched_folders.contains(&(root.clone(), segments.to_vec())) {
+                    parts.push(UNWATCHED.into());
+                }
                 (!parts.is_empty()).then(|| parts.join(" · "))
             }
         };
@@ -1697,6 +1700,10 @@ fn untracked_above(changes: &BTreeMap<Vec<String>, String>, segments: &[String])
     (1..=segments.len()).any(|depth| changes.get(&segments[..depth]).is_some_and(|status| status == "untracked"))
 }
 
+/// The note under an expanded folder that no watch holds: changes made
+/// elsewhere show when it is listed again, expanded anew.
+pub const UNWATCHED: &str = "Not watched for changes made elsewhere";
+
 /// A Git status word's letter and the role it draws in: A, M, D, R, `?`
 /// for untracked and `U` for a conflict, as `git status` prints them.
 pub fn status_letter(status: &str) -> Option<(&'static str, Role)> {
@@ -1738,22 +1745,19 @@ fn connection(workspace: &Workspace, glyphs: &Glyphs, styles: &Styles) -> Vec<Sp
     spans
 }
 
-/// A project's badges: how many of its sessions need the user, after the
-/// glyph of the most pressing, then `± N` changed files, and `◌` while any
-/// of it is stale. Read completions need nothing and count for none.
+/// A project's badges: how many of its sessions need the user, each need
+/// after its own glyph and counting only its own sessions, the most
+/// pressing first (`? 1 ✗ 1 ● 1`); then `± N` changed files, and `◌` while
+/// any of it is stale. Read completions need nothing and count for none.
 fn badges(workspace: &Workspace, project: &Id, glyphs: &Glyphs, styles: &Styles) -> Vec<Span<'static>> {
     let counts = summary::for_project(workspace, project);
     let mut badges: Vec<(Glyph, String)> = Vec::new();
-    let attention = counts.input + counts.error + counts.finished_unread;
-    if attention > 0 {
-        let top = if counts.input > 0 {
-            Glyph::Input
-        } else if counts.error > 0 {
-            Glyph::Error
-        } else {
-            Glyph::Finished
-        };
-        badges.push((top, format!("{} {attention}", glyphs.get(top))));
+    for (glyph, count) in
+        [(Glyph::Input, counts.input), (Glyph::Error, counts.error), (Glyph::Finished, counts.finished_unread)]
+    {
+        if count > 0 {
+            badges.push((glyph, format!("{} {count}", glyphs.get(glyph))));
+        }
     }
     if counts.changed > 0 {
         badges.push((Glyph::Changed, format!("{} {}", glyphs.get(Glyph::Changed), counts.changed)));
@@ -1818,17 +1822,11 @@ fn session_groups(workspace: &Workspace, project: Option<&Id>, look: Look<'_>, w
 /// `✗ error`, `● done`), else `↻` while it runs or how it ended, then `◌`
 /// while its workspace is not live.
 fn state(workspace: &Workspace, session: &Row, glyphs: &Glyphs, styles: &Styles) -> (Vec<Span<'static>>, Role) {
-    // Ended on purpose (End, or Remove project's End them).
-    let ended = field(session, "state") == Some("exited")
-        && session.value.get("exit").and_then(|exit| exit.get("reason")).and_then(Value::as_str) == Some("ended");
     let shown = match workspace.attention(&session.id).and_then(need) {
-        Some(Need::Input) => Some((Glyph::Input, "input")),
-        Some(Need::Error) => Some((Glyph::Error, "error")),
-        Some(Need::FinishedUnread) => Some((Glyph::Finished, if ended { "ended" } else { "done" })),
-        Some(Need::FinishedRead) => Some((Glyph::FinishedRead, if ended { "ended" } else { "done" })),
+        Some(need) => Some((summary::need_glyph(need), summary::word(need, Some(session)))),
         None => match field(session, "state") {
             Some("running") => Some((Glyph::Running, "")),
-            Some("exited") => Some((Glyph::FinishedRead, if ended { "ended" } else { "exited" })),
+            Some("exited") => Some((Glyph::FinishedRead, if summary::ended(session) { "ended" } else { "exited" })),
             Some("lost") => Some((Glyph::FinishedRead, "lost")),
             _ => None,
         },
@@ -1970,6 +1968,34 @@ mod tests {
             })
             .unwrap();
         terminal.backend().buffer().clone()
+    }
+
+    /// Each need counts only its own sessions: one agent needing input and
+    /// one done, unread, read `? 1 ● 1`, never `? 2`; a read completion
+    /// counts for none.
+    #[test]
+    fn a_project_rows_input_count_holds_only_the_sessions_that_need_input() {
+        let now = Instant::now();
+        let mut alpha = Workspace::new("alpha", id("w1"), true);
+        alpha.apply(
+            Update::Snapshot(vec![
+                project("p1", "atlas", &[]),
+                profile("fa", "fixture agent", true),
+                launched(session("s1", Some("p1"), "running", "asker"), "fa"),
+                attention("s1", "needsInput", true, true),
+                launched(session("s2", Some("p1"), "exited", "finisher"), "fa"),
+                attention("s2", "done", true, true),
+                launched(session("s3", Some("p1"), "exited", "failer"), "fa"),
+                attention("s3", "error", true, true),
+                launched(session("s4", Some("p1"), "exited", "reader"), "fa"),
+                attention("s4", "done", false, true),
+            ]),
+            now,
+        );
+        alpha.apply(Update::Link(Link::Connected), now);
+        let glyphs = glyphs();
+        let shown = texts(&Navigator::default().entries(&[alpha], look(&glyphs), 40));
+        assert_eq!(shown[1], "▸ ◇ atlas                   ? 1 ✗ 1 ● 1", "{shown:?}");
     }
 
     #[test]
@@ -2363,7 +2389,7 @@ mod tests {
         assert_eq!(shown[1], "▾ ◇ atlas", "no attention badge: {shown:#?}");
         assert!(shown.contains(&"   ❯ reviewer                   ○ ended".to_string()), "{shown:#?}");
         assert!(shown.contains(&"   ❯ quit                        ○ done".to_string()), "{shown:#?}");
-        assert!(super::super::attention::items(&workspaces).iter().all(|item| item.need != Need::Error));
+        assert!(super::super::attention::items(&workspaces).iter().all(|item| item.need != summary::Need::Error));
     }
 
     #[test]

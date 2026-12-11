@@ -96,3 +96,46 @@ word.
    renames the old one.
 
    **Draft in use:** Phase 04.
+
+## A project row's counts
+
+Checked: `specs/018-navigator-spec.md` line 21 (a project row's badges:
+"attention count with the top attention glyph"); the 021 plan, Phase 12
+(a project row's `?` count includes only sessions that need input; atlas
+read `? 2` with one agent needing input and one done);
+`scry` `tui/navigator.rs` `badges` and `tui/summary.rs` `Summary` (input,
+error and unread completions are counted apart already).
+
+5. What does a project row show when its sessions need different things?
+
+   **Recommendation:** one badge per need, each counting only its own
+   sessions, the most pressing first: `? 1 ✗ 1 ● 1`, then `± N` and `◌`.
+   A read completion counts for none, as before. One need alone reads as
+   the mockup draws it (`? 1`, `● 1`). If wrong: only the top need's
+   badge is shown, counting its own sessions alone (`? 1`), and the rest
+   wait until it is answered.
+
+   **Draft in use:** Phase 12.
+
+## A lost session's attention
+
+Checked: `docs/scryned-protocol.md` Attention (rows persist across a
+restart with their read and dismissed state; statuses include `unknown`);
+`scryned` `workspace.rs` `Workspace::open` and `restarted` (a session the
+last daemon ran is `lost`; its stored attention row was kept as it was,
+so an agent that had asked a question still read `needsInput`, and
+`scry tui` showed `? input` for it); `scryned/tests/attention.rs` (a
+lost session's row that was `unknown` stays `unknown`).
+
+6. What does a lost session's attention row say after a restart?
+
+   **Recommendation:** what the process was doing or waiting for went with
+   it: `working` and `needs*` become `unknown`, read, with source `exit`
+   and no message, under a new revision. `done`, `error`, `exited` and
+   `idle` describe what happened and are kept, unread or not. `since` is
+   kept, since when the process was lost is not known. The session's row
+   then reads `○ lost`, and Attention lists nothing for it. If wrong: the
+   row becomes `exited`, unread, so Attention lists the loss until it is
+   dismissed, and the row and panel need a word for a lost completion.
+
+   **Draft in use:** Phase 12.

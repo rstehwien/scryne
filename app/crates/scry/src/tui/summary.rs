@@ -57,6 +57,34 @@ pub fn need(attention: &Row) -> Option<Need> {
     }
 }
 
+/// The session ended because the owner asked (End, or Remove project's End
+/// them), not by itself.
+pub fn ended(session: &Row) -> bool {
+    field(session, "state") == Some("exited")
+        && session.value.get("exit").and_then(|exit| exit.get("reason")).and_then(Value::as_str) == Some("ended")
+}
+
+/// The glyph of a need.
+pub fn need_glyph(need: Need) -> Glyph {
+    match need {
+        Need::Input => Glyph::Input,
+        Need::Error => Glyph::Error,
+        Need::FinishedUnread => Glyph::Finished,
+        Need::FinishedRead => Glyph::FinishedRead,
+    }
+}
+
+/// The word for what a session needs, as its row and the Attention panel
+/// both say it: a completion of a session ended on purpose is `ended`.
+pub fn word(need: Need, session: Option<&Row>) -> &'static str {
+    match need {
+        Need::Input => "input",
+        Need::Error => "error",
+        Need::FinishedUnread | Need::FinishedRead if session.is_some_and(ended) => "ended",
+        Need::FinishedUnread | Need::FinishedRead => "done",
+    }
+}
+
 fn tally<'a>(workspace: &Workspace, sessions: impl Iterator<Item = &'a Row>, repositories: &BTreeSet<Id>) -> Summary {
     let mut summary = Summary { stale: !workspace.live(), unavailable: !workspace.known(), ..Summary::default() };
     let mut seen = BTreeSet::new();

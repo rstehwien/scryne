@@ -7,7 +7,10 @@
 //! to one revision and checked whole. Frames of other streams that arrive
 //! meanwhile, such as terminal output, are kept in order for the worker.
 //! Each watched file has its own subscription; a resync ends it and says
-//! so, so the TUI watches again and rechecks. Git is only read. Folder
+//! so, so the TUI watches again and rechecks. The Files tree's expanded
+//! folders are watched in batches of up to [`FOLDER_BATCH`], in at most
+//! [`FOLDER_WATCHES`] subscriptions, and a change in one lists it again;
+//! the TUI hears which go unwatched. Git is only read. Folder
 //! listings come a page at a time, as the TUI asks for each; file-name
 //! searches and the check before a new file's draft are single calls.
 
@@ -32,6 +35,12 @@ use crate::native::{Session, describe};
 const STALL: Duration = Duration::from_secs(30);
 /// Entries asked for in one page of a folder listing: the protocol's most.
 pub const LIST_PAGE: u32 = 200;
+/// Folders one watch holds: the most locations `file.watch` takes.
+pub const FOLDER_BATCH: usize = 200;
+/// The most subscriptions the Files tree's watches take, of the
+/// connection's limit (32 by default) that documents' watches and the
+/// state subscription share.
+pub const FOLDER_WATCHES: usize = 4;
 
 /// What the TUI asks of a worker about files.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -46,6 +55,8 @@ pub enum FileCommand {
     },
     Watch(Location),
     Unwatch(Location),
+    /// Watch these folders of the Files tree, and no others: the whole set.
+    WatchFolders(Vec<Location>),
     /// A Git diff of one file, `target` as `git.diff` names it.
     Diff {
         request: u64,
@@ -149,6 +160,42 @@ pub enum FileNews {
 #[derive(Default)]
 pub struct Files {
     watches: Vec<(Id, Location)>,
+    /// The Files tree's folders, a batch to each subscription.
+    folders: Vec<(Id, Vec<Location>)>,
+    /// The folders the TUI wants watched.
+    wanted: Vec<Location>,
+    /// Folders whose own watch the daemon ended: left unwatched until the
+    /// TUI no longer wants them.
+    failed: Vec<Location>,
+    /// The wanted folders the TUI was last told no watch holds.
+    unwatched: Vec<Location>,
+}
+
+/// The folder holding a location, if it is not a root.
+fn parent(location: &Location) -> Option<Location> {
+    let mut parent = location.clone();
+    parent.segments.pop()?;
+    Some(parent)
+}
+
+/// The wanted folders a watch event's changes touch: each change's
+/// location, where it went, and the folders holding them.
+pub fn relisted(wanted: &[Location], changes: &[scryne_protocol::events::FileChange]) -> Vec<Location> {
+    let mut relist: Vec<Location> = Vec::new();
+    for change in changes {
+        let places = [
+            Some(change.location.clone()),
+            parent(&change.location),
+            change.to.clone(),
+            change.to.as_ref().and_then(parent),
+        ];
+        for place in places.into_iter().flatten() {
+            if wanted.contains(&place) && !relist.contains(&place) {
+                relist.push(place);
+            }
+        }
+    }
+    relist
 }
 
 async fn call(session: &mut Session, method: &str, params: Value) -> Result<Result<Value, RpcError>, Ended> {
@@ -299,12 +346,93 @@ async fn read(
 impl Files {
     /// The watch is one of these.
     pub fn owns(&self, subscription: &Id) -> bool {
-        self.watches.iter().any(|(id, _)| id == subscription)
+        self.watches.iter().any(|(id, _)| id == subscription) || self.folders.iter().any(|(id, _)| id == subscription)
     }
 
     /// The connection went: its watches went with it.
     pub fn lost(&mut self) {
         self.watches.clear();
+        self.folders.clear();
+        self.wanted.clear();
+        self.failed.clear();
+        self.unwatched.clear();
+    }
+
+    /// Watches the Files tree's folders: batches holding a folder no longer
+    /// wanted end, after the folders still wanted are watched again, so
+    /// none goes unwatched between; new folders join new batches.
+    async fn watch_folders(
+        &mut self,
+        out: &Reporter<'_>,
+        session: &mut Session,
+        wanted: Vec<Location>,
+    ) -> Result<(), Ended> {
+        let mut deduped: Vec<Location> = Vec::with_capacity(wanted.len());
+        for folder in wanted {
+            if !deduped.contains(&folder) {
+                deduped.push(folder);
+            }
+        }
+        self.wanted = deduped;
+        let wanted = &self.wanted;
+        self.failed.retain(|folder| wanted.contains(folder));
+        let (kept, dropped): (Vec<_>, Vec<_>) = std::mem::take(&mut self.folders)
+            .into_iter()
+            .partition(|(_, batch)| batch.iter().all(|folder| self.wanted.contains(folder)));
+        self.folders = kept;
+        let pool: Vec<Location> = self
+            .wanted
+            .iter()
+            .filter(|folder| {
+                !self.failed.contains(folder) && !self.folders.iter().any(|(_, batch)| batch.contains(folder))
+            })
+            .cloned()
+            .collect();
+        for batch in pool.chunks(FOLDER_BATCH) {
+            self.watch_batch(session, batch.to_vec()).await?;
+        }
+        for (subscription, _) in dropped {
+            let _ = call(session, "file.unwatch", json!({"subscriptionId": subscription})).await?;
+        }
+        self.report_unwatched(out)
+    }
+
+    /// Watches one batch of folders, within [`FOLDER_WATCHES`]; refused or
+    /// past it, they go unwatched.
+    async fn watch_batch(&mut self, session: &mut Session, batch: Vec<Location>) -> Result<(), Ended> {
+        if batch.is_empty() || self.folders.len() >= FOLDER_WATCHES {
+            return Ok(());
+        }
+        if let Ok(watching) = ask::<Watching>(session, "file.watch", json!({"locations": batch})).await? {
+            self.folders.push((watching.subscription_id, batch));
+        }
+        Ok(())
+    }
+
+    /// Tells the TUI which wanted folders no watch holds, when that moved;
+    /// one watched again after it was not is listed again, since a change
+    /// meanwhile went unseen.
+    fn report_unwatched(&mut self, out: &Reporter<'_>) -> Result<(), Ended> {
+        let unwatched: Vec<Location> = self
+            .wanted
+            .iter()
+            .filter(|folder| !self.folders.iter().any(|(_, batch)| batch.contains(folder)))
+            .cloned()
+            .collect();
+        let rewatched: Vec<Location> = self
+            .unwatched
+            .iter()
+            .filter(|folder| self.wanted.contains(folder) && !unwatched.contains(folder))
+            .cloned()
+            .collect();
+        if !rewatched.is_empty() {
+            out.send(Update::Relist(rewatched))?;
+        }
+        if unwatched != self.unwatched {
+            out.send(Update::Unwatched(unwatched.clone()))?;
+            self.unwatched = unwatched;
+        }
+        Ok(())
     }
 
     pub async fn command(
@@ -327,6 +455,7 @@ impl Files {
                     Err(reason) => out.send(Update::File { file, news: FileNews::Failed(reason) })?,
                 }
             }
+            FileCommand::WatchFolders(folders) => self.watch_folders(out, session, folders).await?,
             FileCommand::Unwatch(file) => {
                 let found = self.watches.iter().position(|(_, watched)| *watched == file);
                 if let Some(index) = found {
@@ -399,6 +528,13 @@ impl Files {
     /// A watch event: one report per watched file it touches, of its last
     /// change: renamed with where to, deleted, or changed.
     pub fn event(&self, out: &Reporter<'_>, event: &FileEvent) -> Result<(), Ended> {
+        if self.folders.iter().any(|(id, _)| *id == event.subscription_id) {
+            let relist = relisted(&self.wanted, &event.changes);
+            if !relist.is_empty() {
+                out.send(Update::Relist(relist))?;
+            }
+            return Ok(());
+        }
         let Some((_, file)) = self.watches.iter().find(|(id, _)| *id == event.subscription_id) else { return Ok(()) };
         let last = event.changes.iter().rev().find(|change| {
             !matches!(
@@ -419,12 +555,66 @@ impl Files {
         Ok(())
     }
 
-    /// The daemon ended a watch.
-    pub fn resync(&mut self, out: &Reporter<'_>, subscription: &Id, reason: String) -> Result<(), Ended> {
+    /// The daemon ended a watch. A batch of folders is listed again and
+    /// watched again in halves, so a folder too large to watch (overflow)
+    /// ends only its own watch in the end, and is left unwatched.
+    pub async fn resync(
+        &mut self,
+        out: &Reporter<'_>,
+        session: &mut Session,
+        subscription: &Id,
+        reason: String,
+    ) -> Result<(), Ended> {
+        if let Some(index) = self.folders.iter().position(|(id, _)| id == subscription) {
+            let (_, batch) = self.folders.remove(index);
+            out.send(Update::Relist(batch.clone()))?;
+            if let [folder] = batch.as_slice() {
+                self.failed.push(folder.clone());
+            } else {
+                let (first, second) = batch.split_at(batch.len() / 2);
+                self.watch_batch(session, first.to_vec()).await?;
+                self.watch_batch(session, second.to_vec()).await?;
+            }
+            return self.report_unwatched(out);
+        }
         if let Some(index) = self.watches.iter().position(|(id, _)| id == subscription) {
             let (_, file) = self.watches.remove(index);
             out.send(Update::File { file, news: FileNews::Resync(reason) })?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use scryne_protocol::events::FileChange;
+    use scryne_protocol::types::Name;
+
+    use super::*;
+
+    fn at(names: &[&str]) -> Location {
+        Location {
+            workspace_id: Id::new("w1").unwrap(),
+            root_id: Id::new("r1").unwrap(),
+            segments: names.iter().map(|name| Name::utf8(*name)).collect(),
+        }
+    }
+
+    fn change(location: Location, kind: FileChangeKind, to: Option<Location>) -> FileChange {
+        FileChange { location, kind, to, native_id: None }
+    }
+
+    /// A child added lists its folder again; a folder renamed lists the
+    /// folders it left and joined, and itself where still wanted; a change
+    /// in a folder no longer wanted lists nothing.
+    #[test]
+    fn a_watch_event_lists_again_the_wanted_folders_it_touches() {
+        let wanted = [at(&[]), at(&["docs"]), at(&["src"]), at(&["src", "tui"])];
+        let added = change(at(&["docs", "new"]), FileChangeKind::ChildAdded, None);
+        assert_eq!(relisted(&wanted, &[added.clone(), added]), [at(&["docs"])], "once");
+        let moved = change(at(&["src", "tui"]), FileChangeKind::Renamed, Some(at(&["docs", "tui"])));
+        assert_eq!(relisted(&wanted, &[moved]), [at(&["src", "tui"]), at(&["src"]), at(&["docs"])]);
+        let elsewhere = change(at(&["tools", "x"]), FileChangeKind::ChildRemoved, None);
+        assert!(relisted(&wanted, &[elsewhere]).is_empty(), "tools is not wanted");
     }
 }

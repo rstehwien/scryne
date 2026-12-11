@@ -545,6 +545,27 @@ fn a_folder_of_2005_files_lists_2000_and_says_how_many_more_find_file_reaches() 
     assert!(shot.contains("entry-1999.md") && !shot.contains("entry-2000.md"), "{}", shot.text());
 }
 
+/// Finding (020 Phase 12): the Files tree watches its expanded folders, so
+/// a folder a shell makes in atlas's expanded `docs` appears in the tree
+/// with no user action.
+#[test]
+fn a_folder_a_shell_makes_in_an_expanded_folder_appears_with_no_user_action() {
+    let sandbox = Sandbox::new();
+    let tty = sandbox.started(120, 40);
+    tty.click(tty.shot().locate("atlas"));
+    tty.key(Key::Right);
+    tty.click(tty.wait_for("▸ docs").locate("▸ docs"));
+    tty.key(Key::Right);
+    tty.wait_for("design.md");
+    tty.keys(&[Key::Ctrl('k'), Key::Char('a'), Key::Char('t')]);
+    // New shell here on the selected folder starts the shell in it.
+    tty.wait_for("Input → shell Shell · docs");
+    tty.wait_for("control free");
+    tty.type_text("mkdir made-by-shell\r");
+    let shot = tty.wait_until("the shell's folder in the tree", |shot| !rows_with(shot, "▸ made-by-shell").is_empty());
+    assert!(sandbox.alpha.work.join("atlas").join("docs").join("made-by-shell").is_dir(), "{}", shot.text());
+}
+
 /// Whether the first navigator row holding `text` ends in `end`.
 fn ends(shot: &Shot, text: &str, end: char) -> bool {
     rows_with(shot, text).first().is_some_and(|(_, row)| row.ends_with(end))

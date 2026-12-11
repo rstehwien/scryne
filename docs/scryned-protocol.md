@@ -853,7 +853,10 @@ not change an attachment's state are ignored.
 Expected revisions carry the observed state so a newer attention is never lost to
 a stale click. In-band reports are display data: they never authorize input or
 commands. Rows persist across daemon restart; `exited` rows follow the 24-hour
-exit-history rule and are removed with `terminal.remove`.
+exit-history rule and are removed with `terminal.remove`. A session a restart
+finds `lost` loses what its process was doing: a `working` or `needs*` row
+becomes `unknown`, read, with source `exit`, no message and its `since` kept;
+`done`, `error`, `exited` and `idle` rows are kept as they were.
 
 ### Git
 

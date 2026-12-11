@@ -154,11 +154,15 @@ impl Listing {
     }
 }
 
+/// A location's folder: its root and the names below it.
+pub fn folder_of(location: &Location) -> Folder {
+    (location.root_id.clone(), location.segments.iter().map(|name| name.value.clone()).collect())
+}
+
 impl Workspace {
     /// A page of a folder's entries arrived.
     pub(super) fn listed(&mut self, folder: &Location, first: bool, outcome: Result<Listed, String>) {
-        let key = (folder.root_id.clone(), folder.segments.iter().map(|name| name.value.clone()).collect());
-        self.listings.entry(key).or_default().take(first, outcome);
+        self.listings.entry(folder_of(folder)).or_default().take(first, outcome);
     }
 
     /// The location of a folder under a root.
@@ -406,7 +410,10 @@ impl App {
     /// name filters' searches, and the file finder's next name search, as
     /// worker commands.
     pub(super) fn reconcile_files(&mut self, effects: &mut Vec<Effect>) {
-        for (name, _, root, segments) in self.nav().shown_folders(self.workspaces()) {
+        let shown = self.nav().shown_folders(self.workspaces());
+        // Watched before they are listed, so no change falls between.
+        self.reconcile_folder_watches(&shown, effects);
+        for (name, _, root, segments) in shown {
             self.list_folder(&name, root, segments, effects);
         }
         self.reconcile_name_filters(effects);
@@ -459,6 +466,32 @@ impl App {
         let scope = format!("{} · searching names…", finder.scope);
         if let Some(picker) = self.finder_picker() {
             picker.scope = scope;
+        }
+    }
+
+    /// Each live workspace's worker watches the folders its Files trees
+    /// show expanded, and no others: told the whole set whenever it moves.
+    fn reconcile_folder_watches(&mut self, shown: &[(String, Id, Id, Vec<String>)], effects: &mut Vec<Effect>) {
+        for index in 0..self.workspaces().len() {
+            let space = &self.workspaces()[index];
+            if !space.live() {
+                continue;
+            }
+            let wanted: std::collections::BTreeSet<Folder> = shown
+                .iter()
+                .filter(|(name, _, root, _)| *name == space.name && space.row("root", root).is_some())
+                .map(|(_, _, root, segments)| (root.clone(), segments.clone()))
+                .collect();
+            if wanted == space.watched_folders {
+                continue;
+            }
+            let folders = wanted.iter().map(|(root, segments)| space.folder_location(root, segments)).collect();
+            effects.push(Effect::Link(index, Command::Files(FileCommand::WatchFolders(folders))));
+            let name = space.name.clone();
+            if let Some(space) = self.workspace_mut(&name) {
+                space.unwatched_folders.retain(|folder| wanted.contains(folder));
+                space.watched_folders = wanted;
+            }
         }
     }
 

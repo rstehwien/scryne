@@ -772,6 +772,52 @@ async fn exit_attention_survives_reconnect_and_restart_and_goes_with_remove() {
     assert_eq!(client.attention(&failed).await, Value::Null, "removal takes the attention row");
 }
 
+/// A session the last daemon ran is lost to the next one, and so is what
+/// it was doing: an agent that asked a question no longer needs input,
+/// working is no longer known, while a completion and an error, which
+/// happened, are kept as they were.
+#[tokio::test]
+async fn a_lost_sessions_attention_no_longer_needs_input() {
+    let dir = fresh_dir();
+    let daemon = daemon_at(dir.clone(), &json!({}));
+    let mut client = connect(&daemon).await;
+    let asking = client.create(&daemon, json!({})).await;
+    let working = client.create(&daemon, json!({})).await;
+    let finished = client.create(&daemon, json!({})).await;
+    let blocked = client
+        .mutate(
+            "session.report",
+            json!({"sessionId": asking, "state": "blocked", "kind": "question",
+            "message": "Proceed?"}),
+        )
+        .await["row"]
+        .clone();
+    assert_eq!((&blocked["value"]["status"], &blocked["value"]["unread"]), (&json!("needsInput"), &json!(true)));
+    assert_eq!(client.report(&working, "working").await["value"]["status"], "working");
+    let done = client.report(&finished, "done").await;
+    assert_eq!(done["value"]["status"], "done");
+    drop(client);
+
+    stop_keeping_state(daemon);
+    let restarted = daemon_at(dir, &json!({}));
+    let mut client = connect(&restarted).await;
+    let lost = client.attention(&asking).await;
+    let value = &lost["value"];
+    assert_eq!(
+        (&value["status"], &value["unread"], &value["message"], &value["source"]),
+        (&json!("unknown"), &json!(false), &Value::Null, &json!("exit")),
+        "{lost}"
+    );
+    assert_ne!(lost["revision"], blocked["revision"], "a changed row has a new revision");
+    assert_eq!(client.attention(&working).await["value"]["status"], "unknown");
+    assert_eq!(client.attention(&finished).await, done, "a completion is kept");
+    let subscribed = client.result("state.subscribe", json!({"kinds": ["session"]})).await;
+    let page = client.result("state.page", json!({"snapshotId": subscribed["snapshotId"]})).await;
+    let state =
+        page["rows"].as_array().unwrap().iter().find(|row| row["id"] == asking).unwrap()["value"]["state"].clone();
+    assert_eq!(state, "lost");
+}
+
 /// A session a client ends on purpose (`terminal.end`) exits: its
 /// attention is `exited` and read, never an error, though the process
 /// died of a hang-up before anyone typed.

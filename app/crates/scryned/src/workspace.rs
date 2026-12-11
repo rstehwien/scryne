@@ -6,7 +6,7 @@
 //! Profiles are the settings file's, then the detected ones it neither
 //! replaces nor excludes.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
@@ -245,11 +245,18 @@ impl Workspace {
         }
         initial.extend(stored.projects);
         let histories = state.join("terminals");
+        let mut lost = HashSet::new();
         for row in stored.sessions {
-            initial.push(Self::restarted(row, &histories));
+            let row = Self::restarted(row, &histories);
+            if row.value.get("state").and_then(Value::as_str) == Some("lost") {
+                lost.insert(row.id.clone());
+            }
+            initial.push(row);
         }
-        // Attention keeps its read and dismissed state across a restart.
-        initial.extend(stored.attention);
+        // Attention keeps its read and dismissed state across a restart; a
+        // lost session's says no more than the daemon knows.
+        initial
+            .extend(stored.attention.into_iter().map(|row| if lost.contains(&row.id) { Self::lost(row) } else { row }));
         let configured = profile_rows(&settings.profiles);
         initial.extend(configured.iter().cloned());
         let live = Live {
@@ -297,6 +304,24 @@ impl Workspace {
         value.insert("control".into(), json!({"generation": generation, "holder": null, "leaseRemainingMs": 0}));
         value.insert("history".into(), json!(if state == "exited" && kept { "available" } else { "unavailable" }));
         if value == row.value { row } else { Row { revision: new_id(), value, ..row } }
+    }
+
+    /// A lost session's attention row: what the process was doing or
+    /// waiting for went with it, so working and `needs*` become `unknown`,
+    /// read, with source `exit` and no message. A completion or an error,
+    /// which happened, is kept, and so is `since`: when the process was
+    /// lost is not known.
+    fn lost(row: Row) -> Row {
+        let status = row.value.get("status").and_then(Value::as_str);
+        if !matches!(status, Some("working" | "needsPermission" | "needsInput" | "needsAuth")) {
+            return row;
+        }
+        let mut value = row.value.clone();
+        value.insert("status".into(), json!("unknown"));
+        value.insert("source".into(), json!("exit"));
+        value.insert("unread".into(), json!(false));
+        value.insert("message".into(), Value::Null);
+        Row { revision: new_id(), value, ..row }
     }
 
     /// The daemon's state directory.

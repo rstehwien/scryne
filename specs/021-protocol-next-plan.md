@@ -1597,15 +1597,15 @@ real host and on Windows' OpenSSH.
 Goal: Attention's words and counts match their sessions, and an expanded Files tree notices outside changes.
 
 ### Tasks
-- [ ] Finding (018 Phase 13): the Attention panel words a read exit as
+- [x] Finding (018 Phase 13): the Attention panel words a read exit as
       the session's row does, not `done` (`tui/attention.rs`).
-- [ ] Finding (019 Phase 09): a project row's `?` count includes only
+- [x] Finding (019 Phase 09): a project row's `?` count includes only
       sessions that need input. Atlas read `? 2` with one agent needing
       input and one done.
-- [ ] Finding (019 Phase 09): a lost session's Attention no longer reads
+- [x] Finding (019 Phase 09): a lost session's Attention no longer reads
       `? input`. Fix it where the stale state is kept: the daemon's
       `attention.rs` or `workspace.rs` `restarted`, or the client.
-- [ ] Finding (020 Phase 12): the Files tree watches its expanded folders
+- [x] Finding (020 Phase 12): the Files tree watches its expanded folders
       through `file.watch`, which takes folders (`browse.rs`,
       `fetch.rs`), and lists a folder again on its event. A collapsed
       folder is unwatched, within the subscription limits.
@@ -1630,6 +1630,77 @@ Goal: Attention's words and counts match their sessions, and an expanded Files t
 ### Notes
 - These findings were routed here because they concern the Attention
   model and file watching.
+
+### Evidence
+
+Modules changed:
+- `scry` `tui/summary.rs`: `ended`, `need_glyph` and `word`, shared by a
+  session's row and the Attention panel, so a read exit of a session
+  ended on purpose reads `ended` in both, `done` otherwise.
+- `tui/attention.rs`: the line's glyph and word come from `summary`.
+- `tui/navigator.rs`: `state` uses the shared word; `badges` gives each
+  need its own badge and count (`? 1 ✗ 1 ● 1`), the most pressing first;
+  `UNWATCHED`, the note under an expanded folder no watch holds.
+- `scryned` `workspace.rs`: `Workspace::open` passes a lost session's
+  stored attention row through `lost`: `working` and `needs*` become
+  `unknown`, read, source `exit`, no message, new revision, `since`
+  kept; `done`, `error`, `exited` and `idle` are kept.
+- `tui/fetch.rs`: `FileCommand::WatchFolders` (the whole set); `Files`
+  watches the tree's folders in batches of up to `FOLDER_BATCH` (200) in
+  at most `FOLDER_WATCHES` (4) subscriptions, watching still-wanted
+  folders again before ending a batch that held a collapsed one;
+  `relisted` maps an event's changes to the wanted folders they touch; a
+  resynced batch is listed again and watched again in halves, so a folder
+  too large to watch ends only its own watch and is left unwatched;
+  `Update::Unwatched` reports the wanted folders no watch holds, and one
+  watched again is listed again.
+- `tui/link.rs`: `Files::resync` is async and takes the session.
+- `tui/model.rs`: `Update::Relist` (marks listings stale),
+  `Update::Unwatched`; `Workspace.watched_folders` and
+  `unwatched_folders`, cleared when the connection goes.
+- `tui/browse.rs`: `folder_of`; `reconcile_folder_watches` sends each
+  live workspace's expanded folders when the set moves, before the
+  listings, so no change falls between watch and list.
+- `docs/scryned-protocol.md` (Attention): a lost session's attention.
+
+Tests added:
+- `attention::tests::a_read_exit_is_worded_as_its_sessions_row_words_it`
+  (red: `done` for the ended session).
+- `navigator::tests::a_project_rows_input_count_holds_only_the_sessions_that_need_input`
+  (red: `? 3`).
+- `scryned/tests/attention.rs` `a_lost_sessions_attention_no_longer_needs_input`
+  (red: `needsInput`, unread, after the restart).
+- `browse::tests::expanded_folders_are_watched_and_a_change_made_elsewhere_lists_one_again`,
+  `fetch::tests::a_watch_event_lists_again_the_wanted_folders_it_touches`.
+- `tests/navigator.rs`
+  `a_folder_a_shell_makes_in_an_expanded_folder_appears_with_no_user_action`
+  (red with the watches turned off: the folder never appeared).
+
+Test count: 1187 before, 1193 after (`cargo test --workspace`, Linux).
+
+Expected text changed: none.
+
+Checks: `cargo fmt --check` pass; `cargo clippy` (pedantic, `-D
+warnings`) pass; `cargo test --workspace` pass (1193); wasm32
+`scryne-protocol` pass; wasm32 `scryne-client` pass; Windows clippy
+pass; Windows build pass; `cargo audit` pass (8 allowed warnings);
+`cargo deny check licenses` pass.
+
+Drafts used: questions 04, 5 (a project row's badges, one per need) and
+6 (a lost session's attention), both drafted in this phase.
+
+Deviations:
+- The project row's other needs keep their own badges rather than
+  disappearing (question 5's draft).
+- The tree's location browser in dialogs is not watched; only the
+  navigator's expanded folders.
+- No review capture: the badges already show in existing captures, and
+  the unwatched note needs more than 800 expanded folders or a refused
+  watch, which no capture script sets up.
+- A session marked lost while the daemon runs (a panicked session task)
+  keeps its attention row; only a restart's lost sessions change.
+
+Developer observations added to Phase 16: none.
 
 ## Phase 13 - Review captures
 

@@ -971,3 +971,85 @@ fn reveal_in_files_selects_a_file_once_listed_and_show_changes_opens_a_changed_o
     // A file in no project's Files is refused.
     assert!(app.check(Cmd::RevealInFiles, &doc_target("/elsewhere/x.md")).is_err());
 }
+
+/// Folders by root and the names below it.
+type Watched = Vec<(String, Vec<String>)>;
+
+/// The folders each `WatchFolders` asks to watch, with the effect's place
+/// among `effects`.
+fn watches(effects: &[Effect]) -> Vec<(usize, Watched)> {
+    effects
+        .iter()
+        .enumerate()
+        .filter_map(|(at, effect)| match effect {
+            Effect::Link(0, Command::Files(FileCommand::WatchFolders(folders))) => Some((
+                at,
+                folders.iter().map(|folder| (folder.root_id.as_str().to_string(), segments(folder))).collect(),
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Finding (020 Phase 12): the Files tree watches the folders it shows
+/// expanded, each before it is listed; a change made elsewhere lists a
+/// folder again with no user action; a collapsed folder is unwatched; a
+/// folder no watch holds says so; a new connection watches afresh.
+#[test]
+fn expanded_folders_are_watched_and_a_change_made_elsewhere_lists_one_again() {
+    let mut app = app();
+    assert!(watches(&settle(&mut app)).is_empty(), "nothing expanded, nothing watched");
+    app.activate_project("alpha", &id("p2"));
+    app.focus_group("projects");
+    let effects = settle(&mut app);
+    let watched = watches(&effects);
+    assert_eq!(watched.iter().map(|(_, set)| set.clone()).collect::<Vec<_>>(), [vec![("r2".to_string(), Vec::new())]]);
+    let list = effects
+        .iter()
+        .position(|effect| matches!(effect, Effect::Link(0, Command::Files(FileCommand::List { .. }))))
+        .unwrap();
+    assert!(watched[0].0 < list, "watched before it is listed: {effects:?}");
+    listed(&mut app, folder("r2", &[]), true, vec![file("ideas.md"), dir("drafts")], None);
+    assert!(watches(&settle(&mut app)).is_empty(), "the same set is not sent again");
+
+    let drafts = Key::Folder("alpha".into(), id("p2"), id("r2"), vec!["drafts".into()]);
+    app.select_row(drafts.clone());
+    press(&mut app, KeyCode::Right);
+    let effects = settle(&mut app);
+    let both = vec![("r2".to_string(), Vec::new()), ("r2".to_string(), vec!["drafts".to_string()])];
+    assert_eq!(watches(&effects).into_iter().map(|(_, set)| set).collect::<Vec<_>>(), [both]);
+    listed(&mut app, folder("r2", &["drafts"]), true, Vec::new(), None);
+    assert!(lists(&settle(&mut app)).is_empty(), "drafts is listed");
+
+    // A shell made a folder in drafts: listed again, its entries kept meanwhile.
+    update(&mut app, Update::Relist(vec![folder("r2", &["drafts"]), folder("r9", &["gone"])]));
+    assert_eq!(lists(&settle(&mut app)), [(vec!["drafts".to_string()], None)]);
+    listed(&mut app, folder("r2", &["drafts"]), true, vec![dir("made-elsewhere")], None);
+    assert!(draw(&mut app).contains("▸ made-elsewhere"));
+
+    // Collapsed: no longer watched.
+    app.select_row(drafts);
+    press(&mut app, KeyCode::Left);
+    let effects = settle(&mut app);
+    assert_eq!(
+        watches(&effects).into_iter().map(|(_, set)| set).collect::<Vec<_>>(),
+        [vec![("r2".to_string(), Vec::new())]]
+    );
+
+    // A folder no watch holds says so in the tree.
+    assert!(!draw(&mut app).contains(crate::tui::navigator::UNWATCHED));
+    update(&mut app, Update::Unwatched(vec![folder("r2", &[])]));
+    assert!(draw(&mut app).contains("Not watched"), "{}", draw(&mut app));
+    update(&mut app, Update::Unwatched(Vec::new()));
+    assert!(!draw(&mut app).contains("Not watched"));
+
+    // The watches went with the connection: the next one watches afresh.
+    update(&mut app, Update::Link(Link::Disconnected { reason: "gone".into(), retry: None }));
+    assert!(watches(&settle(&mut app)).is_empty(), "nothing is watched while disconnected");
+    update(&mut app, Update::Snapshot(rows()));
+    update(&mut app, Update::Link(Link::Connected));
+    assert_eq!(
+        watches(&settle(&mut app)).into_iter().map(|(_, set)| set).collect::<Vec<_>>(),
+        [vec![("r2".to_string(), Vec::new())]]
+    );
+}

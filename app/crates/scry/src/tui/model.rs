@@ -203,6 +203,12 @@ pub enum Update {
         request: u64,
         outcome: Result<scryne_protocol::methods::NameHits, String>,
     },
+    /// Folders of the Files tree that changed on the host, by anyone: they
+    /// are listed again.
+    Relist(Vec<Location>),
+    /// The Files tree's folders that no watch holds, all of them each time:
+    /// past the watches' limit, or refused by the daemon.
+    Unwatched(Vec<Location>),
     /// A page of a host folder's subfolders, asked for by number: the
     /// first page, or the next one.
     Folders {
@@ -315,6 +321,12 @@ pub struct Workspace {
     changes: BTreeMap<Id, Option<Changes>>,
     /// Folders listed for the navigator, by root and the names under it.
     pub listings: BTreeMap<super::browse::Folder, super::browse::Listing>,
+    /// The Files tree's folders its worker was last asked to watch; none
+    /// once the connection goes, since its watches go with it.
+    pub watched_folders: BTreeSet<super::browse::Folder>,
+    /// Of those, the ones no watch holds: changes made elsewhere show only
+    /// when they are listed again.
+    pub unwatched_folders: BTreeSet<super::browse::Folder>,
     /// Each project's name filter search, by project.
     pub names: BTreeMap<Id, super::browse::NameSearch>,
     /// Counts changes to the workspace's files this client knows of: its
@@ -370,6 +382,8 @@ impl Workspace {
             synced: false,
             changes: BTreeMap::new(),
             listings: BTreeMap::new(),
+            watched_folders: BTreeSet::new(),
+            unwatched_folders: BTreeSet::new(),
             names: BTreeMap::new(),
             files_seen: 0,
             no_desktop: None,
@@ -417,6 +431,9 @@ impl Workspace {
                     for listing in self.listings.values_mut() {
                         listing.lost();
                     }
+                    // So did the watches: the next connection watches afresh.
+                    self.watched_folders.clear();
+                    self.unwatched_folders.clear();
                     for search in self.names.values_mut() {
                         search.asked = None;
                     }
@@ -464,6 +481,16 @@ impl Workspace {
                 self.files_seen += 1;
             }
             Update::Listed { folder, first, outcome } => self.listed(&folder, first, outcome),
+            Update::Relist(folders) => {
+                for folder in &folders {
+                    if let Some(listing) = self.listings.get_mut(&super::browse::folder_of(folder)) {
+                        listing.stale = true;
+                    }
+                }
+            }
+            Update::Unwatched(folders) => {
+                self.unwatched_folders = folders.iter().map(super::browse::folder_of).collect();
+            }
             // The app keeps terminals, creations, notices and documents.
             Update::Terminal { .. }
             | Update::Created { .. }

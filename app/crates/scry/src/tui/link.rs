@@ -510,7 +510,7 @@ async fn follow_terminals(
                             out.send(Update::Settings(Box::new(settings_of(session, false).await?)))?;
                         }
                         DaemonEvent::ResyncRequired(resync) if files.owns(&resync.subscription_id) => {
-                            files.resync(&out, &resync.subscription_id, resync.reason)?;
+                            files.resync(&out, session, &resync.subscription_id, resync.reason).await?;
                         }
                         DaemonEvent::ResyncRequired(_) => {
                             view.resync();
