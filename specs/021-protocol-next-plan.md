@@ -1,0 +1,770 @@
+# Plan 021-protocol-next
+
+Spec: [021-protocol-next-spec.md](021-protocol-next-spec.md).
+Status: approved for implementation by the developer's run-through instruction (2026-12-10).
+Open drafts: [021-protocol-next-questions-04.md](021-protocol-next-questions-04.md).
+
+Findings from earlier specs taken in: Phases 09, 11 and 12 (each marked "Finding").
+Not this spec (to 022 or later): Review changes setting the Changed filter, the glyph override notice overwritten, ratatui's `unstable-rendered-line-info`, two agents' tabs named alike, and the palette's target line at 100 columns.
+
+## Run rules
+
+Phases 01–15 run one at a time, each in a fresh subagent, with a commit at
+each phase's end; Phase 16 is the developer's.
+
+- Pass all nine checks in `AGENTS.md` before marking a phase complete,
+  the wasm32 builds of `scryne-protocol` and `scryne-client`, the Windows
+  cross-build and `cargo audit` included.
+- Phase 01 sets protocol 0.3. Later phases change the 0.3 contract without
+  another bump. Each phase updates `docs/scryned-protocol.md` for its own
+  change, so `scryne-protocol/tests/golden.rs` decodes every example, and
+  deletes that section from `docs/scryned-protocol-next.md`.
+- Dependencies: `toml` joins `scryned` (Phase 02; already in the tree at
+  1.x through `scry`); `opener` leaves `scry` (Phase 06); `windows-sys`
+  gains `Win32_UI_Shell` (Phase 06). No new crate. Stop and report if
+  anything more seems needed.
+- Tests never touch the user's daemon, client directories, secrets,
+  `~/.ssh`, clipboard, Trash or desktop. Use temporary worlds, the
+  sandbox and `SCRYNE_CREDENTIAL_STORE=file`. From Phase 06, `World` sets
+  `SCRYNED_TEST_OPENER` for every test daemon; the real opener runs only
+  with `SCRYNE_TEST_REAL_OPENER=1`.
+- Test daemons' settings turn detection off. A detection test turns it on
+  and sets `env.PATH` to a temporary folder of fixture programs, so no
+  program of the developer's is ever detected.
+- Daemon behaviour is tested in-process in `app/crates/scryned/tests/`.
+  New files: `settings.rs`, `profiles.rs` and `host.rs`. Extend
+  `connection.rs`, `terminals.rs`, `git.rs`, `files.rs` and
+  `attention.rs`. Client and TUI tests go end to end in
+  `app/integration-tests/tests/`, with a new `protocol.rs`; model tests
+  sit beside their module. Visible states get review captures in the three
+  themes of `tests/captures.rs`.
+- Change an existing test's expected text only where the behaviour, row,
+  menu or status line itself changed; Evidence lists each. Settings
+  fixtures rewritten as TOML are a format change.
+- Questions 04's recommendations are drafts. Build them, name them in
+  Evidence, and do not fold them into the spec.
+- Each phase ends with an Evidence block: modules changed, tests added,
+  test count, check results, deviations, drafts used, and developer
+  observations added to Phase 16.
+- An agent never marks a developer observation passed, and an observation
+  never stops the run.
+
+## Gaps
+
+- `app/crates/scryned/src/server/dispatch.rs:63`: initialize is decoded strictly before its version is compared, so a different shape gives `-32602`, not both versions; questions 04, 1.
+- `app/crates/scryned/src/server/mod.rs:193`: every service copies `limits` at start, and initialize hands them to clients once; questions 04, 2.
+- `specs/021-protocol-next-spec.md:158`: `host.listFolders` has no contract text in either protocol document; questions 04, 3.
+- `app/crates/scryne-protocol/src/methods.rs:1794`: the next contract says detection uses `profile.probe`'s lookup, but no daemon answers `profile.probe`. Phase 04 builds the lookup and leaves `profile.probe` as it is.
+
+## Phase 01 - Protocol 0.3: one exact version, agents only by profile
+
+Goal: `scryned` and every client speak 0.3, refuse any other version with both versions shown, and mark a session as an agent only by its profile.
+
+### Tasks
+- [ ] `scryne-protocol`: `VERSION` 0.3 (`types.rs`), and
+      `Version::compatible` requires an exact major and minor.
+      `Descriptor.version` replaces `versions`. `InitializeParams.version`
+      replaces `versions` and both capability lists, and
+      `InitializeResult` drops `capabilities`.
+- [ ] `TerminalCreate` loses `agent`, and `terminal.startAgent` leaves
+      the method table. `scryned` `terminals/calls.rs` takes `agent` from
+      the profile alone. `scryne-status` drops `start_agent` and its test.
+- [ ] `scryned` `server/dispatch.rs`: authenticate, then compare
+      `version` before decoding the rest strictly. A mismatch is `-32002`
+      with `clientVersion` and `serverVersion`, then close 1008 (questions
+      04, 1). `SCRYNED_TEST_PROTOCOL_VERSION` makes a test daemon claim
+      another version, as `SCRYNED_TEST_TRASH_DIR` gives it a Trash.
+- [ ] `scryne-client` `connection.rs`: `Config` loses its capability
+      lists, and a new `Lost::Incompatible { client, server }`. A
+      descriptor with `versions`, or a `-32602` to initialize, reads as
+      0.2 (questions 04, 1).
+- [ ] `scry` (`native.rs` `describe`) prints both versions and says to
+      install a `scry` and `scryned` that speak the same protocol version.
+      `scry tui` (`link.rs`, `model.rs` `Link`) shows the same on the band.
+- [ ] Node `light-client/scryne.ts`, `a04.ts`, `wasm-host.mjs` and
+      `scryne-client` `wasm.rs`: the 0.3 initialize.
+- [ ] Docs: `docs/scryned-protocol.md` Status, Types and evolution, the
+      descriptor, initialize, the error table and the initialize
+      exchanges; `scryned-protocol-next.md` loses Exact-version
+      initialization and Agent sessions.
+
+### Acceptance criteria
+- `scryned/tests/connection.rs`: a 0.4 client gets `-32002` with both
+  versions, then close 1008. A bad token is refused as before, revealing
+  no versions.
+- `scryned/tests/terminals.rs`: `terminal.create` with `agent` gets
+  `-32602`, and `terminal.startAgent` gets `-32601`. An agent profile makes
+  an agent, and an `argv` launch makes a shell.
+- `scryne-client` unit tests: a 0.2 descriptor and a `-32602` initialize
+  read as 0.2.
+- `tests/protocol.rs`: a CLI command against a daemon with the seam
+  prints both versions. In `scry tui`, beta's band shows both while
+  alpha's project opens and a draft edits.
+- `tests/conformance.rs`: the Node clients and the WebAssembly host pass
+  against 0.3.
+
+### Out of scope
+- The other 0.3 methods (later phases); updating either program.
+
+### Risks / blockers
+- The descriptor shape changes every route at once; `tests/platform.rs`
+  and `routes.rs` catch a route left on `versions`.
+
+### Notes
+- 0.3 ships whole with Phase 14; there are no intermediate releases.
+
+## Phase 02 - Daemon settings in TOML
+
+Goal: `scryned` reads `settings.toml`, places every refusal at a line and column, and every test, script and document writes TOML.
+
+### Tasks
+- [ ] `scryned` gains `toml`. `settings.rs` parses TOML into today's
+      keys, with `[profiles.ID]` tables, in the file's order, and an
+      absent field where JSON had `null`. `strip_jsonc` goes.
+- [ ] `SettingsError {message, line, column}` (one-based) in
+      `scryne-protocol` `methods.rs`. A parse error takes the parser's
+      span, and a validation error takes its key's span.
+- [ ] `paths.rs`: `settings.toml` on every platform, with
+      `SCRYNED_CONFIG` unchanged. A `settings.jsonc` is never read
+      (questions 01, 9).
+- [ ] One test helper turns a `serde_json` value into TOML text. Settings
+      writers use it: `integration-tests` `world.rs` and `sandbox.rs`
+      (`SETTINGS`, `with_agent`); `tests/platform.rs`, `tui.rs` and
+      `editing.rs`; and `scryned/tests/*`.
+- [ ] `scry tui` `sessions.rs` `settings_file` and `example_profile`:
+      the TOML path and a `[profiles.ID]` example.
+- [ ] `scripts/tui-sandbox.sh`, `tui-sandbox.ps1` and
+      `scryned-container.sh` write TOML.
+- [ ] Docs: `docs/scryned-protocol.md` has the paths table and shows
+      every settings example in TOML (spec Settings file 2), and
+      `docs/platform-testing.md` gives the TOML path.
+
+### Acceptance criteria
+- `settings.rs` tests: every current case, in TOML. Each refusal names
+  its key's line and column, and profile order follows the file.
+- `scryned/tests/daemon.rs`: a daemon starts from `settings.toml`. An
+  invalid file stops the start and names its line and column.
+- The suites pass unchanged apart from the path and example text, which
+  Evidence lists.
+
+### Out of scope
+- Reload, `profileDetection` and `git` (Phases 03–05).
+
+### Risks / blockers
+- Profile order: `toml`'s map has to keep insertion order
+  (`preserve_order`), or the parse takes keys from spans. Check the
+  features `scry` already enables.
+- Errors that `serde` raises from a profile carry no span; find the
+  table's span with `toml::Spanned` and report that.
+
+### Notes
+- Keys and values stay the same; only the format changes.
+
+## Phase 03 - Reload, the settings file and saving it
+
+Goal: the daemon applies a changed settings file within five seconds, reports an invalid one, and serves and saves its own file.
+
+### Tasks
+- [ ] `workspace.rs`: the settings view, profiles, `env`, `scrubEnv` and
+      discovery live behind one lock, so a reload replaces them. Profile
+      rows change through the hub's journal. A change to `env` or
+      `scrubEnv` captures the launch environment again, off the async
+      threads.
+- [ ] `server/mod.rs`: `watch_settings` sits beside `watch_credentials`.
+      It polls once a second by size, modification time and digest.
+      Parse and validate the whole file before applying any of it: a
+      valid file is applied, then `event.settingsChanged`. An invalid file
+      sets `error` and changes nothing. Listener certificate files are
+      read again into their acceptors.
+- [ ] `daemon.settings` gains `error` and `pendingRestart`: `listeners`,
+      `allowedOrigins` and `limits` (questions 04, 2).
+- [ ] `daemon.settingsFile` (V) returns the path, the text and a revision
+      (the bytes' digest). For a missing file it returns a commented
+      example of every key, with a null revision.
+- [ ] `daemon.saveSettings` (mutation) deduplicates by operation ID.
+      Invalid text gets `-32602` with a `SettingsError` in
+      `data.details`. A stale revision gets `conflict` with the current
+      one. Valid text is written atomically (temporary file and rename),
+      then applied as a reload is.
+- [ ] `scryne-client`: typed calls for both methods.
+- [ ] Docs: Daemon settings and environment; `scryned-protocol-next.md`
+      loses Daemon settings file.
+
+### Acceptance criteria
+- `scryned/tests/settings.rs`:
+  - A valid change on disk is applied within five seconds, then
+    `event.settingsChanged` and new profile rows follow.
+  - An invalid change keeps the running profiles, and `error` gives its
+    line and column. A later valid file clears it.
+  - A changed listener, and changed limits, show in `pendingRestart`.
+  - On a missing file, `daemon.settingsFile` returns the example, which
+    parses, with a null revision.
+  - `daemon.saveSettings` with invalid text, or with a stale revision,
+    leaves the file and the running settings unchanged. Valid text is
+    written, applied and announced. A repeated operation ID returns its
+    stored outcome.
+
+### Out of scope
+- Detection and Git on reload (they hook in at 04 and 05); the client
+  side (09, 10).
+
+### Risks / blockers
+- `Workspace` was built once and is read without locks. Keep the lock
+  narrow, so a terminal launch never waits on a reload.
+- An editor that writes in two steps can be read half-written. That
+  error clears on the next poll.
+
+### Notes
+- An invalid file at start still stops the start, as it does today.
+
+## Phase 04 - Detected launch profiles
+
+Goal: the daemon lists the catalog's agents and shells found on the login `PATH` as detected profiles, and `scry profiles` shows every profile.
+
+### Tasks
+- [ ] New `scryned/src/catalog.rs`: the spec's 19 agents and 7 shells.
+      Each entry has an ID (its command), any command it also needs
+      (Cursor CLI's `cursor-agent`), a kind, `agent` and an icon. Its
+      `resume*` and `restore` come from that CLI's own documentation,
+      cited in a comment; an entry whose resume flags cannot be confirmed
+      gets none.
+- [ ] New `scryned/src/detect.rs` looks up names on the captured login
+      environment's `PATH`, with `PATHEXT` on Windows, and never runs a
+      program. The login shell (`$SHELL`, PowerShell on Windows) is listed
+      once, with ID `shell`.
+- [ ] `settings.rs`: `profileDetection {enabled, exclude}`. The default
+      `shell` profile goes, so the defaults define no profiles.
+- [ ] `scryne-protocol` `rows.rs`: profile rows gain `origin` and `path`.
+      A settings profile with a catalog ID replaces that entry whole, and
+      the settings file is never written.
+- [ ] Detection runs at start once the environment is captured, on
+      reload (Phase 03's hook), and on `profile.detect`, which returns
+      `{added, removed}`.
+- [ ] `scry profiles` lists each profile's ID, name, kind, origin and
+      resolved path.
+- [ ] Docs: the Launch profiles section; `scryned-protocol-next.md` loses
+      Detected launch profiles.
+
+### Acceptance criteria
+- `scryned/tests/profiles.rs`, with fixtures (empty executable files) in
+  a temporary `bin` on `env.PATH`:
+  - Detection is by command. Cursor CLI is detected only with both of
+    its commands.
+  - A settings profile is listed while its program is missing.
+  - An override replaces a catalog entry whole, with no merged field.
+  - An excluded ID is not listed, and detection can be turned off.
+  - After a fixture is added, `profile.detect` reports it as added.
+  - The login shell is listed as `shell`, and the settings file is
+    unchanged.
+  - On Windows, a `.cmd` or `.exe` fixture is found through `PATHEXT`.
+- `tests/cli.rs`: `scry profiles` prints each profile's origin and path.
+
+### Out of scope
+- `profile.probe`; the TUI's lists (09).
+
+### Risks / blockers
+- The login environment can take seconds to capture. Until then
+  `profile.list` holds only settings profiles; the rows that follow come
+  through the journal.
+- A CLI that is not installed cannot be checked with `--help`; the
+  catalog cites each CLI's documentation instead.
+
+### Notes
+- The catalog ships with the daemon build; nothing downloads it.
+
+## Phase 05 - Git program
+
+Goal: Git requests run the Git the daemon resolved, and `scry version` and About show which.
+
+### Tasks
+- [ ] `settings.rs`: `git = { path }`. A path that is not an executable
+      file is a settings error, with its line and column.
+- [ ] `git/command.rs`: a pure `resolve` that tries the setting, then
+      `git` (`git.exe`) on the login `PATH`, then on the daemon's own
+      `PATH`. On macOS, `/usr/bin/git` counts only when `xcode-select -p`
+      succeeds. Every run uses the resolved absolute path in place of
+      `Command::new("git")`.
+- [ ] Git is resolved at start and on reload. With none resolved, every
+      Git request gets `unsupported` naming the places searched, and
+      discovery waits.
+- [ ] `daemon.settings` gains `git: {path, version}|null`; `git
+      --version` runs once per resolution.
+- [ ] `scry version` prints the daemon's Git path and version, and About
+      (`tui/about.rs`) shows them for each workspace.
+- [ ] Docs: Git; `scryned-protocol-next.md` loses Git program.
+
+### Acceptance criteria
+- Unit tests of `resolve`: each source in turn, macOS's rule with the
+  `xcode-select` check stubbed, and none.
+- `scryned/tests/git.rs`:
+  - With Git only on the login `PATH` (a fixture folder linking the real
+    `git`), reads succeed and `daemon.settings` names that path and
+    version.
+  - `git.path` takes precedence.
+  - With no Git, a request gets `unsupported` naming the places.
+  - A reload changes the program used.
+- `tests/cli.rs`: `scry version` prints the Git path. An `about.rs` model
+  test shows it.
+
+### Out of scope
+- Git writes.
+
+### Risks / blockers
+- Fixture links to `git` need symbolic links on Windows. Use a `git.cmd`
+  that forwards to the real one.
+
+### Notes
+- Discovery started before a reload keeps the Git it started with.
+
+## Phase 06 - Host open
+
+Goal: Open in default app and Show in file manager go through `host.open` on every workspace, this machine's included.
+
+### Tasks
+- [ ] `scryne-protocol`: `host.open` (mutation; `location`, `mode`, `allowExecutable`).
+- [ ] `scryned`: an `Opener` adapter in `server::Adapters`, beside
+      `spawner` and `disk`.
+  - macOS runs `open` and `open -R`.
+  - Windows calls `ShellExecuteW` and `explorer /select,`.
+  - Elsewhere it runs `xdg-open` and the `FileManager1.ShowItems` call.
+    These are the commands `tui/host.rs` `command` builds today, moved.
+  - It runs with the captured login environment plus the desktop
+    session's display variables. With no desktop session it returns
+    `unsupported`, reason `no-desktop`.
+- [ ] In `default` mode an executable item (an execute bit, `.app`,
+      `.command`, `.desktop`, a `PATHEXT` extension, a shortcut or an
+      installer) gets `conflict`, reason `executable`, unless
+      `allowExecutable` is set. `show` never executes. Locations resolve
+      inside roots, as other file requests do, and requests deduplicate by
+      operation ID.
+- [ ] `SCRYNED_TEST_OPENER=<file>` records each request as a JSON line
+      and opens nothing. `World` sets it for every test daemon.
+- [ ] `scry tui` `tui/host.rs`: `Open` and `Reveal` become `host.open`
+      calls on the workspace's connection. An `executable` conflict asks,
+      then repeats with `allowExecutable`. A `no-desktop` reply disables
+      both for that workspace, with its reason, until it reconnects.
+      `opener` and `runs_program` leave `scry`.
+- [ ] `.github/workflows/ci.yml`: `SCRYNE_TEST_REAL_OPENER: "1"` on the
+      macOS and Windows runners.
+- [ ] Docs: Files gains `host.open`; `scryned-protocol-next.md` loses
+      Host open.
+
+### Acceptance criteria
+- `scryned/tests/host.rs`:
+  - `default` and `show` reach the seam with the native path.
+  - An executable without `allowExecutable` gets `conflict` and opens
+    nothing; with it, it opens. `show` on an executable shows it.
+  - `no-desktop` is reported through a seam setting.
+  - A repeated operation opens once, and a location outside the roots is
+    refused.
+- Unit tests: each platform's command and executable rules.
+- `tests/protocol.rs`: Show in file manager on beta reaches beta's seam
+  file, and Open on an executable asks first.
+- With `SCRYNE_TEST_REAL_OPENER=1`, a real daemon runs Show in file
+  manager and Open of a `.txt` file.
+
+### Out of scope
+- The Linux desktop check (By hand, Phase 16).
+
+### Risks / blockers
+- The desktop session's variables for a daemon started before login,
+  and how the daemon detects a session on macOS and Windows. Document
+  the rule chosen in Evidence.
+- The real test leaves windows open on disposable runners.
+
+### Notes
+- Item paths reach `xdg-open` and `explorer` as single arguments, never
+  through a shell.
+
+## Phase 07 - Resize admission
+
+Goal: a resize is admitted only from a free terminal or the current holder, and `scry tui` resizes only for deliberate acts.
+
+### Tasks
+- [ ] `scryne-protocol`: `Resize.expected_generation` becomes
+      `Option<U64>` (required, nullable), and `SizeResult` gains
+      `control`.
+- [ ] `terminals/session.rs` `resize` works on the daemon's clock:
+  - Expire the lease first. Validate readiness and dimensions before
+    acquiring.
+  - `null` acquires only a free terminal: generation plus one, this
+    connection the holder.
+  - A generation must match, with this connection the holder.
+  - Anything else gets `conflict` with the current control, and the size
+    is unchanged.
+  - An accepted resize renews the five-second lease. A repeated
+    operation returns its stored outcome without renewing it.
+- [ ] `tui/attachments.rs` `Command::Resize` sends `null` when not
+      holding, and takes the returned control.
+- [ ] `scry tui` `terminal.rs` drops `desired`, and `app/keys.rs` stops
+      sending a refused resize with the next keys. A refusal shows `Sized
+      by another client · Take control` in the status line and is not
+      retried. Attach, reconnect, focus, server size events and hidden
+      layout send no resize.
+- [ ] Docs: Input, control and leases; `scryned-protocol-next.md` loses
+      Deliberate resize admission; `docs/tui-design.md` gets the refused
+      resize rule.
+
+### Acceptance criteria
+- `scryned/tests/terminals.rs`, on a paused clock:
+  - `null` on a free terminal acquires and resizes.
+  - `null` on an occupied one is refused, size unchanged.
+  - The holder with a matching generation renews the lease.
+  - An old generation after takeover is refused.
+  - After expiry, `null` acquires.
+  - A repeated operation does not renew the lease.
+  - A session that is not ready is refused before anything is acquired.
+- `tui/app/tests.rs`: `fit_and_a_refused_resize_kept_until_typing_here`
+  becomes a test that a refusal shows the note and typing sends no
+  resize.
+- `tests/tui.rs`
+  `an_agent_started_here_is_answered_in_its_terminal_and_a_second_client_never_resizes`
+  extended: across attach, reconnect, focus and the first client's
+  resize, the passive client leaves the daemon's size and control row
+  unchanged.
+
+### Out of scope
+- Pixel-size queries beyond carrying `pixels`.
+
+### Risks / blockers
+- Expiry racing a user's resize: refresh control, and acquire only
+  while that resize is in progress.
+
+### Notes
+- Passive views already pad and scroll the canonical screen.
+
+## Phase 08 - Folder completion anywhere on the host
+
+Goal: Add folder… and New project… complete typed paths anywhere on the workspace's host.
+
+### Tasks
+- [ ] `host.listFolders`, shaped as questions 04, 3 drafts:
+      `scryne-protocol` types and a `scryned` handler in a new
+      `files/folders.rs`. A leading `~` expands through
+      `names::home_expanded`. It lists only folders the daemon user can
+      read, a page at a time with `total`, and registers nothing.
+- [ ] `scry tui` `tui/projects.rs` path field (`Host::complete`,
+      `candidates`): ask `host.listFolders` for the typed path's folder
+      on that workspace's connection, for any workspace, in place of
+      completing only inside roots. `~` now completes on remote
+      workspaces as well (018 Phase 07's deviation).
+- [ ] An answer for an older typed path is dropped.
+- [ ] Docs: Roots and projects gains `host.listFolders`.
+
+### Acceptance criteria
+- `scryned/tests/files.rs`:
+  - Only subfolder names are listed; files never are, and hidden folders
+    are flagged.
+  - Paging works with a cursor and `total`.
+  - A file path, and a missing path, are refused with their reasons.
+  - On Unix, an unreadable folder gets `permissionDenied`.
+  - `~` expands, and no root row is added.
+- `projects` tests: completion outside the roots, `~` on a remote
+  workspace, and a stale answer ignored.
+- `tests/navigator.rs`: New project… on beta completes a folder outside
+  its roots.
+
+### Out of scope
+- Completing file names; browsing outside the roots in the Files tree.
+
+### Risks / blockers
+- A folder with thousands of subfolders: the field shows the first page
+  and narrows as the user types.
+
+### Notes
+- `root.add` keeps its own `~` expansion.
+
+## Phase 09 - Profiles in scry tui
+
+Goal: New agent and New shell list settings and detected profiles with their paths, and Copy settings entry copies a profile's TOML.
+
+### Tasks
+- [ ] `tui/sessions.rs` `profile_picker`: settings profiles first, then
+      detected ones, each detected row with its resolved path.
+- [ ] A profile's context menu (`commands.rs`, `menus.rs`) offers Copy
+      settings entry: the full `[profiles.ID]` entry as TOML, without
+      nulls, with a comment naming the resolved path. It copies by the
+      host route (020).
+- [ ] Changed profile rows update an open picker (`model.rs`).
+- [ ] Finding (019 Phase 09): a session whose profile is no longer
+      listed keeps the name it started with; a lost shell no longer reads
+      `❯ sh`.
+
+### Acceptance criteria
+- `sessions` tests: the order, the path shown, and Copy settings entry's
+  text, which `Settings::parse` reads back into the same profile.
+- `tests/arrangement.rs`: alpha with no settings profiles and a fixture
+  agent on its `PATH`, detection on, lists that agent under New agent.
+- A navigator test for the finding: the row keeps its name after its
+  profile leaves the settings.
+
+### Out of scope
+- Edit workspace settings… and the no-profile dialog's offer (10).
+
+### Risks / blockers
+- Pickers that key rows by position break when detection reorders them;
+  key them by profile ID.
+
+### Notes
+- An agent profile's group follows its `agent` mark, whatever its origin.
+
+## Phase 10 - Edit workspace settings…
+
+Goal: a workspace daemon's settings open, edit and save from `scry tui` with the draft protection of any file, and their errors show on the band.
+
+### Tasks
+- [ ] `tui/recovery.rs` gains `Place::Settings { workspace }`. The
+      document (`document.rs`, `docview.rs`) reads through
+      `daemon.settingsFile` and its revision, in Source. On
+      `event.settingsChanged` it reads again, and a draft meets the change
+      as a file's draft does.
+- [ ] Save (`save.rs`) sends `daemon.saveSettings` with the revision
+      read. A `conflict` opens Review, as for a file. An invalid save
+      keeps the draft and shows its reason with line and column.
+- [ ] `workspaces/manage.rs`, `commands.rs` and the palette: Edit
+      workspace settings… becomes available, where it was unavailable
+      since 018. Open configuration stays the client's own files.
+- [ ] Copy settings entry and the no-profile dialog
+      (`sessions.rs` `how_to_add_profile`) offer Edit workspace
+      settings…. The dialog shows the path `daemon.settingsFile` returns
+      and no longer says to restart `scryned`.
+- [ ] The band (`workspaces.rs`, `navigator.rs`) shows
+      `daemon.settings.error` with line and column, and names the
+      `pendingRestart` keys.
+
+### Acceptance criteria
+- Model tests:
+  - Opening reads the file, and Save sends its revision.
+  - An invalid save keeps the draft and shows line and column.
+  - A conflict opens Review.
+  - The draft's record is restored at launch.
+- `manage/tests.rs`
+  `a_band_offers_the_workspace_commands_and_settings_waits_for_021`:
+  Edit workspace settings… is available. The test is renamed.
+- `tests/protocol.rs`, on beta:
+  - Saving a new settings profile from Edit workspace settings… makes
+    New agent list it.
+  - An invalid save keeps the draft and shows line and column.
+  - An invalid file written outside `scry tui` shows its error on beta's
+    band within five seconds.
+
+### Out of scope
+- Editing the client's own files (Open configuration, as now).
+
+### Risks / blockers
+- Recovery records gain a variant. A record from an older build still
+  loads; check its round-trip test.
+
+### Notes
+- The settings file stays outside every root and is reached only
+  through these methods.
+
+## Phase 11 - Routes and connection workers
+
+Goal: a workspace's SSH connection never prompts over the screen, and a workspace shown again takes no late messages from its old worker.
+
+### Tasks
+- [ ] Finding (018 Phase 03): the worker's `scry remote bridge` over SSH
+      runs `ssh` in BatchMode (`route.rs`). When it fails for want of an
+      answer, the band says so, and Reconnect hands the terminal to `ssh`,
+      suspending `scry tui` as Add workspace… does.
+- [ ] Finding (018 Phase 04): each worker's messages carry its
+      generation, and `model.rs` drops those from a worker already
+      replaced, so a workspace shown again moments after Remove applies
+      none of the old worker's.
+
+### Acceptance criteria
+- `route.rs` unit test: the bridge's `ssh` arguments include
+  `BatchMode=yes`.
+- `tests/routes.rs`, where `sshd` is required as in its other tests: a
+  password-only host's band says it needs an answer, and nothing is drawn
+  over the screen.
+- `workspaces/tests.rs`: after Show again, an update from the removed
+  worker is dropped.
+
+### Out of scope
+- Other route kinds; managing SSH keys.
+
+### Risks / blockers
+- Telling "needs an answer" from other SSH failures: reuse `route.rs`'s
+  existing rule for BatchMode failures.
+
+### Notes
+- Add workspace… itself already runs in BatchMode first (018 Phase 03).
+
+## Phase 12 - Attention and the Files tree
+
+Goal: Attention's words and counts match their sessions, and an expanded Files tree notices outside changes.
+
+### Tasks
+- [ ] Finding (018 Phase 13): the Attention panel words a read exit as
+      the session's row does, not `done` (`tui/attention.rs`).
+- [ ] Finding (019 Phase 09): a project row's `?` count includes only
+      sessions that need input. Atlas read `? 2` with one agent needing
+      input and one done.
+- [ ] Finding (019 Phase 09): a lost session's Attention no longer reads
+      `? input`. Fix it where the stale state is kept: the daemon's
+      `attention.rs` or `workspace.rs` `restarted`, or the client.
+- [ ] Finding (020 Phase 12): the Files tree watches its expanded folders
+      through `file.watch`, which takes folders (`browse.rs`,
+      `fetch.rs`), and lists a folder again on its event. A collapsed
+      folder is unwatched, within the subscription limits.
+
+### Acceptance criteria
+- One test per task, red before the fix:
+  - the Attention line's word for a read exit;
+  - the project row's count;
+  - a lost session's Attention, tested in `scryned/tests/attention.rs`
+    if the daemon keeps it, otherwise beside the client module;
+  - `tests/navigator.rs`: a folder a shell makes in an expanded atlas
+    folder appears with no user action.
+
+### Out of scope
+- New Attention states; OSC 26.
+
+### Risks / blockers
+- Many expanded folders: one watch holds up to 200 locations, and
+  subscriptions are limited per connection. Batch the folders into
+  watches, and say in the tree when some go unwatched.
+
+### Notes
+- These findings were routed here because they concern the Attention
+  model and file watching.
+
+## Phase 13 - Review captures
+
+Goal: captures show 021's visible states in the three themes.
+
+### Tasks
+- [ ] New scripts, each in `tests/captures.rs`:
+  - `36-protocol`: a band with both versions, a band with a settings
+    error and its line and column, and `pendingRestart`;
+  - `37-profiles`: New agent with settings and detected rows and their
+    paths, and a profile's menu with Copy settings entry;
+  - `38-settings`: the settings document, the invalid-save notice, and
+    the no-profile dialog's offer;
+  - `39-host-open`: the executable confirmation, and Open and Show
+    disabled for `no-desktop`;
+  - `40-resize`: `Sized by another client · Take control`.
+- [ ] Fix differences from the mockup in 021's elements.
+
+### Acceptance criteria
+- Each capture renders in tokyo-night, catppuccin-latte and terminal,
+  with RGB checked under 16 colours and `NO_COLOR`.
+
+### Out of scope
+- Visual judgment (Phase 16).
+
+### Risks / blockers
+- A band showing a mismatch or a settings error needs beta's daemon in
+  that state. A capture step may be needed to set a daemon's
+  environment or write its settings; document it in `captures/README.md`.
+
+### Notes
+- `SCRYNE_CAPTURES` per `captures/README.md`.
+
+## Phase 14 - Walkthrough and docs
+
+Goal: `docs/tui-walkthrough.md` covers 021 with scenarios that run against a scratch sandbox, and the docs describe protocol 0.3 as shipped.
+
+### Tasks
+- [ ] Walkthrough Scenario 16 covers:
+  - a mismatched workspace;
+  - detected profiles and `scry profiles`;
+  - Copy settings entry;
+  - Edit workspace settings…, both a save and an invalid save;
+  - a hand edit reloaded;
+  - Git shown in About;
+  - Show in file manager, and an executable's confirmation;
+  - a passive second client;
+  - folder completion outside the roots;
+  - the Phase 11–12 fixes.
+- [ ] Fix stale text in earlier scenarios: `settings.jsonc`, the
+      refused-resize rule, and local opening.
+- [ ] `docs/scryned-protocol.md` holds all of 0.3. Check it section by
+      section against the code. `docs/scryned-protocol-next.md` keeps
+      nothing implemented and says so.
+- [ ] Update `docs/scryned-design.html` (the HTML walkthrough),
+      `docs/tui-design.md`, `docs/platform-testing.md`, `TODO.md`
+      (Protocol-next; OSC 26 stays a watch item) and `tui/mod.rs`'s
+      module table.
+- [ ] Run every scenario against a scratch sandbox through the terminal
+      driver, never the developer's own, and list findings.
+
+### Acceptance criteria
+- Every scenario runs as written.
+
+### Out of scope
+- The getting-started guide (022).
+
+### Risks / blockers
+- None known.
+
+### Notes
+- Run the scenarios the way 019 Phase 09 and 020 Phase 11 did. The real
+  opener is not run: record what is shown, not what opens.
+
+## Phase 15 - Findings from Phase 14
+
+Runs before Phase 16, which stays deferred. Takes the Phase 14 findings
+that are 021's own; its tasks are filled in when Phase 14 reports.
+
+Goal: protocol 0.3, settings, profiles, host open and resize behave as the walkthrough describes.
+
+### Tasks
+- [ ] (filled in from Phase 14's findings)
+
+### Acceptance criteria
+- One test per task, red before the fix.
+
+### Out of scope
+- Findings outside 021, routed to 022 or later.
+
+### Risks / blockers
+- None known.
+
+### Notes
+- A finding that needs a protocol change stays within 0.3.
+
+## Phase 16 - Developer testing
+
+Deferred by the developer (2026-12-10) until the daily driver (017–022) is
+ready; integration tests stay current meanwhile.
+
+Goal: the developer records the observations no test can make.
+
+### Tasks
+- [ ] Open in default app and Show in file manager on the Linux desktop,
+      for a local workspace and for an SSH workspace whose daemon runs
+      in the desktop session. Not automated: CI's Linux runners have no
+      desktop session (spec Acceptance 4).
+- [ ] Show in Finder, Explorer and the Linux file manager selects the
+      item. Not automated: a test sees the opener run, not what the file
+      manager selected.
+- [ ] A daemon started at login (launchd, the Windows logon task, a
+      systemd user service) opens on the desktop or reports
+      `no-desktop`. Not automated: CI's daemons start in the runner's
+      session, not from a login service.
+- [ ] Detection on each owner machine lists the expected agents and no
+      unrelated program (`goose`, `hermes`, `pi`, `amp`, `kilo`, `dsh`).
+      Not automated: which programs are on those `PATH`s is outside any
+      test.
+- [ ] On macOS, a daemon started by launchd finds Homebrew's Git through
+      the login `PATH`, and raises no command-line tools dialog. Not
+      automated: CI's daemon inherits the runner's `PATH`, not launchd's
+      short one.
+- [ ] Compare the 021 captures with the mockup in each theme. Not
+      automated: visual judgment.
+- [ ] Chosen fixes go to the next daily-use spec not yet planned.
+
+### Acceptance criteria
+- The developer marks every observation passed, failed or deferred.
+
+### Out of scope
+- Fixes (routed to later specs).
+
+### Risks / blockers
+- None.
+
+### Notes
+- Review captures: `SCRYNE_CAPTURES` per `captures/README.md`.

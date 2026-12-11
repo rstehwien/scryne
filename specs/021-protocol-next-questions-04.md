@@ -1,0 +1,78 @@
+# 021-protocol-next questions 04
+
+Raised while planning. Implementation goes ahead with each recommendation as
+a draft. None is folded into the spec until you answer.
+
+## A mismatch with a daemon of another shape
+
+Checked: `specs/021-protocol-next-spec.md` Exact version 2 (line 31: a
+mismatch fails with `-32002 incompatible` and both protocol versions);
+`app/crates/scryned/src/server/dispatch.rs` line 63 (`connection.initialize`
+is decoded strictly, unknown fields refused, before the version is
+compared); `scryne-protocol` `InitializeParams` (0.2 requires `versions`,
+`requiredCapabilities` and `optionalCapabilities`) and `Descriptor`
+(`versions`); `scryne-client` `connection.rs` (`Lost::Refused`).
+
+1. What does a 0.3 client see from a daemon whose `connection.initialize`
+   has another shape, a 0.2 daemon today or a later one tomorrow?
+
+   A 0.2 daemon refuses a 0.3 initialize as `-32602` (a missing `versions`)
+   before it compares anything, and a 0.3 client cannot read a 0.2
+   descriptor's `versions`. Neither gives both versions.
+
+   **Recommendation:** from 0.3 on, the daemon reads `version` out of the
+   initialize params first and answers a mismatch with `-32002` and
+   `clientVersion` and `serverVersion` before decoding the rest strictly,
+   and the descriptor's `version` is read before its other fields; that
+   keeps every later mismatch reportable. For the older shape only, a 0.3
+   client treats a descriptor with `versions` and a `-32602` to initialize
+   as protocol 0.2 and says so with the same update instruction. If
+   wrong: a 0.2 daemon shows as a refused initialize with no versions, and
+   a future shape change could do the same to 0.3.
+
+   **Draft in use:** Phase 01.
+
+## Limits on reload
+
+Checked: `specs/021-protocol-next-spec.md` Settings file 4 (line 49:
+listeners and allowed origins wait for the next start);
+`docs/scryned-protocol-next.md` line 100 (a reload applies limits too);
+`app/crates/scryned/src/server/mod.rs` lines 193–210 (`limits` is copied
+into `Files`, `Hub`, `Memory`, `Git` and the checkpoint budget at start);
+`dispatch.rs` (`connection.initialize` gives each client the limits once,
+and no event updates them).
+
+2. Does a changed `limits` table apply on reload?
+
+   **Recommendation:** no; `limits` waits for the next start like
+   `listeners` and `allowedOrigins`, and `daemon.settings` names it in
+   `pendingRestart`. Every holder took its own copy at start, a lowered
+   limit below current use has no rule, and connected clients keep the
+   limits initialize gave them. If wrong: every holder takes a shared,
+   swappable limit, lowered limits need a rule for what is already over,
+   and clients need an event or a reconnect to learn the new limits.
+
+   **Draft in use:** Phase 03.
+
+## The shape of `host.listFolders`
+
+Checked: `specs/021-protocol-next-spec.md` Folder completion 1 (line 158)
+and Acceptance 1 (line 177: paging, refusal of a file path);
+`docs/scryned-protocol-next.md` (no `host.listFolders` text);
+`docs/scryned-protocol.md` `file.list` (Page fields, `total`) and
+`root.add` (`nativePath`, a leading `~` is the daemon user's home);
+`scryned` `names::home_expanded`.
+
+3. What are `host.listFolders`'s parameters and result?
+
+   **Recommendation:** `host.listFolders` (V), a query: `nativePath:
+   string` (at most 32768 bytes; absolute, or `~`-led as `root.add` takes
+   it) plus Page fields. Result: a Page of `{name: Name, hidden: boolean}`
+   in name order with `total`, only folders the daemon user can read, and
+   a link to a folder counted as a folder. A path that is a file, or
+   missing, returns `notFound` with `reason: "notAFolder"` or
+   `"missing"`; an unreadable folder returns `permissionDenied`. It
+   registers no root and lists no file. If wrong: name the fields to
+   change; the client completes by name only and needs nothing else.
+
+   **Draft in use:** Phase 08.
