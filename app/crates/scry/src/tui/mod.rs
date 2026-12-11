@@ -51,6 +51,7 @@
 //! | [`tabstrip`] | Which tabs fit a strip, its scrolling and `‹` `›` caps, revealing a chosen tab | 017/09, 019/03 |
 //! | [`scrollbar`] | Scrollbars: thumb size and place, track paging, thumb dragging, drawing | 017/11, 017/12 |
 //! | [`workspaces`] | Add workspace… and Connect to this machine: the dialog, the login job and its news; Rename, Remove, Forget and revoke…, Edit workspace settings…; Show again's next generation, Reconnect asking | 018/02, 018/03, 018/04, 021/10, 021/11 |
+//! | [`probe`] | The startup query: graphics, then the kitty keyboard protocol, within one deadline | 022/02 |
 //! | [`suspend`] | Handing the terminal to `ssh`: the input thread's gate, leaving and taking back the terminal's modes | 018/03 |
 //! | [`projects`] | New project…, Add folder…, Rename, Remove and Remove from project: the dialog, its path field's completion, the question; the worker's calls; completing a path anywhere on the host | 018/07, 021/08 |
 //! | [`sessions`] | An agent's or shell's Rename, Move to project…, End, Resume and Remove: what each state offers, the prompt, the question; the worker's calls; how to add a missing launch profile; settings then detected profiles, Copy settings entry, the no-profile dialog's Edit workspace settings… | 018/08, 019/07, 020/02, 021/09, 021/10 |
@@ -62,8 +63,9 @@
 //! views and documents with their files; workers carry terminal and file
 //! I/O, [`render::Runner`] renders off the input path, and [`host::Host`]
 //! alone touches the clipboard; opening and showing files is asked of the
-//! workspace's daemon (`host.open`), this machine's too. Terminal graphics are
-//! detected once, before the event loop reads any input.
+//! workspace's daemon (`host.open`), this machine's too. Terminal graphics and
+//! the keyboard protocol are asked about once ([`probe`]), before the event
+//! loop reads any input.
 
 pub mod about;
 pub mod actions;
@@ -101,6 +103,7 @@ pub mod panels;
 pub mod persist;
 pub mod pixels;
 pub mod places;
+pub mod probe;
 pub mod projects;
 pub mod recovery;
 pub mod render;
@@ -144,6 +147,7 @@ use self::host::Host;
 use self::layout::Layouts;
 use self::link::{Command, Dialer};
 use self::model::{Link, Message, Update, Workspace};
+use self::probe::Keyboard;
 use self::render::{Done, Runner};
 use crate::profiles::{Profile, Profiles, Route};
 use crate::run::{self, Context, failed};
@@ -390,25 +394,23 @@ pub async fn run(context: &Context, options: Options) -> run::Result<()> {
     }
     let paths = Paths { settings: path, state: state_path };
     let inputs = (updates, rendered, heard);
-    interactive(app, inputs, &mut loops, &paths, disambiguates(&settings, cfg!(windows))).await
+    interactive(app, inputs, &mut loops, &paths, settings.keyboard.disambiguate).await
 }
 
-/// Whether to push the keyboard flags: the setting, except on Windows,
-/// whose console reports Ctrl+Shift+letter apart already and which
-/// crossterm reads through the console API, not escape sequences.
-fn disambiguates(settings: &Settings, windows: bool) -> bool {
-    settings.keyboard.disambiguate && !windows
+/// Whether to push the keyboard flags: the setting, when the startup query
+/// found the protocol. Windows asks nothing ([`probe`]), so never there.
+fn disambiguates(setting: bool, keyboard: Keyboard) -> bool {
+    setting && keyboard == Keyboard::Present
 }
 
-/// The kitty keyboard protocol's `DISAMBIGUATE_ESCAPE_CODES`, pushed once
-/// the alternate screen is entered and popped before it is left: the two
-/// screens keep separate flag stacks, so the other order would leave the
-/// user's shell with the flag set. Pushed without asking whether the
-/// terminal supports it, as Fresh does (`services/terminal_modes.rs`):
-/// terminals without the protocol ignore push and pop, and crossterm's
-/// `supports_keyboard_enhancement` waits up to two seconds in terminals
-/// that answer only the device-attributes query. Popped at most once, by
-/// the normal exit or the panic hook, whichever comes first.
+/// The kitty keyboard protocol's `DISAMBIGUATE_ESCAPE_CODES` with
+/// `REPORT_ALTERNATE_KEYS`, so Alt+Shift with punctuation arrives with its
+/// shifted key (spec 022, Terminal checks 3). Pushed once the alternate
+/// screen is entered and popped before it is left: the two screens keep
+/// separate flag stacks, so the other order would leave the user's shell
+/// with the flags set. Pushed only when the startup query ([`probe`])
+/// found the protocol. Popped at most once, by the normal exit or the
+/// panic hook, whichever comes first.
 pub struct KeyboardFlags {
     pushed: AtomicBool,
 }
@@ -423,9 +425,12 @@ impl KeyboardFlags {
 
     /// Writes the push; it counts as pushed once written.
     pub fn push(&self, out: &mut impl Write) {
-        let flags = PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES);
-        if write_ansi(out, &flags).is_ok() {
+        let flags = PushKeyboardEnhancementFlags(
+            KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES | KeyboardEnhancementFlags::REPORT_ALTERNATE_KEYS,
+        );
+        if let Ok(bytes) = write_ansi(out, &flags) {
             self.pushed.store(true, Ordering::SeqCst);
+            logged(&bytes);
         }
     }
 
@@ -433,10 +438,21 @@ impl KeyboardFlags {
     /// when it did.
     pub fn pop(&self, out: &mut impl Write) -> bool {
         let pushed = self.pushed.swap(false, Ordering::SeqCst);
-        if pushed {
-            let _ = write_ansi(out, &PopKeyboardEnhancementFlags);
+        if pushed && let Ok(bytes) = write_ansi(out, &PopKeyboardEnhancementFlags) {
+            logged(&bytes);
         }
         pushed
+    }
+}
+
+/// The test seam `SCRY_TEST_TERMINAL_LOG`: names a file each keyboard push
+/// and pop is also appended to, since a daemon's terminal keeps no kitty
+/// keyboard flags for a test to read back. Unset or empty, nothing is
+/// logged.
+fn logged(bytes: &[u8]) {
+    let Some(path) = std::env::var_os("SCRY_TEST_TERMINAL_LOG").filter(|path| !path.is_empty()) else { return };
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = file.write_all(bytes);
     }
 }
 
@@ -447,12 +463,14 @@ impl Default for KeyboardFlags {
 }
 
 /// A crossterm command's escape sequence, written and flushed whatever the
-/// platform (crossterm's own `execute!` takes the console API on Windows).
-fn write_ansi(out: &mut impl Write, command: &impl crossterm::Command) -> std::io::Result<()> {
+/// platform (crossterm's own `execute!` takes the console API on Windows);
+/// the bytes written.
+fn write_ansi(out: &mut impl Write, command: &impl crossterm::Command) -> std::io::Result<Vec<u8>> {
     let mut text = String::new();
     command.write_ansi(&mut text).map_err(std::io::Error::other)?;
     out.write_all(text.as_bytes())?;
-    out.flush()
+    out.flush()?;
+    Ok(text.into_bytes())
 }
 
 /// Pops the keyboard flags on a panic, before Ratatui's own hook leaves
@@ -605,18 +623,6 @@ impl Loops<'_> {
     }
 }
 
-/// The terminal's graphics: Kitty, Sixel or iTerm2 when it answers the
-/// query, else half blocks. Runs before the event loop reads input, since
-/// the answers arrive on standard input.
-fn detect_graphics() -> ratatui_image::picker::Picker {
-    let options = ratatui_image::picker::cap_parser::QueryStdioOptions {
-        timeout_ms: 1000,
-        ..ratatui_image::picker::cap_parser::QueryStdioOptions::default()
-    };
-    ratatui_image::picker::Picker::from_query_stdio_with_options(options)
-        .unwrap_or_else(|_| ratatui_image::picker::Picker::halfblocks())
-}
-
 /// Every workspace has connected and synchronized, or failed; a removed
 /// one connects not at all.
 fn settled(app: &App) -> bool {
@@ -749,10 +755,12 @@ async fn interactive(
 ) -> run::Result<()> {
     let terminal = ratatui::try_init().map_err(|error| failed(format!("the terminal: {error}")))?;
     // Before any input is read: the terminal's answers come on stdin.
-    if app.documents().settings().graphics {
-        app.set_graphics(detect_graphics());
+    let probed = probe::probe(app.documents().settings().graphics);
+    if let Some(graphics) = probed.graphics {
+        app.set_graphics(graphics);
     }
-    if disambiguate {
+    app.set_keyboard(probed.keyboard);
+    if disambiguates(disambiguate, app.keyboard()) {
         // After Ratatui's hook is installed, so this one runs first.
         pop_keyboard_on_panic();
         KEYBOARD.push(&mut stdout());
@@ -1089,9 +1097,10 @@ mod tests {
         assert!(parse_keys("hyper").is_err() && parse_keys("ctrl+").is_err());
     }
 
-    /// The push is written once the alternate screen is entered and the pop
+    /// The push, of `DISAMBIGUATE_ESCAPE_CODES` and `REPORT_ALTERNATE_KEYS`
+    /// (1 + 4), is written once the alternate screen is entered and the pop
     /// before it is left, once, even when the panic hook pops as well; with
-    /// the setting off or on Windows, nothing is pushed.
+    /// the setting off, or without the protocol, nothing is pushed.
     #[test]
     fn the_keyboard_push_and_pop_bracket_the_session() {
         let flags = KeyboardFlags::new();
@@ -1101,14 +1110,15 @@ mod tests {
         flags.pop(&mut out);
         flags.pop(&mut out);
         out.extend_from_slice(b"\x1b[?1049l");
-        assert_eq!(String::from_utf8(out).unwrap(), "\x1b[?1049h\x1b[>1usession\x1b[<1u\x1b[?1049l");
+        assert_eq!(String::from_utf8(out).unwrap(), "\x1b[?1049h\x1b[>5usession\x1b[<1u\x1b[?1049l");
         let mut never = Vec::new();
         KeyboardFlags::new().pop(&mut never);
         assert!(never.is_empty(), "nothing pushed, nothing popped");
-        let on = Settings::default();
-        let off = Settings::parse("[keyboard]\ndisambiguate = false").unwrap();
-        assert!(disambiguates(&on, false));
-        assert!(!disambiguates(&off, false) && !disambiguates(&on, true));
+        let on = Settings::default().keyboard.disambiguate;
+        let off = Settings::parse("[keyboard]\ndisambiguate = false").unwrap().keyboard.disambiguate;
+        assert!(disambiguates(on, Keyboard::Present));
+        assert!(!disambiguates(off, Keyboard::Present), "the setting turns both flags off");
+        assert!(!disambiguates(on, Keyboard::Missing) && !disambiguates(on, Keyboard::NotAsked));
     }
 
     /// Every path through every scripted dialog, its effects carried out

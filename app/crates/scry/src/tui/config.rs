@@ -73,9 +73,11 @@ pub struct Settings {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields, default)]
 pub struct Keyboard {
-    /// Ask for the kitty keyboard protocol's disambiguated keys, so that
-    /// Ctrl+Shift+Z and Ctrl+Shift+P arrive apart from Ctrl+Z and Ctrl+P
-    /// where the terminal supports it; others ignore the request.
+    /// Ask for the kitty keyboard protocol's disambiguated keys and their
+    /// shifted keys, so that Ctrl+Shift+Z and Ctrl+Shift+P arrive apart
+    /// from Ctrl+Z and Ctrl+P and Alt+Shift with punctuation arrives
+    /// shifted, when the startup query finds the protocol. False pushes
+    /// neither flag.
     pub disambiguate: bool,
 }
 

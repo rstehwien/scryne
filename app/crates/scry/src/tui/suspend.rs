@@ -13,7 +13,9 @@ use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
 use crossterm::cursor::Show;
-use crossterm::event::{DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture, Event};
+use crossterm::event::{
+    DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture, Event, KeyCode, KeyModifiers,
+};
 use crossterm::terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode};
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -104,9 +106,33 @@ pub fn read_input(
     gate.end();
 }
 
-/// The terminal's next event, if one arrives within `wait`.
+/// The terminal's next event, if one arrives within `wait`, its Shift
+/// restored ([`shift_restored`]).
 pub fn terminal_event(wait: Duration) -> std::io::Result<Option<Event>> {
-    if crossterm::event::poll(wait)? { crossterm::event::read().map(Some) } else { Ok(None) }
+    if crossterm::event::poll(wait)? {
+        crossterm::event::read().map(|event| Some(shift_restored(event)))
+    } else {
+        Ok(None)
+    }
+}
+
+/// A key reported with its shifted key (`REPORT_ALTERNATE_KEYS`) reaches
+/// crossterm as that key without Shift: Ctrl+Shift+Z as Ctrl with `Z`.
+/// An upper-case letter gets its Shift back, as crossterm gives it to one
+/// typed without the protocol, so Ctrl+Shift+Z stays apart from Ctrl+Z.
+/// Shifted punctuation stays as reported: Alt+Shift+/ is Alt with `?`.
+pub fn shift_restored(event: Event) -> Event {
+    match event {
+        Event::Key(mut key) => {
+            if let KeyCode::Char(c) = key.code
+                && c.is_uppercase()
+            {
+                key.modifiers |= KeyModifiers::SHIFT;
+            }
+            Event::Key(key)
+        }
+        other => other,
+    }
 }
 
 /// What [`leave`] undid, for [`enter`] to do again.
@@ -158,6 +184,24 @@ mod tests {
 
     fn key() -> Event {
         Event::Key(KeyEvent::from(KeyCode::Char('x')))
+    }
+
+    /// With `REPORT_ALTERNATE_KEYS`, crossterm reads `CSI 122:90;6u` as
+    /// Ctrl with `Z` and no Shift; it gets Shift back, so Ctrl+Shift+Z
+    /// still redoes. `CSI 47:63;4u` is Alt with `?`, left as it is.
+    #[test]
+    fn an_upper_case_letter_reported_with_its_shifted_key_keeps_shift() {
+        use crossterm::event::KeyModifiers as M;
+        let restored = |code, modifiers| match shift_restored(Event::Key(KeyEvent::new(code, modifiers))) {
+            Event::Key(key) => (key.code, key.modifiers),
+            other => panic!("not a key: {other:?}"),
+        };
+        assert_eq!(restored(KeyCode::Char('Z'), M::CONTROL), (KeyCode::Char('Z'), M::CONTROL | M::SHIFT));
+        assert_eq!(restored(KeyCode::Char('A'), M::ALT), (KeyCode::Char('A'), M::ALT | M::SHIFT));
+        assert_eq!(restored(KeyCode::Char('Z'), M::CONTROL | M::SHIFT), (KeyCode::Char('Z'), M::CONTROL | M::SHIFT));
+        assert_eq!(restored(KeyCode::Char('?'), M::ALT), (KeyCode::Char('?'), M::ALT), "punctuation stays shifted");
+        assert_eq!(restored(KeyCode::Char('z'), M::CONTROL), (KeyCode::Char('z'), M::CONTROL));
+        assert_eq!(shift_restored(Event::FocusGained), Event::FocusGained);
     }
 
     /// While the gate is closed the input thread asks for nothing; opened,

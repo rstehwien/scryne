@@ -165,20 +165,20 @@ Goal: `scry`, `scryned` and the protocol carry their own numbers, each version c
 Goal: one deadline covers the graphics and keyboard protocol queries, and with the protocol Scry pushes and pops `DISAMBIGUATE_ESCAPE_CODES` with `REPORT_ALTERNATE_KEYS`.
 
 ### Tasks
-- [ ] New `tui/probe.rs` (questions 03, 1). The graphics query runs as
+- [x] New `tui/probe.rs` (questions 03, 1). The graphics query runs as
       today. Then `CSI ? u` and `CSI c` are written together and read
       in raw mode to the Device Attributes reply, within what is left of
       the 1 s. With images off, the keyboard query runs alone. Parse the
       replies in a pure function over bytes.
-- [ ] `App` keeps the result: the picker and `Keyboard::{Present,
+- [x] `App` keeps the result: the picker and `Keyboard::{Present,
       Missing, NotAsked}`.
-- [ ] `KeyboardFlags::push` writes both flags. Push only when the
+- [x] `KeyboardFlags::push` writes both flags. Push only when the
       protocol is present and `[keyboard] disambiguate` is true; pop as
       before.
-- [ ] Windows: no query and no push; `NotAsked` (questions 03, 2).
-- [ ] `tui/terminal.rs`: Alt+Shift with punctuation, reported with its
+- [x] Windows: no query and no push; `NotAsked` (questions 03, 2).
+- [x] `tui/terminal.rs`: Alt+Shift with punctuation, reported with its
       shifted key, reaches the session shifted (Alt+Shift+/ as `ESC ?`).
-- [ ] Seams: `SCRY_TEST_KEYBOARD=present` stands in for the reply, and
+- [x] Seams: `SCRY_TEST_KEYBOARD=present` stands in for the reply, and
       `SCRY_TEST_TERMINAL_LOG` names a file each push and pop is also
       written to.
 
@@ -203,6 +203,62 @@ Goal: one deadline covers the graphics and keyboard protocol queries, and with t
 ### Notes
 - Ghostty, kitty, WezTerm and iTerm2 answer `CSI ? u`; Phase 14 watches
   them.
+
+### Evidence
+
+- Module added: `scry/src/tui/probe.rs` (`probe`, `Probed`, `Keyboard`,
+  `DEADLINE`, `QUERY`, `replies`, `keyboard_in`; the graphics query moved
+  here from `mod.rs`; seam `SCRY_TEST_KEYBOARD`, `present` or `missing`,
+  documented where it is read; Unix reads standard input one byte at a
+  time through `libc::poll` and `read`, so nothing past the Device
+  Attributes reply is taken; a key typed during the query is dropped, as
+  the module doc says).
+- Modules changed: `tui/mod.rs` (`interactive` runs the probe, keeps its
+  result in `App`, pushes only on `Present` with the setting;
+  `disambiguates(setting, keyboard)`; `KeyboardFlags::push` writes
+  `DISAMBIGUATE_ESCAPE_CODES | REPORT_ALTERNATE_KEYS`; push and pop are
+  also appended to the file `SCRY_TEST_TERMINAL_LOG` names (`logged`);
+  `write_ansi` returns the bytes; module doc and table row for `probe`);
+  `tui/app.rs` (`keyboard`, `set_keyboard`, `NotAsked` until asked);
+  `tui/suspend.rs` (`shift_restored`, applied in `terminal_event`);
+  `tui/terminal.rs` (test only); `tui/config.rs` (`disambiguate`'s doc).
+- Tests added: `scry` `tui::probe::tests::a_flags_reply_before_device_attributes_is_the_protocol`,
+  `device_attributes_alone_is_no_protocol`,
+  `a_reply_split_across_reads_is_put_together`,
+  `other_replies_before_device_attributes_are_skipped`,
+  `a_deadline_that_runs_out_is_no_protocol`,
+  `the_query_asks_for_the_flags_then_device_attributes`;
+  `tui::suspend::tests::an_upper_case_letter_reported_with_its_shifted_key_keeps_shift`;
+  `tui::terminal::tests::alt_shift_punctuation_reaches_the_session_shifted`;
+  `tests/getting_started.rs`
+  `the_keyboard_flags_are_pushed_only_with_the_protocol_and_the_setting`
+  (both seams log `ESC [ > 5 u` then `ESC [ < 1 u` at quit; no keyboard
+  seam, the daemon's terminal answering Device Attributes alone, logs
+  nothing; `disambiguate = false` logs nothing; on Windows nothing in
+  every case).
+- Expected text changed in existing tests:
+  `tui::tests::the_keyboard_push_and_pop_bracket_the_session` (push
+  `>1u` became `>5u`; `disambiguates` now takes the probe's answer
+  instead of the platform).
+- Test count: 1215 before, 1224 after (`cargo test --workspace`, Linux).
+- Checks: `cargo fmt --check` pass; clippy (Linux) pass; `cargo test
+  --workspace` pass; wasm32 `scryne-protocol` and `scryne-client` pass;
+  Windows clippy and build pass; `cargo audit` pass (allowed warnings
+  only); `cargo deny check licenses` pass.
+- Drafts used: questions 03, 1 (one deadline, the graphics query then
+  `CSI ? u` with `CSI c` in what is left of 1 s; images off, the keyboard
+  query has the whole second) and 2 (Windows: no query, no push,
+  `NotAsked`, the seam ignored).
+- Deviations: `SCRY_TEST_KEYBOARD` also takes `missing`. Added
+  `suspend::shift_restored`: with `REPORT_ALTERNATE_KEYS`, crossterm reads
+  Ctrl+Shift+Z (`CSI 122:90;6u`) as Ctrl with `Z` and no Shift, which the
+  bindings would take for Ctrl+Z; an upper-case letter now gets its Shift
+  back, as crossterm gives it without the protocol. Alt+Shift+/ needed no
+  change in `encode_key`: crossterm already reports Alt with `?`. The
+  push is no longer sent blind; `docs/tui-design.md`'s keyboard notes
+  (only `DISAMBIGUATE_ESCAPE_CODES`, pushed unasked) are left for Phase 12.
+- Developer observations added to Phase 14: none (its keyboard row
+  already covers Alt+Shift with punctuation in each terminal).
 
 ## Phase 03 - The keyboard notice and Keyboard shortcuts
 

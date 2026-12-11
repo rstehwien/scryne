@@ -157,6 +157,9 @@ pub struct App {
     cursor: Option<(u16, u16)>,
     /// The terminal's graphics, detected before the event loop starts.
     graphics: ratatui_image::picker::Picker,
+    /// Whether the terminal has the kitty keyboard protocol, from the same
+    /// startup query.
+    keyboard: super::probe::Keyboard,
     /// Effects found outside a reconcile, such as a watch to end after a
     /// document followed its file; the next reconcile sends them.
     queued: Vec<Effect>,
@@ -229,6 +232,7 @@ impl App {
             next_request: 0,
             cursor: None,
             graphics: ratatui_image::picker::Picker::halfblocks(),
+            keyboard: super::probe::Keyboard::NotAsked,
             queued: Vec::new(),
             documents: Documents::default(),
             operations: Operations::default(),
@@ -684,6 +688,17 @@ impl App {
     /// The terminal's graphics, detected before the event loop starts.
     pub(in crate::tui) fn set_graphics(&mut self, graphics: ratatui_image::picker::Picker) {
         self.graphics = graphics;
+    }
+
+    /// Whether the terminal has the kitty keyboard protocol: `NotAsked`
+    /// until the startup query runs, and on Windows.
+    pub fn keyboard(&self) -> super::probe::Keyboard {
+        self.keyboard
+    }
+
+    /// The startup query's answer about the keyboard.
+    pub(in crate::tui) fn set_keyboard(&mut self, keyboard: super::probe::Keyboard) {
+        self.keyboard = keyboard;
     }
 
     /// Measurements for About, changed through their own methods.

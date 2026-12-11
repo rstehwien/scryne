@@ -993,6 +993,22 @@ pub(crate) mod tests {
         assert_eq!(encode(key(KeyCode::KeypadBegin, none())), b"\x1b[E", "the keypad's 5");
     }
 
+    /// Alt+Shift+/ with `REPORT_ALTERNATE_KEYS` pushed arrives as
+    /// `CSI 47:63;4u`, which crossterm reads as Alt with the shifted key,
+    /// `?`: the session gets `ESC ?`, as a terminal without the protocol
+    /// sends it. A terminal that still marks Shift sends the same.
+    #[test]
+    fn alt_shift_punctuation_reaches_the_session_shifted() {
+        let normal = modes(false, false);
+        let encode = |code, modifiers| encode_key(&KeyEvent::new(code, modifiers), &normal).unwrap();
+        let (alt, shift) = (KeyModifiers::ALT, KeyModifiers::SHIFT);
+        assert_eq!(encode(KeyCode::Char('?'), alt), b"\x1b?", "Alt+Shift+/");
+        assert_eq!(encode(KeyCode::Char('?'), alt | shift), b"\x1b?");
+        assert_eq!(encode(KeyCode::Char('{'), alt), b"\x1b{", "Alt+Shift+[");
+        assert_eq!(encode(KeyCode::Char('!'), alt), b"\x1b!", "Alt+Shift+1");
+        assert_eq!(encode(KeyCode::Char('A'), alt | shift), b"\x1bA", "Alt+Shift+a, its Shift restored");
+    }
+
     fn none() -> KeyModifiers {
         KeyModifiers::NONE
     }
