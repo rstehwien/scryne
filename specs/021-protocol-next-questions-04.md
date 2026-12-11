@@ -76,3 +76,23 @@ and Acceptance 1 (line 177: paging, refusal of a file path);
    change; the client completes by name only and needs nothing else.
 
    **Draft in use:** Phase 08.
+
+## A leftover settings.jsonc
+
+Checked: `specs/021-protocol-next-spec.md` (does not mention
+`settings.jsonc`); `scryned/src/settings.rs` after Phase 02. A daemon on a
+machine that still has `settings.jsonc` and no `settings.toml` starts with
+the defaults and says nothing, so custom profiles disappear without a
+word.
+
+4. What does a daemon do when it finds `settings.jsonc` and no
+   `settings.toml`?
+
+   **Recommendation:** start with the defaults and set the settings
+   `error` to "settings.jsonc is no longer read; move its settings to
+   settings.toml" at line 1, column 1. The workspace's band then shows it,
+   as it shows any settings error. Nothing is converted automatically.
+   If wrong: the daemon converts the file once into `settings.toml` and
+   renames the old one.
+
+   **Draft in use:** Phase 04.

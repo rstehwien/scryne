@@ -493,6 +493,10 @@ Goal: the daemon lists the catalog's agents and shells found on the login `PATH`
 - [ ] Docs: the Launch profiles section; `scryned-protocol-next.md` loses
       Detected launch profiles.
 
+- [ ] A leftover `settings.jsonc` with no `settings.toml` sets the settings
+      `error` naming it (draft answer to `021-protocol-next-questions-04.md`
+      question 4), with a test.
+
 ### Acceptance criteria
 - `scryned/tests/profiles.rs`, with fixtures (empty executable files) in
   a temporary `bin` on `env.PATH`:
