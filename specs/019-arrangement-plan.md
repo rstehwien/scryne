@@ -352,19 +352,19 @@ questions 03, 5 (Open to the side, a file's Show changes); questions 01, 4
 Goal: rows in the Ctrl+K menus, context menus and the palette show the label and its key only, and the status line carries descriptions, reasons and key hints.
 
 ### Tasks
-- [ ] `menus.rs`, `palette.rs`: each row is the label, its key at the right
+- [x] `menus.rs`, `palette.rs`: each row is the label, its key at the right
       in `text.muted`; disabled in `text.disabled` with no reason; menus as
       wide as the longest label and key. Palette rows drop the category.
-- [ ] Ctrl+K rows show their letter at the right; context and palette
+- [x] Ctrl+K rows show their letter at the right; context and palette
       rows `Cmd::keys`.
-- [ ] Key-hint footers and the pending Ctrl+K line move to the status line
+- [x] Key-hint footers and the pending Ctrl+K line move to the status line
       while a menu or the palette is open.
-- [ ] `screen.rs`: the hovered row, else the selected one, puts its `about`
+- [x] `screen.rs`: the hovered row, else the selected one, puts its `about`
       or its reason in the status line after the whole label when it ends
       in `…`.
-- [ ] Finding (017 Phase 14): after `Ctrl+K z is not a command` the menu
+- [x] Finding (017 Phase 14): after `Ctrl+K z is not a command` the menu
       closes, the notice shown.
-- [ ] Finding (018 Phase 13): in `ascii`, menus, labels and cut rows draw
+- [x] Finding (018 Phase 13): in `ascii`, menus, labels and cut rows draw
       `...` for `…` (`chrome::fit_end`, row labels).
 
 ### Acceptance criteria
@@ -381,6 +381,84 @@ Goal: rows in the Ctrl+K menus, context menus and the palette show the label and
 
 ### Notes
 - Status-line fitting reuses `chrome::fit_end_text`.
+
+### Evidence
+
+Implemented 2026-12-10 (implement-spec, Phase 04 subagent). Drafts used:
+none (questions 02, 1 is answered; questions 03 has nothing for this
+phase).
+
+- Modules changed: `tui/menus.rs` (`RowText`: label, key, width, `cut`,
+  `line`; `row_text`, `context_row_text`, `rows_of`, `hints`,
+  `CONTEXT_HINTS`; `render` and `ContextMenu::render` draw label and key
+  rows with no reasons or footers, as wide as the longest row, title or
+  target; `Outcome::Cancelled` closes the pending menu);
+  `tui/palette.rs` (`Choice::about`; rows never draw a reason; `whole`
+  says the reason, else the description, after the whole label when the
+  row was cut; `hints`; the footer line gone); `tui/actions.rs` (palette
+  rows drop the category, matched through aliases; `about` set);
+  `tui/screen.rs` (`list_hints`; while a list is open the status line is
+  the destination, the row's description or reason, then the list's
+  hints, cut first); `tui/app/mouse.rs` (`command_said`, `row_said`;
+  `command_name` removed); `tui/app/keys.rs` (`Cancelled`);
+  `tui/chrome.rs` (`ellipsis`, `spelled`; `fit_end`, `fit_end_text`,
+  `fit_path` and `raised` take the glyph set and draw `...` in `ascii`);
+  callers of those in `attention.rs`, `navigator.rs`, `location.rs`,
+  `editing.rs` (`choice_dialog` takes `(styles, set)`), `entries.rs`,
+  `newfile.rs`, `projects.rs`, `scripted.rs`, `sessions.rs`,
+  `workspaces.rs`, `workspaces/manage.rs`; `integration-tests/src/shot.rs`
+  (`Shot::key_after`).
+- Tests added: `chrome::tests::in_ascii_a_cut_row_and_a_label_draw_three_dots_for_the_ellipsis`;
+  `menus::tests::a_row_is_its_label_and_key_and_a_menu_is_as_wide_as_its_longest_row`,
+  `a_narrow_row_drops_its_key_then_cuts_its_label`,
+  `in_ascii_no_menu_row_or_context_row_holds_an_ellipsis`;
+  `palette::tests::a_row_shows_its_label_and_key_and_the_status_line_its_description_or_reason`,
+  `in_ascii_a_picker_row_holds_no_ellipsis`;
+  `app::tests::a_cut_row_names_its_whole_label_before_its_reason`;
+  `tests/arrangement.rs`
+  `menu_and_palette_rows_show_label_and_key_and_the_status_line_says_the_rest`.
+  `app::tests::menu_and_palette_rows_hover_and_name_themselves_and_why_they_are_unavailable`
+  is rewritten as spec acceptance 4 over a Ctrl+K category, a context
+  menu and the palette (hover, selection, a click on a disabled row).
+- Test count: 956 before, 964 after.
+- Checks: `cargo fmt --check` pass; `cargo clippy --workspace
+  --all-targets -D warnings` pass; `cargo test --workspace` pass (964);
+  both wasm32 builds pass; Windows cross clippy and build pass; `cargo
+  audit` pass; `cargo deny check licenses` pass.
+- Existing tests changed, each because a row, menu or the status line
+  changed: `menus::tests` `backspace_goes_up_slash_searches_and_nonsense_stays_in_the_menu`
+  (pending nonsense is `Cancelled`) and `the_root_offers_the_command_palette_first`;
+  `app::tests` `ctrl_k_sequences_never_leak_and_ctrl_close_bracket_never_quits`
+  (the finding: the menu closes, the notice shown, the next Ctrl+K
+  pending), `the_menu_shows_its_hints_after_the_delay_and_names_the_target`
+  (hints in the status line; rows by `key_after`),
+  `right_click_selects_the_row_under_the_pointer_then_opens_its_context_actions`,
+  `theme_previews_the_selection_escape_restores_and_enter_keeps_it_changing_no_text`
+  (a broken theme's problem is the status line's),
+  `ctrl_p_opens_the_palette_with_its_prompt_and_deleting_it_finds_files`,
+  `the_ctrl_k_root_has_a_command_palette_row`; `tests/tui.rs`
+  `ctrl_k_opens_the_command_menu_whose_letters_reach_commands`,
+  `ctrl_p_opens_the_palette_which_filters_and_runs_a_command`,
+  `theme_previews_escape_restores_and_enter_persists_across_a_restart`,
+  `backspace_past_the_palettes_prompt_finds_files_and_a_typed_prompt_returns_to_commands`;
+  captures 03, 19 and 25 (waits for rows and status text). Unit tests of
+  `chrome`, `palette` and `location` pass the glyph set.
+- Deviations: every picker, not only the palette, leaves a disabled
+  choice's reason to the status line (Theme…'s broken theme, New agent
+  here's Add an agent). A row's own `…` (Switch layout…) is not a cut:
+  the status line repeats the label only for a row cut to fit. Menus are
+  as wide as their longest row, title or Ctrl+K target line. Context
+  menus gain status-line hints (`↑↓ choose · Enter run · Esc close`); a
+  picker's note comes first in its hints. While a list is open the status
+  line keeps `Input → …` first, then the row's text, then the hints, so at
+  narrow widths the hints are cut before the description. The Ctrl+K
+  root's rows say "Every command, by name; also Ctrl+P" and "Its N
+  commands; Enter or KEY opens them" (not in the spec). Only the pending
+  Ctrl+K closes on a key that means nothing; a browsed menu stays, as
+  before. In `ascii` every fitted line draws `...` for `…` (navigator,
+  Attention, the location browser, dialog titles, the status line), not
+  only menus; `…` drawn without fitting (`set_string`) is left.
+- Developer observations added to Phase 11: none.
 
 ## Phase 05 - The mouse in menus and the palette
 

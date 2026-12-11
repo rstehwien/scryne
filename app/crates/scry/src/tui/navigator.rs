@@ -453,7 +453,12 @@ fn mark(glyphs: &Glyphs, glyph: Glyph, word: &str) -> String {
 /// A row in `width` cells: `left`, then `right` ending [`MARGIN`] cells
 /// short of the end. When both do not fit, `left` is cut to end in `…` and
 /// its whole text comes back too.
-fn aligned(left: Vec<Span<'static>>, right: Vec<Span<'static>>, width: usize) -> (Line<'static>, Option<String>) {
+fn aligned(
+    left: Vec<Span<'static>>,
+    right: Vec<Span<'static>>,
+    width: usize,
+    set: GlyphSet,
+) -> (Line<'static>, Option<String>) {
     let left = Line::from(left);
     let right_width: usize = right.iter().map(Span::width).sum();
     let end = width.saturating_sub(MARGIN);
@@ -461,7 +466,7 @@ fn aligned(left: Vec<Span<'static>>, right: Vec<Span<'static>>, width: usize) ->
     let mut whole = None;
     let mut line = if left.width() > room {
         whole = Some(summary::plain(&left).trim().to_string());
-        super::chrome::fit_end(&left, room)
+        super::chrome::fit_end(&left, room, set)
     } else {
         left
     };
@@ -747,7 +752,7 @@ impl Navigator {
         ];
         let mut entry = Entry::row(
             Key::Workspace(name.clone()),
-            aligned(left, connection(workspace, look.glyphs, styles), width),
+            aligned(left, connection(workspace, look.glyphs, styles), width, look.glyphs.set()),
             2,
         );
         entry.ground = Some(Role::SurfaceStrip);
@@ -783,7 +788,8 @@ impl Navigator {
         }
         if !workspace.sessions_of(None).is_empty() {
             let left = vec![Span::raw("  "), Span::styled("No project", styles.of(Role::TextMuted))];
-            let mut entry = Entry::row(Key::NoProject(name.clone()), aligned(left, Vec::new(), width), 1);
+            let mut entry =
+                Entry::row(Key::NoProject(name.clone()), aligned(left, Vec::new(), width, look.glyphs.set()), 1);
             entry.ground = Some(Role::SurfaceRaised);
             entries.push(entry);
             session_groups(workspace, None, look, width, entries);
@@ -821,7 +827,8 @@ impl Navigator {
                 left.push(branch);
             }
         }
-        let mut entry = Entry::row(Key::Project(name.clone(), id.clone()), aligned(left, right, width), 2);
+        let mut entry =
+            Entry::row(Key::Project(name.clone(), id.clone()), aligned(left, right, width, look.glyphs.set()), 2);
         entry.ground = Some(Role::SurfaceRaised);
         entries.push(entry);
         if !expanded {
@@ -935,7 +942,7 @@ impl Navigator {
                     Vec::new()
                 };
                 let key = Key::Folder(name.clone(), project.clone(), root.clone(), child.clone());
-                entries.push(Entry::row(key, aligned(left, right, width), 1));
+                entries.push(Entry::row(key, aligned(left, right, width, look.glyphs.set()), 1));
                 if expanded {
                     self.folder_entries(under, &child, lead + 2, (look, width), entries);
                 }
@@ -955,7 +962,7 @@ impl Navigator {
                     None => Vec::new(),
                 };
                 let key = Key::File(name.clone(), project.clone(), root.clone(), child);
-                entries.push(Entry::row(key, aligned(left, right, width), 1));
+                entries.push(Entry::row(key, aligned(left, right, width, look.glyphs.set()), 1));
             }
         }
         let text = match listing {
@@ -1245,7 +1252,7 @@ impl Navigator {
                 buf.set_string(area.x, y, caret, styles.of(Role::TextAccent));
                 let row = Rect { x: area.x + 1, y, width: area.width.saturating_sub(1), height: 1 };
                 // A row too long ends in `…`; hovering names it whole.
-                let fitted = super::chrome::fit_end(line, usize::from(row.width));
+                let fitted = super::chrome::fit_end(line, usize::from(row.width), set);
                 buf.set_line(row.x, row.y, &fitted, row.width);
                 if index == selected {
                     buf.set_style(row, styles.of(Role::SurfaceSelected));
@@ -1325,7 +1332,11 @@ fn root_row(
     if shared && let Some(parent) = parent_name(root) {
         left.push(Span::styled(format!("  {parent}"), styles.of(Role::TextMuted)));
     }
-    Entry::row(Key::Root(workspace.name.clone(), project.clone(), root.id.clone()), aligned(left, right, width), 1)
+    Entry::row(
+        Key::Root(workspace.name.clone(), project.clone(), root.id.clone()),
+        aligned(left, right, width, look.glyphs.set()),
+        1,
+    )
 }
 
 /// A project's filter bar: `All │ Changed` as a segmented control on
@@ -1559,7 +1570,7 @@ fn tree_entries(
             Vec::new()
         };
         let key = Key::Folder(workspace.to_string(), project.clone(), root.clone(), child.clone());
-        entries.push(Entry::row(key, aligned(left, right, width), 1));
+        entries.push(Entry::row(key, aligned(left, right, width, look.glyphs.set()), 1));
         tree_entries((workspace, project, root), filtered, &child, lead + 2, (look, width), entries);
     }
     if pending.contains(segments) {
@@ -1579,7 +1590,7 @@ fn tree_entries(
             None => Vec::new(),
         };
         let key = Key::File(workspace.to_string(), project.clone(), root.clone(), child);
-        entries.push(Entry::row(key, aligned(left, right, width), 1));
+        entries.push(Entry::row(key, aligned(left, right, width, look.glyphs.set()), 1));
     }
 }
 
@@ -1722,7 +1733,11 @@ fn label(workspace: &str, project: Option<&Id>, group: Group, look: Look<'_>, wi
     } else {
         Vec::new()
     };
-    Entry::row(Key::Group(workspace.to_string(), project.cloned(), group), aligned(left, right, width), 1)
+    Entry::row(
+        Key::Group(workspace.to_string(), project.cloned(), group),
+        aligned(left, right, width, look.glyphs.set()),
+        1,
+    )
 }
 
 /// The Agents and Shells of a project, or of `No project`: each group
@@ -1817,7 +1832,7 @@ fn session_entry(
         }
     }
     let key = Key::Session(workspace.name.clone(), project.cloned(), session.id.clone());
-    Entry::row(key, aligned(left, right, width), 2)
+    Entry::row(key, aligned(left, right, width, look.glyphs.set()), 2)
 }
 
 /// The text of every line of `entries`, a gap as an empty line, for tests.

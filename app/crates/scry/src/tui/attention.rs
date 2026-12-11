@@ -102,7 +102,7 @@ pub fn line(workspaces: &[Workspace], item: &Item, glyphs: &Glyphs, styles: &Sty
     right.push(Span::styled(word(item.need), styles.of(summary::role(mark))));
     let right_width: usize = right.iter().map(Span::width).sum();
     let end = width.saturating_sub(1);
-    let left = super::chrome::fit_end(&Line::from(spans), end.saturating_sub(right_width + 2));
+    let left = super::chrome::fit_end(&Line::from(spans), end.saturating_sub(right_width + 2), glyphs.set());
     let mut line = left;
     let pad = end.saturating_sub(line.width() + right_width).max(1);
     line.spans.push(Span::raw(" ".repeat(pad)));

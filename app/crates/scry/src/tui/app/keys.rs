@@ -438,6 +438,10 @@ impl App {
             Outcome::Stay => {}
             Outcome::Close => self.menu = None,
             Outcome::Invalid(feedback) => self.notice = Some(feedback),
+            Outcome::Cancelled(feedback) => {
+                self.menu = None;
+                self.notice = Some(feedback);
+            }
             Outcome::Run(cmd) => {
                 let target = self.capture();
                 if let Err(reason) = self.check(cmd, &target) {

@@ -1032,7 +1032,8 @@ impl App {
         };
         let choices = [('\n', button.to_string()), ('\u{1b}', "Cancel".to_string())];
         let pointer = self.overlay_pointer();
-        let (rect, buttons) = choice_dialog(area, buf, dialog.title(), lines, &choices, self.styles(), pointer);
+        let (rect, buttons) =
+            choice_dialog(area, buf, dialog.title(), lines, &choices, (self.styles(), self.glyphs().set()), pointer);
         self.record([(rect, Hit::Overlay)]);
         // Rows are clickable when none wraps: a field takes the keys, a
         // completion goes into the folder field.

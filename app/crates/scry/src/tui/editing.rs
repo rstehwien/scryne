@@ -28,6 +28,7 @@ use super::chrome::{self, Pointer};
 use super::commands::{Cmd, Item, Target as CmdTarget};
 use super::document::{self, DocKey, Document, Format, Presentation, Queued, Saving, State, Target};
 use super::docview;
+use super::glyphs::GlyphSet;
 use super::host::Action;
 use super::link::Command;
 use super::markdown::{Kind, Rendered};
@@ -180,7 +181,7 @@ pub fn choice_dialog(
     title: &str,
     mut lines: Vec<Line<'static>>,
     choices: &[(char, String)],
-    styles: &Styles,
+    (styles, set): (&Styles, GlyphSet),
     pointer: Pointer,
 ) -> (Rect, Vec<(Rect, char, String)>) {
     lines.push(Line::from(""));
@@ -196,7 +197,7 @@ pub fn choice_dialog(
         width: wide,
         height,
     };
-    let inner = chrome::raised(buf, rect, area, (title, ""), styles);
+    let inner = chrome::raised(buf, rect, area, (title, ""), styles, set);
     // The buttons' row is theirs alone, even when the text is cut short.
     paragraph.render(Rect { height: inner.height.saturating_sub(1), ..inner }, buf);
     let y = inner.bottom().saturating_sub(1);
@@ -971,7 +972,7 @@ impl App {
             height: area.height.saturating_sub(2),
         };
         let title = format!("Review changes · {} · nothing is merged", name_of(&key.1));
-        let inner = chrome::raised(buf, rect, area, (&title, ""), &self.styles().clone());
+        let inner = chrome::raised(buf, rect, area, (&title, ""), &self.styles().clone(), self.glyphs().set());
         self.record([(rect, Hit::Overlay)]);
         if inner.height < 4 || inner.width < 12 {
             return;
@@ -1075,7 +1076,7 @@ impl App {
         };
         let what = if comment.reply { "Reply" } else { "Add comment here" };
         let title = format!("{what} · {}", name_of(&comment.key.1));
-        let inner = chrome::raised(buf, rect, area, (&title, ""), &self.styles().clone());
+        let inner = chrome::raised(buf, rect, area, (&title, ""), &self.styles().clone(), self.glyphs().set());
         self.record([(rect, Hit::Overlay)]);
         let typed = comment.typed.and_then(|(start, cursor, _)| {
             let text = self.documents().get(&comment.key)?.text()?.clone();
@@ -1148,8 +1149,15 @@ impl App {
     pub(super) fn draw_ask(&mut self, ask: &Ask, area: Rect, buf: &mut Buffer) {
         let lines = ask.lines.iter().map(|line| Line::from(line.clone())).collect();
         let choices: Vec<(char, String)> = ask.choices.iter().map(|(key, label, _)| (*key, label.clone())).collect();
-        let (rect, buttons) =
-            choice_dialog(area, buf, &ask.title, lines, &choices, self.styles(), self.overlay_pointer());
+        let (rect, buttons) = choice_dialog(
+            area,
+            buf,
+            &ask.title,
+            lines,
+            &choices,
+            (self.styles(), self.glyphs().set()),
+            self.overlay_pointer(),
+        );
         self.record([(rect, Hit::Overlay)]);
         self.record_buttons(buttons);
     }

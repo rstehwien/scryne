@@ -426,7 +426,8 @@ impl App {
         let choices = [('\n', "Rename".to_string()), ('\u{1b}', "Cancel".to_string())];
         let pointer = self.overlay_pointer();
         let title = "Rename agent or shell";
-        let (rect, buttons) = choice_dialog(area, buf, title, lines, &choices, self.styles(), pointer);
+        let (rect, buttons) =
+            choice_dialog(area, buf, title, lines, &choices, (self.styles(), self.glyphs().set()), pointer);
         self.record([(rect, Hit::Overlay)]);
         self.record_buttons(buttons);
     }

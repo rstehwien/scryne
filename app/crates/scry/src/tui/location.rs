@@ -15,6 +15,7 @@ use scryne_protocol::types::Id;
 
 use super::browse::host_path;
 use super::chrome::{Pointer, fit_end_text};
+use super::glyphs::GlyphSet;
 use super::menus::mark_row;
 use super::model::{Workspace, field};
 use super::scrollbar::{Bar, Extent};
@@ -305,7 +306,7 @@ impl Browser {
         rows: &[Row],
         area: Rect,
         buf: &mut Buffer,
-        styles: &Styles,
+        (styles, set): (&Styles, GlyphSet),
         pointer: Pointer,
     ) -> (Vec<(Rect, usize)>, Option<Bar>) {
         let height = usize::from(area.height);
@@ -325,7 +326,7 @@ impl Browser {
                 Row::Root { path, .. } | Row::Folder(path) => (format!("▸ {path}"), Role::Text),
                 Row::Note(text) => (format!("  {text}"), Role::TextMuted),
             };
-            let text = fit_end_text(&format!(" {text}"), usize::from(rect.width));
+            let text = fit_end_text(&format!(" {text}"), usize::from(rect.width), set);
             buf.set_stringn(rect.x, rect.y, text, usize::from(rect.width), styles.of(role));
             mark_row(buf, rect, index == self.selected, pointer.on(rect), styles);
             hits.push((rect, index));
@@ -436,17 +437,21 @@ mod tests {
         let area = Rect::new(1, 1, 20, 10);
         let mut buf = Buffer::empty(Rect::new(0, 0, 30, 12));
         let styles = Styles::terminal(true);
-        let (hits, bar) = browser.render(&rows, area, &mut buf, &styles, Pointer::default());
+        let (hits, bar) = browser.render(&rows, area, &mut buf, (&styles, GlyphSet::Unicode), Pointer::default());
         assert_eq!(hits.len(), 10);
         let bar = bar.expect("thirty rows overflow ten");
         assert_eq!((bar.track, bar.extent), (Rect::new(21, 1, 1, 10), Extent::new(30, 10, 0)), "right of the rows");
         browser.scroll_to(10, 10, rows.len());
-        let (hits, bar) = browser.render(&rows, area, &mut buf, &styles, Pointer::default());
+        let (hits, bar) = browser.render(&rows, area, &mut buf, (&styles, GlyphSet::Unicode), Pointer::default());
         assert_eq!((hits[0].1, bar.unwrap().extent.offset), (10, 10), "the list starts where it was scrolled to");
         assert_eq!(browser.selected, 19, "the selection, scrolled out, is the last row shown");
         browser.scroll_to(0, 10, rows.len());
         assert_eq!(browser.selected, 9);
         let few = &rows[..5];
-        assert_eq!(browser.render(few, area, &mut buf, &styles, Pointer::default()).1, None, "rows that fit");
+        assert_eq!(
+            browser.render(few, area, &mut buf, (&styles, GlyphSet::Unicode), Pointer::default()).1,
+            None,
+            "rows that fit"
+        );
     }
 }

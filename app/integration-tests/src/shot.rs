@@ -115,6 +115,15 @@ impl Shot {
         self.find(needle).is_some()
     }
 
+    /// What a menu or palette row labelled `label` shows after its label,
+    /// up to two blanks: its key. Empty when the label is not shown.
+    pub fn key_after(&self, label: &str) -> String {
+        let Some((col, row)) = self.find(&format!("{label} ")) else { return String::new() };
+        let width = u16::try_from(label.chars().count()).expect("a label's width fits u16");
+        let rest = self.text_from(col + width, row);
+        rest.trim_start().split("  ").next().unwrap_or_default().trim_end().to_string()
+    }
+
     /// The first cell, `(col, row)`, whose foreground or background is an
     /// RGB colour rather than a palette index or the default.
     pub fn rgb(&self) -> Option<(u16, u16)> {

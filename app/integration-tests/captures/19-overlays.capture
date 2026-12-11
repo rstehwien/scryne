@@ -6,9 +6,9 @@
 # pressed.
 themes tokyo-night catppuccin-latte terminal
 key Ctrl+K f
-wait "n  New scratch"
-hover "n  New scratch"
-wait "New scratch: scratches"
+wait "New scratch"
+hover "New scratch"
+wait "scratches are not in"
 capture menu-unavailable-hover
 key Esc
 key Ctrl+P
@@ -19,7 +19,7 @@ key Esc
 right-click "atlas"
 wait "Show changes"
 hover "Show changes"
-wait "   Show changes"
+wait "A file's Git diff"
 capture context-hover
 key Esc
 click "atlas"

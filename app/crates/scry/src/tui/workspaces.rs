@@ -665,7 +665,8 @@ impl App {
         let fits = lines.iter().all(|line| line.width() + 4 <= usize::from(area.width.saturating_sub(4).min(100)));
         let choices = [('\n', "Add workspace".to_string()), ('\u{1b}', "Cancel".to_string())];
         let pointer = self.overlay_pointer();
-        let (rect, buttons) = choice_dialog(area, buf, "Add workspace", lines, &choices, self.styles(), pointer);
+        let (rect, buttons) =
+            choice_dialog(area, buf, "Add workspace", lines, &choices, (self.styles(), self.glyphs().set()), pointer);
         self.record([(rect, Hit::Overlay)]);
         // Rows are clickable when none wraps: a route chooses it, a field
         // takes the keys.

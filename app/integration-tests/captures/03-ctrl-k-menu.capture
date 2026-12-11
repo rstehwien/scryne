@@ -1,7 +1,7 @@
 # The Ctrl+K menu with its hints, then one category.
 key Ctrl+K
-wait "/  Command palette"
+wait "Projects and workspaces"
 capture menu
 key w
-wait "l  Switch layout"
+wait "Switch layout…"
 capture views-and-layout

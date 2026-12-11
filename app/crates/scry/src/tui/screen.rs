@@ -136,8 +136,8 @@ impl App {
             let target = self.capture();
             let crumb = self.breadcrumb(&target);
             let available = |cmd| self.check(cmd, &target);
-            let (rect, rows, bar) =
-                menus::render(menu, main, buf, &crumb, &available, self.styles(), self.overlay_pointer());
+            let look = (self.styles(), self.glyphs().set());
+            let (rect, rows, bar) = menus::render(menu, main, buf, &crumb, &available, look, self.overlay_pointer());
             self.record([(rect, Hit::Overlay)]);
             self.record(rows.into_iter().map(|(row, choice)| (row, Hit::Menu(choice))));
             if let Some(bar) = bar {
@@ -705,7 +705,7 @@ impl App {
     /// name in its place, or an open menu's or picker's selected row's.
     /// The path or name comes apart from the rest, to be fitted to the
     /// room left. Read once the status line's own hits are recorded.
-    fn status_text(&self) -> (Line<'static>, Option<String>) {
+    fn status_text(&self) -> (Line<'static>, Option<String>, Option<String>) {
         let styles = self.styles();
         let (plain, muted) = (styles.of(Role::Text), styles.of(Role::TextMuted));
         if let Some(drop) = self.dropping() {
@@ -722,7 +722,7 @@ impl App {
                     format!("Drop: split {} {}", self.live().label(group), if *right { "right" } else { "down" })
                 }
             };
-            return (Line::styled(format!(" {text}"), plain), None);
+            return (Line::styled(format!(" {text}"), plain), None, None);
         }
         match self.dragging() {
             Some(Drag::Tab { moved: true, .. }) => {
@@ -732,13 +732,14 @@ impl App {
                         plain,
                     ),
                     None,
+                    None,
                 );
             }
             Some(Drag::Divider(_)) => {
-                return (Line::styled(" Resizing: release to keep the new sizes", plain), None);
+                return (Line::styled(" Resizing: release to keep the new sizes", plain), None, None);
             }
             Some(Drag::Thumb { .. }) => {
-                return (Line::styled(" Scrolling: drag along the bar, release to stop", plain), None);
+                return (Line::styled(" Scrolling: drag along the bar, release to stop", plain), None, None);
             }
             _ => {}
         }
@@ -774,7 +775,18 @@ impl App {
             ));
         }
         let name = row_name.or_else(|| self.overlay_selection().and_then(|hit| hit.name(self)));
-        (Line::from(spans), name.or_else(|| self.selection_path()))
+        (Line::from(spans), name.or_else(|| self.selection_path()), self.list_hints())
+    }
+
+    /// The key hints of an open menu, context menu or picker: the status
+    /// line shows them, never a line at the list's foot.
+    fn list_hints(&self) -> Option<String> {
+        match (self.menu(), self.overlay()) {
+            (Some(menu), _) => menu.hints_due(self.now()).then(|| menus::hints(menu).to_string()),
+            (None, Some(Overlay::Picker(picker, _))) => Some(picker.hints()),
+            (None, Some(Overlay::Context(_))) => Some(menus::CONTEXT_HINTS.to_string()),
+            _ => None,
+        }
     }
 
     /// The selected row of an open menu, palette or picker, as the hit a
@@ -849,26 +861,37 @@ impl App {
             // A cell clear of the indicators; the keycaps keep their own.
             end -= 1;
         }
-        let (mut left, name) = self.status_text();
+        let (mut left, name, hints) = self.status_text();
         let width = end - status.x;
-        // The path or row name takes what room is left, three cells on; a
-        // path cut keeps its end.
-        let room = usize::from(width).saturating_sub(left.width() + 3);
-        if let Some(name) = name.filter(|_| room > 1) {
-            let fitted = if name.contains(['/', '\\']) {
-                chrome::fit_path(&name, room)
-            } else {
-                chrome::fit_end_text(&name, room)
-            };
-            left.spans.push(Span::styled(format!("   {fitted}"), styles.of(Role::TextDisabled)));
+        let set = self.glyphs().set();
+        if let Some(hints) = hints {
+            // An open list's row says what it does or why it cannot run,
+            // then come the list's key hints, cut first.
+            if let Some(name) = name {
+                left.spans.push(Span::styled(format!("   {name}"), styles.of(Role::TextDisabled)));
+            }
+            left.spans.push(Span::styled(format!("   {hints}"), styles.of(Role::TextMuted)));
+        } else {
+            // The path or row name takes what room is left, three cells on;
+            // a path cut keeps its end.
+            let room = usize::from(width).saturating_sub(left.width() + 3);
+            if let Some(name) = name.filter(|_| room > 1) {
+                let fitted = if name.contains(['/', '\\']) {
+                    chrome::fit_path(&name, room, set)
+                } else {
+                    chrome::fit_end_text(&name, room, set)
+                };
+                left.spans.push(Span::styled(format!("   {fitted}"), styles.of(Role::TextDisabled)));
+            }
         }
         // Text too long for its room ends in `…`.
-        buf.set_line(status.x, status.y, &chrome::fit_end(&left, usize::from(width)), width);
+        buf.set_line(status.x, status.y, &chrome::fit_end(&left, usize::from(width), set), width);
     }
 
     fn draw_overlay(&mut self, area: Rect, buf: &mut Buffer) {
         let Some(mut overlay) = self.take_overlay() else { return };
         let styles = self.styles().clone();
+        let set = self.glyphs().set();
         match &mut overlay {
             Overlay::About => {
                 let mut lines = about::lines(self.workspaces(), self.glyphs(), self.stats(), self.styles());
@@ -884,11 +907,12 @@ impl App {
                     "Graphics: {protocol}, {state} · cells {}×{} px",
                     font.width, font.height
                 )));
-                let rect = dialog(area, buf, &styles, "About", lines);
+                let rect = dialog(area, buf, (&styles, set), "About", lines);
                 self.record([(rect, Hit::Overlay)]);
             }
             Overlay::GlyphCheck { choice, first } => {
-                let rect = dialog(area, buf, &styles, "Glyph check", glyph_check(*choice, *first, self.styles()));
+                let rect =
+                    dialog(area, buf, (&styles, set), "Glyph check", glyph_check(*choice, *first, self.styles()));
                 self.record([(rect, Hit::Overlay)]);
             }
             Overlay::Help { top } => {
@@ -896,13 +920,13 @@ impl App {
                 let room = usize::from(area.height.saturating_sub(4));
                 *top = (*top).min(lines.len().saturating_sub(room));
                 let shown: Vec<Line<'static>> = lines.into_iter().skip(*top).collect();
-                let rect = dialog(area, buf, &styles, "Keyboard shortcuts · ↑↓ scroll · Esc close", shown);
+                let rect = dialog(area, buf, (&styles, set), "Keyboard shortcuts · ↑↓ scroll · Esc close", shown);
                 self.record([(rect, Hit::Overlay)]);
             }
             Overlay::Picker(picker, target) => {
                 let crumb = self.breadcrumb(target);
                 let pointer = self.overlay_pointer();
-                let (rect, rows, bar) = picker.render(area, buf, Some(&crumb), self.styles(), pointer);
+                let (rect, rows, bar) = picker.render(area, buf, Some(&crumb), (self.styles(), set), pointer);
                 self.record([(rect, Hit::Overlay)]);
                 self.record(rows.into_iter().map(|(row, n)| (row, Hit::Picker(n))));
                 if let Some(bar) = bar {
@@ -914,7 +938,7 @@ impl App {
                 let target = menu.target.clone();
                 let available = |cmd| self.check(cmd, &target);
                 let pointer = self.overlay_pointer();
-                let (rect, rows, bar) = menu.render(area, buf, &crumb, &available, self.styles(), pointer);
+                let (rect, rows, bar) = menu.render(area, buf, &crumb, &available, (self.styles(), set), pointer);
                 self.record([(rect, Hit::Overlay)]);
                 self.record(rows.into_iter().map(|(row, cmd)| (row, Hit::Context(cmd))));
                 if let Some(bar) = bar {
@@ -930,11 +954,11 @@ impl App {
                     Line::from(""),
                     Line::styled("Esc or Enter closes", self.styles().of(Role::TextMuted)),
                 ];
-                let rect = dialog(area, buf, &styles, "Copy", lines);
+                let rect = dialog(area, buf, (&styles, set), "Copy", lines);
                 self.record([(rect, Hit::Overlay)]);
             }
             Overlay::Confirm { message, .. } => {
-                let rect = dialog(area, buf, &styles, "Confirm", vec![Line::from(message.clone())]);
+                let rect = dialog(area, buf, (&styles, set), "Confirm", vec![Line::from(message.clone())]);
                 self.record([(rect, Hit::Overlay)]);
             }
             Overlay::Review { key, top, left } => {
@@ -1027,7 +1051,13 @@ fn glyph_check(choice: usize, first: bool, styles: &Styles) -> Vec<Line<'static>
 }
 
 /// A centred dialog with `lines`, raised over what is under it.
-fn dialog(area: Rect, buf: &mut Buffer, styles: &Styles, title: &str, lines: Vec<Line<'static>>) -> Rect {
+fn dialog(
+    area: Rect,
+    buf: &mut Buffer,
+    (styles, set): (&Styles, GlyphSet),
+    title: &str,
+    lines: Vec<Line<'static>>,
+) -> Rect {
     let width = area.width.saturating_sub(4).min(110);
     let height = u16::try_from(lines.len()).unwrap_or(u16::MAX).saturating_add(2).min(area.height.saturating_sub(2));
     let rect = Rect {
@@ -1036,7 +1066,7 @@ fn dialog(area: Rect, buf: &mut Buffer, styles: &Styles, title: &str, lines: Vec
         width,
         height,
     };
-    let inner = chrome::raised(buf, rect, area, (title, ""), styles);
+    let inner = chrome::raised(buf, rect, area, (title, ""), styles, set);
     Paragraph::new(lines).wrap(Wrap { trim: false }).render(inner, buf);
     rect
 }

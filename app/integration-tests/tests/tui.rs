@@ -1475,7 +1475,8 @@ fn ctrl_p_opens_the_palette_which_filters_and_runs_a_command() {
     tty.key(Key::Ctrl('p'));
     tty.wait_for("Search: >");
     let shot = tty.wait_for("› Find file");
-    assert!(shot.contains("Target: alpha") && shot.contains("Save  select an open document first"), "{}", shot.text());
+    assert!(shot.contains("Target: alpha") && shot.key_after("  Save") == "Ctrl+K f s · Ctrl+S", "{}", shot.text());
+    assert!(!shot.contains("select an open document first"), "a reason is the status line's:\n{}", shot.text());
     tty.type_text("layout");
     tty.wait_for("Search: >layout");
     // Layout… (019) ranks first, Switch layout… after it.
@@ -1507,14 +1508,18 @@ fn ctrl_k_opens_the_command_menu_whose_letters_reach_commands() {
     let tty = sandbox.started(120, 32);
     tty.key(Key::Ctrl('k'));
     tty.wait_for("Input → Ctrl+K menu");
-    // The hints come after a moment.
-    let shot = tty.wait_for("/  Command palette");
-    for category in ["f  Files", "e  Edit", "a  Agents and shells", "w  Views and layout", "?  Help"] {
-        assert!(shot.contains(category), "{category:?} is listed:\n{}", shot.text());
+    // The menu and its hints come after a moment; each row is its label
+    // and its key.
+    let shot = tty.wait_for("Projects and workspaces");
+    assert!(shot.line(31).contains("Arrows: move focus"), "the hints are the status line's:\n{}", shot.text());
+    let rows = [("Command palette", "/"), ("Files", "f"), ("Edit", "e"), ("Agents and shells", "a")];
+    for (label, key) in rows.into_iter().chain([("Views and layout", "w"), ("Help", "?")]) {
+        assert_eq!(shot.key_after(&format!(" {label}")), key, "{label:?} is listed:\n{}", shot.text());
     }
     tty.key(Key::Char('w'));
     tty.wait_for("Ctrl+K w Views and layout");
-    tty.wait_for("l  Switch layout");
+    let shot = tty.wait_for(" Switch layout…");
+    assert_eq!(shot.key_after(" Switch layout…"), "l", "{}", shot.text());
     tty.key(Key::Char('l'));
     tty.wait_for("Named layouts");
     tty.key(Key::Esc);
@@ -1522,7 +1527,7 @@ fn ctrl_k_opens_the_command_menu_whose_letters_reach_commands() {
 
     // Enter browses the menu, from the palette's row down.
     tty.keys(&[Key::Ctrl('k'), Key::Enter]);
-    tty.wait_for("↑↓ choose · Enter open");
+    tty.wait_for("   Every command, by name");
     tty.key(Key::Esc);
     tty.wait_for("Input → Projects navigator");
 }
@@ -1948,11 +1953,7 @@ fn theme_previews_escape_restores_and_enter_persists_across_a_restart() {
     };
     open();
     let shot = tty.wait_for("› terminal  built-in · current");
-    assert!(
-        shot.contains("dusk  themes/dusk.toml") && shot.contains("broken  themes/broken.toml line 2"),
-        "{}",
-        shot.text()
-    );
+    assert!(shot.contains("dusk  themes/dusk.toml") && shot.contains("broken  themes/broken.toml"), "{}", shot.text());
     tty.key(Key::Down);
     tty.wait_until("tokyo-night previewed", |shot| on_background(shot, TOKYO_NIGHT));
     tty.key(Key::Esc);
@@ -2204,7 +2205,7 @@ fn backspace_past_the_palettes_prompt_finds_files_and_a_typed_prompt_returns_to_
     }
     tty.type_text(">");
     tty.wait_for("Search: >");
-    tty.wait_for("Find file  Files");
+    tty.wait_for("Ctrl+K f o");
     tty.wait_gone("docs/design.md");
 }
 

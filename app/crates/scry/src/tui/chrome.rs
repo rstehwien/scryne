@@ -7,7 +7,8 @@
 //! Menus, the palette and dialogs are [`raised`] with a strip title and a
 //! shadow over a dimmed screen, their choices drawn as [`button`]s. Rows
 //! that never scroll sideways are fitted: [`fit_end`] ends a row in `…`,
-//! and [`fit_path`] cuts a path at its start (`…/src/tui/view.rs`).
+//! and [`fit_path`] cuts a path at its start (`…/src/tui/view.rs`); the
+//! `ascii` set draws `...` for `…`.
 
 use std::collections::BTreeMap;
 
@@ -181,7 +182,14 @@ pub fn insert_mark(buf: &mut Buffer, (x, y): (u16, u16), set: GlyphSet, styles: 
 /// and a one-cell shadow below and to the right, inside `bounds`. Returns
 /// its body: the rect less its title row, a bottom row and a one-cell
 /// margin at each side, as a bordered block's inside would be.
-pub fn raised(buf: &mut Buffer, rect: Rect, bounds: Rect, (title, right): (&str, &str), styles: &Styles) -> Rect {
+pub fn raised(
+    buf: &mut Buffer,
+    rect: Rect,
+    bounds: Rect,
+    (title, right): (&str, &str),
+    styles: &Styles,
+    set: GlyphSet,
+) -> Rect {
     let rect = rect.intersection(buf.area);
     styles.clear(rect, buf);
     buf.set_style(rect, styles.of(Role::SurfaceRaised));
@@ -197,7 +205,7 @@ pub fn raised(buf: &mut Buffer, rect: Rect, bounds: Rect, (title, right): (&str,
     let strip = Rect { height: 1, ..rect };
     buf.set_style(strip, styles.of(Role::SurfaceStrip));
     let room = rect.width.saturating_sub(2);
-    let title = fit_end_text(title, usize::from(room));
+    let title = fit_end_text(title, usize::from(room), set);
     buf.set_string(rect.x + 1, rect.y, &title, styles.of(Role::TitleFocused));
     let (used, wanted) = (cells(&title), cells(right));
     if !right.is_empty() && used + 2 + wanted <= room {
@@ -284,17 +292,51 @@ pub fn button(
     rect
 }
 
-/// `line` fitted to `room` cells: whole when it fits, else cut so that it
-/// ends in `…`, keeping each span's style.
-pub fn fit_end(line: &Line<'_>, room: usize) -> Line<'static> {
-    let owned = |line: &Line<'_>| {
-        Line::from(line.spans.iter().map(|span| Span::styled(span.content.to_string(), span.style)).collect::<Vec<_>>())
-            .style(line.style)
-    };
-    if line.width() <= room {
-        return owned(line);
+/// What a cut row ends in, and what a label's `…` is drawn as: `...` in
+/// the `ascii` set, whose rows hold no `…`.
+pub fn ellipsis(set: GlyphSet) -> &'static str {
+    match set {
+        GlyphSet::Ascii => "...",
+        GlyphSet::Nerd | GlyphSet::Unicode => "…",
     }
-    let mut left = room.saturating_sub(1);
+}
+
+/// `text` with each `…` drawn as `set` draws it.
+pub fn spelled(text: &str, set: GlyphSet) -> String {
+    match set {
+        GlyphSet::Ascii => text.replace('…', "..."),
+        GlyphSet::Nerd | GlyphSet::Unicode => text.to_string(),
+    }
+}
+
+/// `mark` fitted to `room` cells, as much of it as fits.
+fn mark_in(mark: &str, room: usize) -> String {
+    let mut kept = String::new();
+    let mut used = 0;
+    for c in mark.chars() {
+        let wide = width(c.encode_utf8(&mut [0; 4]));
+        if used + wide > room {
+            break;
+        }
+        used += wide;
+        kept.push(c);
+    }
+    kept
+}
+
+/// `line` fitted to `room` cells: whole when it fits, else cut so that it
+/// ends in `…` (`...` in `ascii`), keeping each span's style. In `ascii`
+/// its own `…` are `...` too.
+pub fn fit_end(line: &Line<'_>, room: usize, set: GlyphSet) -> Line<'static> {
+    let line = Line::from(
+        line.spans.iter().map(|span| Span::styled(spelled(&span.content, set), span.style)).collect::<Vec<_>>(),
+    )
+    .style(line.style);
+    if line.width() <= room {
+        return line;
+    }
+    let mark = mark_in(ellipsis(set), room);
+    let mut left = room.saturating_sub(width(&mark));
     let mut spans = Vec::new();
     let mut last = line.style;
     for span in &line.spans {
@@ -316,28 +358,29 @@ pub fn fit_end(line: &Line<'_>, room: usize) -> Line<'static> {
             break;
         }
     }
-    if room > 0 {
-        spans.push(Span::styled("…", last));
+    if !mark.is_empty() {
+        spans.push(Span::styled(mark, last));
     }
     Line::from(spans).style(line.style)
 }
 
-/// `text` fitted to `room` cells, ending in `…` when cut.
-pub fn fit_end_text(text: &str, room: usize) -> String {
-    fit_end(&Line::from(text), room).spans.iter().map(|span| span.content.as_ref()).collect()
+/// `text` fitted to `room` cells, ending in `…` (`...` in `ascii`) when cut.
+pub fn fit_end_text(text: &str, room: usize, set: GlyphSet) -> String {
+    fit_end(&Line::from(text), room, set).spans.iter().map(|span| span.content.as_ref()).collect()
 }
 
 /// A path fitted to `room` cells: whole when it fits, else cut at its
 /// start, keeping its end from a separator where one fits:
-/// `…/src/tui/view.rs`.
-pub fn fit_path(path: &str, room: usize) -> String {
+/// `…/src/tui/view.rs` (`.../src/tui/view.rs` in `ascii`).
+pub fn fit_path(path: &str, room: usize, set: GlyphSet) -> String {
     if width(path) <= room {
         return path.to_string();
     }
-    if room == 0 {
-        return String::new();
+    let mark = mark_in(ellipsis(set), room);
+    if room <= width(&mark) {
+        return mark;
     }
-    let keep = room - 1;
+    let keep = room - width(&mark);
     // From a separator, the longest end that fits.
     let from_separator = path
         .char_indices()
@@ -360,7 +403,7 @@ pub fn fit_path(path: &str, room: usize) -> String {
         },
         str::to_string,
     );
-    format!("…{end}")
+    format!("{mark}{end}")
 }
 
 /// How heavy a line leaving a cell is.
@@ -546,25 +589,42 @@ mod tests {
         use ratatui::style::Style;
         let bold = Style::new().add_modifier(Modifier::BOLD);
         let line = Line::from(vec![Span::raw("▸ docs"), Span::styled("  folder", bold)]);
-        assert_eq!(fit_end(&line, 20), line, "a row that fits is whole");
-        let cut = fit_end(&line, 9);
+        assert_eq!(fit_end(&line, 20, GlyphSet::Unicode), line, "a row that fits is whole");
+        let cut = fit_end(&line, 9, GlyphSet::Unicode);
         assert_eq!(cut.width(), 9);
         assert_eq!(crate::tui::summary::plain(&cut), "▸ docs  …");
         assert_eq!(cut.spans.last().unwrap().style, bold, "the … takes the cut span's style");
-        assert_eq!(fit_end_text("a wide 漢字 name", 9), "a wide …", "a wide character is never split");
-        assert_eq!(fit_end_text("abc", 1), "…");
-        assert_eq!(fit_end_text("abc", 0), "");
+        assert_eq!(
+            fit_end_text("a wide 漢字 name", 9, GlyphSet::Unicode),
+            "a wide …",
+            "a wide character is never split"
+        );
+        assert_eq!(fit_end_text("abc", 1, GlyphSet::Unicode), "…");
+        assert_eq!(fit_end_text("abc", 0, GlyphSet::Unicode), "");
+    }
+
+    #[test]
+    fn in_ascii_a_cut_row_and_a_label_draw_three_dots_for_the_ellipsis() {
+        let ascii = GlyphSet::Ascii;
+        let line = Line::from(vec![Span::raw("Switch layout…"), Span::raw("  w l")]);
+        assert_eq!(crate::tui::summary::plain(&fit_end(&line, 40, ascii)), "Switch layout...  w l");
+        assert_eq!(crate::tui::summary::plain(&fit_end(&line, 10, ascii)), "Switch ...");
+        assert_eq!(fit_end_text("Move to…", 6, ascii), "Mov...");
+        assert_eq!(fit_end_text("abc", 2, ascii), "..", "as much of the mark as fits");
+        assert_eq!(fit_end_text("Move to…", 6, GlyphSet::Nerd), "Move …");
+        assert_eq!(fit_path("app/crates/scry/src/tui/view.rs", 20, ascii), ".../src/tui/view.rs");
+        assert_eq!(fit_path("app/crates/scry/src/tui/view.rs", 2, ascii), "..");
     }
 
     #[test]
     fn a_path_that_does_not_fit_keeps_its_end_from_a_separator() {
         let path = "app/crates/scry/src/tui/view.rs";
-        assert_eq!(fit_path(path, 40), path);
-        assert_eq!(fit_path(path, 18), "…/src/tui/view.rs");
-        assert_eq!(fit_path(path, 12), "…/view.rs");
-        assert_eq!(fit_path(path, 6), "…ew.rs", "a name too long keeps what fits of its end");
-        assert_eq!(fit_path(r"C:\work\atlas\README.md", 12), r"…\README.md");
-        assert_eq!(fit_path(path, 0), "");
+        assert_eq!(fit_path(path, 40, GlyphSet::Unicode), path);
+        assert_eq!(fit_path(path, 18, GlyphSet::Unicode), "…/src/tui/view.rs");
+        assert_eq!(fit_path(path, 12, GlyphSet::Unicode), "…/view.rs");
+        assert_eq!(fit_path(path, 6, GlyphSet::Unicode), "…ew.rs", "a name too long keeps what fits of its end");
+        assert_eq!(fit_path(r"C:\work\atlas\README.md", 12, GlyphSet::Unicode), r"…\README.md");
+        assert_eq!(fit_path(path, 0, GlyphSet::Unicode), "");
     }
 
     #[test]
@@ -574,7 +634,7 @@ mod tests {
         let mut buf = Buffer::empty(area);
         buf.set_style(area, styles.of(Role::Surface));
         let rect = Rect::new(2, 1, 12, 5);
-        let body = raised(&mut buf, rect, Rect::new(0, 0, 20, 7), ("Palette", "Files"), &styles);
+        let body = raised(&mut buf, rect, Rect::new(0, 0, 20, 7), ("Palette", "Files"), &styles, GlyphSet::Unicode);
         assert_eq!(body, Rect::new(3, 2, 10, 3), "less the title row, a bottom row and a margin each side");
         let row: String = (2..14).map(|x| buf[(x, 1)].symbol()).collect();
         assert_eq!(row, " Palette    ", "the right text needs two cells of room");
@@ -588,7 +648,14 @@ mod tests {
         assert_eq!(buf[(2, 6)].bg, surface);
         let mut tall = Buffer::empty(area);
         tall.set_style(area, styles.of(Role::Surface));
-        raised(&mut tall, Rect::new(2, 1, 12, 5), Rect::new(0, 0, 20, 6), ("Wide title here", "x"), &styles);
+        raised(
+            &mut tall,
+            Rect::new(2, 1, 12, 5),
+            Rect::new(0, 0, 20, 6),
+            ("Wide title here", "x"),
+            &styles,
+            GlyphSet::Unicode,
+        );
         assert_eq!(tall[(5, 6)].bg, surface, "no shadow outside the bounds");
         let row: String = (2..14).map(|x| tall[(x, 1)].symbol()).collect();
         assert_eq!(row, " Wide titl… ");

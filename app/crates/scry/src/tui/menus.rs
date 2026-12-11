@@ -6,7 +6,10 @@
 //! category letter opens that category (where arrows then browse), `/`
 //! searches, `.` opens context actions and Ctrl+K sends one literal Ctrl+K
 //! to the focused terminal. Backspace goes up one level, Escape cancels, and
-//! a key that means nothing is reported without leaking anywhere.
+//! a key that means nothing is reported without leaking anywhere; at the
+//! pending root it also closes the menu. Rows show their label and key
+//! only; the status line carries what a row does, why it cannot run, and
+//! the menu's key hints.
 
 use std::fmt::Write;
 use std::time::{Duration, Instant};
@@ -18,7 +21,7 @@ use ratatui::text::{Line, Span};
 
 use super::chrome::{self, Pointer};
 use super::commands::{Category, Cmd, Target};
-use super::glyphs::width;
+use super::glyphs::{GlyphSet, width};
 use super::scrollbar::{Bar, Extent};
 use super::style::{Role, Styles};
 
@@ -65,8 +68,12 @@ pub enum Outcome {
     Context,
     /// Ctrl+K Ctrl+K.
     PassThrough,
-    /// A key that means nothing here, with the feedback to show.
+    /// A key that means nothing here, with the feedback to show; the menu
+    /// stays open.
     Invalid(String),
+    /// A key that means nothing at the pending root: the menu closes with
+    /// the feedback shown, so the next Ctrl+K starts afresh.
+    Cancelled(String),
 }
 
 /// A key's name for feedback.
@@ -122,7 +129,10 @@ impl Menu {
                     Outcome::Stay
                 }
                 KeyCode::Backspace => Outcome::Close,
-                _ => self.shared(key, plain),
+                _ => match self.shared(key, plain) {
+                    Outcome::Invalid(feedback) => Outcome::Cancelled(feedback),
+                    outcome => outcome,
+                },
             },
             Self::Root { selected } => match key.code {
                 KeyCode::Up => {
@@ -236,105 +246,151 @@ pub fn root_rows() -> Vec<Row> {
     std::iter::once(Row::Palette).chain((0..Category::ALL.len()).map(Row::Category)).collect()
 }
 
-/// Draws the menu above the bottom of `area`; `available` gives each
-/// command's reason when it cannot run. Returns the menu's rect, its rows,
-/// and the scrollbar its list shows in the right margin when it is longer
-/// than the room it has.
+/// A row of a menu or the palette: its label, its key, and whether it
+/// cannot run now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RowText {
+    pub label: String,
+    pub key: String,
+    pub disabled: bool,
+}
+
+impl RowText {
+    /// The cells it needs whole: a space, its label, two spaces, its key
+    /// and a space.
+    pub fn width(&self, set: GlyphSet) -> usize {
+        width(&chrome::spelled(&self.label, set)) + width(&self.key) + 4
+    }
+
+    /// Whether its label is cut in `room` cells, ending in `…`: the status
+    /// line then names it whole.
+    pub fn cut(&self, room: usize, set: GlyphSet) -> bool {
+        width(&chrome::spelled(&self.label, set)) + 2 > room
+    }
+
+    /// The row in `room` cells: the label after a space in `text`, its key
+    /// at the right one cell short of the end in `text.muted`, both in
+    /// `text.disabled` when it cannot run. Too narrow for both, the key
+    /// goes, then the label ends in `…`.
+    pub fn line(&self, room: usize, styles: &Styles, set: GlyphSet) -> Line<'static> {
+        let (text, key) = if self.disabled {
+            (styles.of(Role::TextDisabled), styles.of(Role::TextDisabled))
+        } else {
+            (styles.of(Role::Text), styles.of(Role::TextMuted))
+        };
+        let label = chrome::spelled(&self.label, set);
+        if self.width(set) <= room {
+            let pad = room - self.width(set) + 2;
+            return Line::from(vec![
+                Span::styled(format!(" {label}"), text),
+                Span::raw(" ".repeat(pad)),
+                Span::styled(self.key.clone(), key),
+                Span::raw(" "),
+            ]);
+        }
+        chrome::fit_end(&Line::from(Span::styled(format!(" {label}"), text)), room.saturating_sub(1), set)
+    }
+}
+
+/// The text of a Ctrl+K menu's row: a category or the palette with its
+/// key, or a command with its letter in its category.
+pub fn row_text(row: Row, available: &dyn Fn(Cmd) -> Result<(), String>) -> RowText {
+    match row {
+        Row::Palette => RowText { label: "Command palette".into(), key: "/".into(), disabled: false },
+        Row::Category(index) => {
+            let category = Category::ALL[index];
+            RowText { label: category.label().into(), key: category.key().to_string(), disabled: false }
+        }
+        Row::Command(cmd) => {
+            let meta = cmd.meta();
+            RowText { label: meta.label.into(), key: meta.key.to_string(), disabled: available(cmd).is_err() }
+        }
+    }
+}
+
+/// The text of a context menu's row: the command with its keys.
+pub fn context_row_text(cmd: Cmd, available: &dyn Fn(Cmd) -> Result<(), String>) -> RowText {
+    RowText { label: cmd.meta().label.into(), key: cmd.keys(), disabled: available(cmd).is_err() }
+}
+
+/// The key hints a menu shows in the status line while it is open.
+pub fn hints(menu: &Menu) -> &'static str {
+    match menu {
+        Menu::Pending { .. } => {
+            "Arrows: move focus · Enter: browse commands · / search · . context · Ctrl+K Ctrl+K: a literal Ctrl+K to the terminal · Esc cancel"
+        }
+        Menu::Root { .. } => "↑↓ choose · Enter open · / search · Esc cancel",
+        Menu::Category { .. } => "↑↓ choose · Enter run · Backspace up · / search here · Esc cancel",
+    }
+}
+
+/// The key hints a context menu shows in the status line.
+pub const CONTEXT_HINTS: &str = "↑↓ choose · Enter run · Esc close";
+
+/// The rows a menu lists.
+pub fn rows_of(menu: &Menu) -> Vec<Row> {
+    match *menu {
+        Menu::Category { category, .. } => Cmd::in_category(category).into_iter().map(Row::Command).collect(),
+        Menu::Pending { .. } | Menu::Root { .. } => root_rows(),
+    }
+}
+
+/// Draws the menu above the bottom of `area`: its target, then its rows,
+/// each its label and its key; `available` says which commands cannot run
+/// now. It is as wide as its longest row, title or target. Returns the
+/// menu's rect, its rows, and the scrollbar its list shows in the right
+/// margin when it is longer than the room it has.
 pub fn render(
     menu: &Menu,
     area: Rect,
     buf: &mut Buffer,
     target: &str,
     available: &dyn Fn(Cmd) -> Result<(), String>,
-    styles: &Styles,
+    (styles, set): (&Styles, GlyphSet),
     pointer: Pointer,
 ) -> (Rect, Vec<(Rect, Row)>, Option<Bar>) {
     let dim = styles.of(Role::TextMuted);
-    let (title, lines, rows, selected, footer): (String, Vec<Line<'static>>, Vec<Row>, Option<usize>, &str) =
-        match *menu {
-            Menu::Pending { .. } | Menu::Root { .. } => {
-                let rows = root_rows();
-                let lines = rows
-                    .iter()
-                    .map(|row| match row {
-                        Row::Category(index) => {
-                            let category = Category::ALL[*index];
-                            Line::from(format!(" {}  {}", category.key(), category.label()))
-                        }
-                        _ => Line::from(" /  Command palette"),
-                    })
-                    .collect();
-                let (selected, footer) = match menu {
-                    Menu::Root { selected } => (Some(*selected), "↑↓ choose · Enter open · / search · Esc cancel"),
-                    _ => (None, "Arrows: move focus · Enter: browse commands · / search · . context · Esc cancel"),
-                };
-                ("Ctrl+K".to_string(), lines, rows, selected, footer)
-            }
-            Menu::Category { category, selected } => {
-                let commands = Cmd::in_category(category);
-                let lines = commands
-                    .iter()
-                    .map(|cmd| {
-                        let meta = cmd.meta();
-                        let mut spans = vec![Span::raw(format!(" {}  {}", meta.key, meta.label))];
-                        if let Err(reason) = available(*cmd) {
-                            spans[0].style = styles.of(Role::TextDisabled);
-                            spans.push(Span::styled(format!("  {reason}"), dim));
-                        }
-                        Line::from(spans)
-                    })
-                    .collect();
-                let rows = commands.into_iter().map(Row::Command).collect();
-                let title = format!("Ctrl+K {} {}", category.key(), category.label());
-                (
-                    title,
-                    lines,
-                    rows,
-                    Some(selected),
-                    "↑↓ choose · Enter run · Backspace up · / search here · Esc cancel",
-                )
-            }
-        };
+    let rows = rows_of(menu);
+    let texts: Vec<RowText> = rows.iter().map(|row| row_text(*row, available)).collect();
+    let (title, selected) = match *menu {
+        Menu::Pending { .. } => ("Ctrl+K".to_string(), None),
+        Menu::Root { selected } => ("Ctrl+K".to_string(), Some(selected)),
+        Menu::Category { category, selected } => {
+            (format!("Ctrl+K {} {}", category.key(), category.label()), Some(selected))
+        }
+    };
     let header = Line::from(vec![Span::styled("Target: ", dim), Span::raw(target.to_string())]);
-    let mut footers = vec![Line::styled(footer, dim)];
-    if matches!(menu, Menu::Pending { .. }) {
-        footers.push(Line::styled("Ctrl+K Ctrl+K: a literal Ctrl+K to the terminal", dim));
-    }
-    let widest = std::iter::once(&header)
-        .chain(&lines)
-        .chain(&footers)
-        .map(|line| width(&super::summary::plain(line)))
+    let widest = texts
+        .iter()
+        .map(|text| text.width(set))
+        .chain([width(&super::summary::plain(&header)), width(&title) + 1])
         .max()
         .unwrap_or(10);
-    let width = u16::try_from(widest + 4).unwrap_or(u16::MAX).min(area.width.saturating_sub(1));
-    let wanted = 1 + lines.len() + footers.len();
+    let width = u16::try_from(widest + 2).unwrap_or(u16::MAX).min(area.width.saturating_sub(1));
+    let wanted = 1 + texts.len();
     let height = u16::try_from(wanted + 2).unwrap_or(u16::MAX).min(area.height.saturating_sub(1));
     let rect = Rect { x: area.x, y: area.bottom().saturating_sub(height + 1), width, height };
-    let inner = chrome::raised(buf, rect, area, (&title, ""), styles);
-    // The target first and the footers last; the rows between scroll,
-    // keeping the selection in view, when they do not all fit.
+    let inner = chrome::raised(buf, rect, area, (&title, ""), styles, set);
+    // The target first; the rows after it scroll, keeping the selection in
+    // view, when they do not all fit.
     let room = usize::from(inner.height);
-    let view = room.saturating_sub(1 + footers.len()).max(1).min(lines.len());
-    let count = lines.len();
+    let count = texts.len();
+    let view = room.saturating_sub(1).max(1).min(count);
     let top = window(selected.unwrap_or(0), view).min(count.saturating_sub(view));
-    let mut shown = vec![(header, None)];
-    shown.extend(
-        lines.into_iter().zip(rows).enumerate().skip(top).take(view).map(|(n, (line, row))| (line, Some((n, row)))),
-    );
-    shown.extend(footers.into_iter().map(|line| (line, None)));
     let mut hits = Vec::new();
-    for (n, (line, choice)) in shown.iter().enumerate() {
-        let Ok(offset) = u16::try_from(n) else { break };
+    if inner.height > 0 {
+        buf.set_line(inner.x, inner.y, &chrome::fit_end(&header, usize::from(inner.width), set), inner.width);
+    }
+    for (n, (text, row)) in texts.iter().zip(&rows).enumerate().skip(top).take(view) {
+        let Ok(offset) = u16::try_from(n - top + 1) else { break };
         let y = inner.y + offset;
         if y >= inner.bottom() {
             break;
         }
-        let row = Rect { x: inner.x, y, width: inner.width, height: 1 };
-        buf.set_line(inner.x, y, &chrome::fit_end(line, usize::from(inner.width)), inner.width);
-        if let Some((index, choice)) = choice {
-            mark_row(buf, row, selected == Some(*index), pointer.on(row), styles);
-            hits.push((row, *choice));
-        }
+        let rect = Rect { x: inner.x, y, width: inner.width, height: 1 };
+        buf.set_line(inner.x, y, &text.line(usize::from(inner.width), styles, set), inner.width);
+        mark_row(buf, rect, selected == Some(n), pointer.on(rect), styles);
+        hits.push((rect, *row));
     }
     let list = Rect {
         x: inner.right(),
@@ -347,10 +403,7 @@ pub fn render(
 
 /// How many rows a menu lists.
 fn rows_len_of(menu: &Menu) -> usize {
-    match *menu {
-        Menu::Category { category, .. } => Cmd::in_category(category).len(),
-        Menu::Pending { .. } | Menu::Root { .. } => root_rows().len(),
-    }
+    rows_of(menu).len()
 }
 
 /// A menu row's state: `surface.selected` when selected, else
@@ -406,60 +459,47 @@ impl ContextMenu {
         self.selected = self.selected.clamp(self.top, (self.top + view - 1).min(self.commands.len() - 1));
     }
 
-    /// Draws the menu at its position, kept on screen; returns its rect,
-    /// its rows, and the scrollbar in its right margin when the commands do
-    /// not all fit.
+    /// Draws the menu at its position, kept on screen, as wide as its
+    /// longest row or title: each row its label and its keys. Returns its
+    /// rect, its rows, and the scrollbar in its right margin when the
+    /// commands do not all fit.
     pub fn render(
         &mut self,
         area: Rect,
         buf: &mut Buffer,
         breadcrumb: &str,
         available: &dyn Fn(Cmd) -> Result<(), String>,
-        styles: &Styles,
+        (styles, set): (&Styles, GlyphSet),
         pointer: Pointer,
     ) -> (Rect, Vec<(Rect, Cmd)>, Option<Bar>) {
-        let dim = styles.of(Role::TextMuted);
-        let mut lines = Vec::new();
-        for cmd in &self.commands {
-            let meta = cmd.meta();
-            match available(*cmd) {
-                Ok(()) => lines.push(Line::from(format!(" {}", meta.label))),
-                Err(reason) => {
-                    lines.push(Line::from(vec![
-                        Span::styled(format!(" {}", meta.label), styles.of(Role::TextDisabled)),
-                        Span::styled(format!("  {reason}"), dim),
-                    ]));
-                }
-            }
-        }
-        let widest = lines.iter().map(|line| width(&super::summary::plain(line))).max().unwrap_or(10);
+        let texts: Vec<RowText> = self.commands.iter().map(|cmd| context_row_text(*cmd, available)).collect();
         // The breadcrumb is its title.
-        let widest = widest.max(width(breadcrumb) + 1);
-        let width = u16::try_from(widest + 3).unwrap_or(u16::MAX).min(area.width.saturating_sub(1));
-        let height = u16::try_from(lines.len() + 2).unwrap_or(u16::MAX).min(area.height.saturating_sub(1));
+        let widest = texts.iter().map(|text| text.width(set)).chain([width(breadcrumb) + 1]).max().unwrap_or(10);
+        let width = u16::try_from(widest + 2).unwrap_or(u16::MAX).min(area.width.saturating_sub(1));
+        let height = u16::try_from(texts.len() + 2).unwrap_or(u16::MAX).min(area.height.saturating_sub(1));
         let x = self.at.0.min(area.right().saturating_sub(width + 1));
         let y = self.at.1.min(area.bottom().saturating_sub(height + 1));
         let rect = Rect { x, y, width, height };
-        let inner = chrome::raised(buf, rect, area, (breadcrumb, ""), styles);
+        let inner = chrome::raised(buf, rect, area, (breadcrumb, ""), styles, set);
         // The selection kept in view, with as little scrolling as it takes.
-        let view = usize::from(inner.height).min(lines.len());
+        let view = usize::from(inner.height).min(texts.len());
         if self.selected < self.top {
             self.top = self.selected;
         } else if view > 0 && self.selected >= self.top + view {
             self.top = self.selected + 1 - view;
         }
-        self.top = self.top.min(lines.len().saturating_sub(view));
+        self.top = self.top.min(texts.len().saturating_sub(view));
         let mut hits = Vec::new();
-        for (row_index, (n, line)) in lines.iter().enumerate().skip(self.top).take(view).enumerate() {
+        for (row_index, (n, text)) in texts.iter().enumerate().skip(self.top).take(view).enumerate() {
             let Ok(offset) = u16::try_from(row_index) else { break };
             let y = inner.y + offset;
-            buf.set_line(inner.x, y, &chrome::fit_end(line, usize::from(inner.width)), inner.width);
+            buf.set_line(inner.x, y, &text.line(usize::from(inner.width), styles, set), inner.width);
             let row = Rect { x: inner.x, y, width: inner.width, height: 1 };
             mark_row(buf, row, n == self.selected, pointer.on(row), styles);
             hits.push((row, self.commands[n]));
         }
         let list = Rect { x: inner.right(), width: rect.right().saturating_sub(inner.right()).min(1), ..inner };
-        (rect, hits, Bar::vertical(list, Extent::new(lines.len(), view, self.top)))
+        (rect, hits, Bar::vertical(list, Extent::new(texts.len(), view, self.top)))
     }
 }
 
@@ -516,7 +556,13 @@ mod tests {
         let mut menu = pending();
         assert_eq!(menu.key(key(KeyCode::Char('/'))), Outcome::Search(None));
         assert_eq!(menu.key(key(KeyCode::Char('.'))), Outcome::Context);
-        assert!(matches!(menu.key(key(KeyCode::Char('z'))), Outcome::Invalid(_)));
+        assert_eq!(
+            menu.key(key(KeyCode::Char('z'))),
+            Outcome::Cancelled("Ctrl+K z is not a command".into()),
+            "pending, nonsense closes the menu"
+        );
+        let mut menu = Menu::Root { selected: 0 };
+        assert!(matches!(menu.key(key(KeyCode::Char('z'))), Outcome::Invalid(_)), "browsing, it stays");
         assert_eq!(menu.key(key(KeyCode::Esc)), Outcome::Close);
     }
 
@@ -534,12 +580,12 @@ mod tests {
             &mut buf,
             "nothing",
             &|_| Ok(()),
-            &Styles::terminal(false),
+            (&Styles::terminal(false), GlyphSet::Unicode),
             Pointer::default(),
         );
         assert_eq!(rows[0].1, Row::Palette);
         let line: String = (0..area.width).map(|x| buf[(x, rows[0].0.y)].symbol()).collect();
-        assert!(line.contains("/  Command palette"), "{line}");
+        assert!(line.trim_start().starts_with("Command palette ") && line.trim_end().ends_with(" /"), "{line}");
     }
 
     #[test]
@@ -555,15 +601,104 @@ mod tests {
         let mut buf = Buffer::empty(area);
         let menu = Menu::Category { category: Category::Files, selected: 0 };
         let unavailable = |_| Err("not here".to_string());
-        let (_, rows, _) = render(&menu, area, &mut buf, "nothing", &unavailable, &styles, Pointer::default());
+        let look = (&styles, GlyphSet::Unicode);
+        let (_, rows, _) = render(&menu, area, &mut buf, "nothing", &unavailable, look, Pointer::default());
         let (second, _) = rows[1];
         let pointer = Pointer { at: Some((second.x + 2, second.y)), pressed: None };
         let mut buf = Buffer::empty(area);
-        render(&menu, area, &mut buf, "nothing", &unavailable, &styles, pointer);
+        render(&menu, area, &mut buf, "nothing", &unavailable, look, pointer);
         let hover = styles.of(Role::SurfaceHover).bg.unwrap();
         assert_eq!(buf[(second.x + 2, second.y)].bg, hover);
         assert!((second.left()..second.right()).all(|x| buf[(x, second.y)].fg != hover), "no text hidden");
         let (first, _) = rows[0];
         assert!(buf[(first.x + 2, first.y)].modifier.contains(ratatui::style::Modifier::REVERSED), "selected");
+    }
+
+    fn drawn(buf: &Buffer, rect: Rect) -> Vec<String> {
+        (rect.top()..rect.bottom())
+            .map(|y| (rect.left()..rect.right()).map(|x| buf[(x, y)].symbol()).collect())
+            .collect()
+    }
+
+    #[test]
+    fn a_row_is_its_label_and_key_and_a_menu_is_as_wide_as_its_longest_row() {
+        let styles = Styles::terminal(true);
+        let area = Rect::new(0, 0, 120, 40);
+        let mut buf = Buffer::empty(area);
+        let menu = Menu::Category { category: Category::Views, selected: 0 };
+        let reason = "a reason long enough to have widened the menu before it moved to the status line";
+        let available = |cmd| if cmd == Cmd::Join { Err(reason.to_string()) } else { Ok(()) };
+        let (rect, rows, _) =
+            render(&menu, area, &mut buf, "atlas", &available, (&styles, GlyphSet::Unicode), Pointer::default());
+        let all = drawn(&buf, rect).join("\n");
+        assert!(!all.contains(reason) && !all.contains("Esc cancel"), "no reason or hints in the menu: {all}");
+        let widest = Cmd::in_category(Category::Views)
+            .into_iter()
+            .map(|cmd| row_text(Row::Command(cmd), &available).width(GlyphSet::Unicode))
+            .max()
+            .unwrap();
+        assert_eq!(usize::from(rect.width), widest + 2, "the longest row and the margins");
+        let (join, _) = rows.iter().find(|(_, row)| *row == Row::Command(Cmd::Join)).unwrap();
+        let line: String = (join.left()..join.right()).map(|x| buf[(x, join.y)].symbol()).collect();
+        assert!(line.starts_with(" Join ") && line.ends_with(" j "), "{line:?}");
+        assert_eq!(buf[(join.x + 1, join.y)].fg, styles.of(Role::TextDisabled).fg.unwrap(), "disabled label");
+        let (split, _) = rows.iter().find(|(_, row)| *row == Row::Command(Cmd::SplitRight)).unwrap();
+        assert_eq!(buf[(split.right() - 2, split.y)].symbol(), "r");
+        assert_eq!(buf[(split.right() - 2, split.y)].fg, styles.of(Role::TextMuted).fg.unwrap(), "the key muted");
+        // The root lists each category with its key.
+        let mut buf = Buffer::empty(area);
+        let (rect, _, _) = render(
+            &Menu::Root { selected: 0 },
+            area,
+            &mut buf,
+            "atlas",
+            &available,
+            (&styles, GlyphSet::Unicode),
+            Pointer::default(),
+        );
+        let all = drawn(&buf, rect).join("\n");
+        assert!(all.contains(" Files ") && all.contains(" f ") && all.contains(" Help "), "{all}");
+    }
+
+    #[test]
+    fn a_narrow_row_drops_its_key_then_cuts_its_label() {
+        let text = RowText { label: "Switch layout…".into(), key: "l".into(), disabled: false };
+        let styles = Styles::terminal(false);
+        assert_eq!(text.width(GlyphSet::Unicode), 19);
+        let plain = |room, set| crate::tui::summary::plain(&text.line(room, &styles, set));
+        assert_eq!(plain(19, GlyphSet::Unicode), " Switch layout…  l ");
+        assert_eq!(plain(17, GlyphSet::Unicode), " Switch layout…", "the key goes first");
+        assert!(!text.cut(16, GlyphSet::Unicode));
+        assert_eq!(plain(12, GlyphSet::Unicode), " Switch la…");
+        assert!(text.cut(12, GlyphSet::Unicode));
+        assert_eq!(plain(30, GlyphSet::Ascii), format!(" Switch layout...{}l ", " ".repeat(11)));
+    }
+
+    #[test]
+    fn in_ascii_no_menu_row_or_context_row_holds_an_ellipsis() {
+        let styles = Styles::terminal(false);
+        let area = Rect::new(0, 0, 60, 40);
+        for category in Category::ALL {
+            let mut buf = Buffer::empty(area);
+            let menu = Menu::Category { category, selected: 0 };
+            let (rect, _, _) =
+                render(&menu, area, &mut buf, "a…", &|_| Ok(()), (&styles, GlyphSet::Ascii), Pointer::default());
+            let all = drawn(&buf, rect).join("\n");
+            assert!(!all.contains('…'), "{all}");
+        }
+        let mut context = ContextMenu {
+            target: Target { item: crate::tui::commands::Item::None, tab: None, group: None },
+            title: Some("Layout…".into()),
+            commands: crate::tui::commands::LAYOUT.to_vec(),
+            selected: 0,
+            at: (0, 0),
+            top: 0,
+        };
+        let narrow = Rect::new(0, 0, 14, 12);
+        let mut buf = Buffer::empty(narrow);
+        let (rect, _, _) =
+            context.render(narrow, &mut buf, "Layout…", &|_| Ok(()), (&styles, GlyphSet::Ascii), Pointer::default());
+        let all = drawn(&buf, rect).join("\n");
+        assert!(!all.contains('…') && all.contains("..."), "cut rows end in ...: {all}");
     }
 }

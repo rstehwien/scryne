@@ -947,10 +947,13 @@ impl App {
             .into_iter()
             .map(|cmd| {
                 let meta = cmd.meta();
+                // The row is the label and its keys; the category is
+                // matched, never drawn, and the description is the status
+                // line's.
                 let mut choice = Choice::new(meta.label, Pick::Command(cmd));
-                choice.detail = meta.category.label().into();
                 choice.hint = cmd.keys();
-                choice.aliases = meta.aliases.into();
+                choice.aliases = format!("{} {}", meta.aliases, meta.category.label());
+                choice.about = meta.about.into();
                 choice.disabled = self.check(cmd, &target).err();
                 // Recent commands rank a little higher; a stronger match still wins.
                 choice.bonus = recent

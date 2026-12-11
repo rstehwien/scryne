@@ -2,7 +2,8 @@
 //! session of the sandbox's host daemon, against its temporary workspaces.
 //! The Layout button and its menu, Join, Maximize and its exits, Close
 //! area with its return when something routes there, tab overflow, Go to
-//! tab, a middle click closing a tab, and Go to attention.
+//! tab, a middle click closing a tab, and Go to attention; menu and palette
+//! rows that show their label and key, the status line saying the rest.
 
 use scryne_integration_tests::{Button, Key, Pointer, Sandbox, Shot, Tty};
 
@@ -227,4 +228,62 @@ fn go_to_attention_selects_the_item_that_needs_input() {
     tty.wait_until("the asker's tab", |shot| shot.contains("Terminals") && !shot.contains("Terminals is empty."));
     // A shell the daemon saw ask a question: still a shell.
     tty.wait_for("Input → shell ask");
+}
+
+/// The status line, the screen's last row.
+fn status(shot: &Shot) -> String {
+    shot.line(shot.size().1 - 1)
+}
+
+/// Spec acceptance 4: rows of a Ctrl+K category, a context menu and the
+/// palette show their label and key only; the hovered row, else the
+/// selected one, puts its description, or a disabled row's reason, in the
+/// status line, before and after a click on it.
+#[test]
+fn menu_and_palette_rows_show_label_and_key_and_the_status_line_says_the_rest() {
+    let sandbox = Sandbox::new();
+    let tty = sandbox.started(140, 32);
+    let reason = "scratches are not in this prototype";
+
+    // A Ctrl+K category: the selected Find file, then the disabled New
+    // scratch hovered and clicked.
+    tty.keys(&[Key::Ctrl('k'), Key::Char('f')]);
+    let shot = tty.wait_for("Ctrl+K f Files");
+    assert_eq!(shot.key_after(" Find file"), "o", "{}", shot.text());
+    assert_eq!(shot.key_after(" New scratch"), "n", "no reason beside it:\n{}", shot.text());
+    let shot = tty.wait_until("Find file's description", |shot| status(shot).contains("   Every file under"));
+    let scratch = shot.locate(" New scratch");
+    tty.hover((scratch.0 + 2, scratch.1));
+    tty.wait_until("New scratch's reason", |shot| status(shot).contains(&format!("   {reason}")));
+    tty.click((scratch.0 + 2, scratch.1));
+    let shot =
+        tty.wait_until("the reason after the click", |shot| status(shot).contains(&format!("New scratch: {reason}")));
+    assert!(shot.contains("Ctrl+K f Files"), "the menu stays open:\n{}", shot.text());
+    tty.key(Key::Esc);
+    tty.wait_gone("Ctrl+K f Files");
+    // A second Esc clears the notice.
+    tty.key(Key::Esc);
+    tty.wait_until("the notice cleared", |shot| !status(shot).contains(reason));
+
+    // A context menu: rows with their keys; hovering one says what it does.
+    tty.right_click(tty.shot().locate("atlas"));
+    let shot = tty.wait_for("Activate project");
+    assert_eq!(shot.key_after(" Activate project"), "Ctrl+K p a", "{}", shot.text());
+    let activate = shot.locate(" Activate project");
+    tty.hover((activate.0 + 2, activate.1));
+    tty.wait_until("Activate project's description", |shot| status(shot).contains("   Expand it and show its tabs"));
+    tty.key(Key::Esc);
+    tty.wait_gone("Activate project");
+
+    // The palette: no category beside a row; the disabled row's reason.
+    tty.key(Key::Ctrl('p'));
+    tty.wait_for("Search: >");
+    tty.type_text("new scratch");
+    let shot = tty.wait_for("› New scratch");
+    assert_eq!(shot.key_after("› New scratch"), "Ctrl+K f n · Ctrl+N", "only its keys:\n{}", shot.text());
+    tty.wait_until("the selected row's reason", |shot| status(shot).contains(&format!("   {reason}")));
+    tty.click(shot.locate("› New scratch"));
+    let shot =
+        tty.wait_until("the reason after the click", |shot| status(shot).contains(&format!("New scratch: {reason}")));
+    assert!(shot.contains("› New scratch"), "the palette stays open:\n{}", shot.text());
 }

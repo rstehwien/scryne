@@ -71,6 +71,13 @@ fn shown(app: &mut App) -> String {
     screen(app, 160, 40).join("\n")
 }
 
+/// What a menu row labelled `label` shows after the label: its key.
+fn key_after(all: &str, label: &str) -> String {
+    let line = all.lines().find(|line| line.contains(&format!("{label} "))).unwrap_or_default();
+    let rest = line.split_once(&format!("{label} ")).map_or("", |(_, rest)| rest);
+    rest.trim_start().split("  ").next().unwrap_or_default().trim_end().to_string()
+}
+
 fn press(app: &mut App, code: KeyCode) -> Vec<Effect> {
     app.key(plain(code))
 }
@@ -206,7 +213,10 @@ fn theme_previews_the_selection_escape_restores_and_enter_keeps_it_changing_no_t
     keys(&mut app, "ctrl+k,w,t");
     let all = shown(&mut app);
     assert!(all.contains("› terminal  built-in · current") && all.contains("dusk  themes/dusk.toml"), "{all}");
-    assert!(all.contains("broken  themes/broken.toml line 2: \"nope\" is not a role"), "{all}");
+    assert!(all.contains("broken  themes/broken.toml") && !all.contains("is not a role"), "no reason beside it: {all}");
+    let Some(Overlay::Picker(picker, _)) = &app.overlay else { panic!("no picker") };
+    let broken = picker.labels().iter().position(|label| *label == "broken").unwrap();
+    assert!(picker.whole(broken).unwrap().contains("line 2: \"nope\" is not a role"), "the status line's");
     // Each step previews; Escape restores the theme in use and writes nothing.
     assert_eq!(press(&mut app, KeyCode::Down), [], "a preview writes nothing");
     assert_eq!(theme_of(&app), "tokyo-night");
@@ -438,11 +448,13 @@ fn ctrl_k_sequences_never_leak_and_ctrl_close_bracket_never_quits() {
     let mut app = app();
     let selected = app.nav.selected.clone();
     assert_eq!(keys(&mut app, "ctrl+k,z"), Vec::new());
-    assert!(app.menu.is_some(), "an invalid continuation stays in the menu");
-    assert_eq!(app.notice.as_deref(), Some("Ctrl+K z is not a command"));
-    keys(&mut app, "esc");
-    assert_eq!(app.menu, None);
+    assert_eq!(app.menu, None, "an invalid continuation closes the menu");
+    assert_eq!(app.notice.as_deref(), Some("Ctrl+K z is not a command"), "its notice shown");
+    assert!(shown(&mut app).contains("Ctrl+K z is not a command"));
     assert_eq!(app.nav.selected, selected, "nothing reached the navigator");
+    keys(&mut app, "ctrl+k");
+    assert!(matches!(app.menu, Some(Menu::Pending { .. })), "the next Ctrl+K starts afresh");
+    keys(&mut app, "esc");
     keys(&mut app, "ctrl+k,ctrl+k");
     assert!(app.notice.as_deref().is_some_and(|notice| notice.contains("literal Ctrl+K")));
     assert_eq!(keys(&mut app, "ctrl+]"), Vec::new());
@@ -462,10 +474,19 @@ fn the_menu_shows_its_hints_after_the_delay_and_names_the_target() {
     assert!(app.wake_at().is_some());
     app.now += crate::tui::menus::HINT_DELAY;
     let all = shown(&mut app);
-    assert!(all.contains("Arrows: move focus · Enter: browse commands") && all.contains("Target: beta"), "{all}");
+    let status = all.lines().last().unwrap();
+    assert!(status.contains("Arrows: move focus · Enter: browse commands"), "the hints are the status line's: {all}");
+    assert!(all.contains("Target: beta"), "{all}");
     keys(&mut app, "w");
     let all = shown(&mut app);
-    assert!(all.contains("r  Split right") && all.contains("m  Move panel to group"), "{all}");
+    assert_eq!(key_after(&all, " Split right"), "r", "{all}");
+    assert_eq!(key_after(&all, " Move panel to group"), "m", "{all}");
+    // The selected row says what it does, then come the category's hints.
+    let status = screen(&mut app, 220, 40)[39].clone();
+    let said = format!("   {}   ↑↓ choose · Enter run · Backspace up", Cmd::SwitchLayout.meta().about);
+    assert!(status.contains(&said), "{status}");
+    let above: Vec<&str> = all.lines().take(39).collect();
+    assert!(above.iter().all(|line| !line.contains("Backspace up")), "no hints at the menu's foot: {all}");
 }
 
 #[test]
@@ -499,13 +520,14 @@ fn right_click_selects_the_row_under_the_pointer_then_opens_its_context_actions(
         ]
     );
     let all = shown(&mut app);
-    assert!(all.contains("Resume agent or shell  it is still running"), "{all}");
-    // A refused entry keeps the menu open, its reason beside it and in the status line.
+    assert!(all.contains(" Resume agent or shell ") && !all.contains("it is still running"), "{all}");
+    // A refused entry keeps the menu open, its reason in the status line.
     let (resume, _) = app.hits.iter().find(|(_, hit)| *hit == Hit::Context(Cmd::ResumeSession)).unwrap().clone();
     mouse(&mut app, MouseEventKind::Down(MouseButton::Left), resume.x + 1, resume.y);
     assert!(matches!(app.overlay, Some(Overlay::Context(_))), "the menu stays");
     let notice = app.notice.as_deref();
     assert!(notice.is_some_and(|notice| notice.starts_with("Resume agent or shell: ")), "{notice:?}");
+    assert!(screen(&mut app, 160, 40)[39].contains("it is still running"), "the hovered row's reason");
     press(&mut app, KeyCode::Enter);
     assert_eq!(group_of(&app, &session_resource("s1")).as_deref(), Some("agents"));
 }
@@ -1362,7 +1384,8 @@ fn ctrl_p_opens_the_palette_with_its_prompt_and_deleting_it_finds_files() {
     let (title, query, labels) = picker_of(&app);
     assert_eq!((title, query), ("Find file", ""));
     assert_eq!(labels, ["README.md", "/s/atlas"]);
-    assert!(shown(&mut app).contains("> lists commands"));
+    let status = screen(&mut app, 160, 40)[39].clone();
+    assert!(status.contains("> lists commands"), "in the status line: {status}");
     // Typing > into the empty finder goes back to commands.
     keys(&mut app, ">");
     let (title, query, _) = picker_of(&app);
@@ -1392,7 +1415,7 @@ fn the_ctrl_k_root_has_a_command_palette_row() {
     keys(&mut app, "ctrl+k");
     app.now += crate::tui::menus::HINT_DELAY;
     let all = shown(&mut app);
-    assert!(all.contains("/  Command palette"), "{all}");
+    assert_eq!(key_after(&all, " Command palette"), "/", "{all}");
     let (rect, _) = app.hits.iter().find(|(_, hit)| *hit == Hit::Menu(Row::Palette)).unwrap().clone();
     mouse(&mut app, MouseEventKind::Down(MouseButton::Left), rect.x + 2, rect.y);
     assert_eq!(picker_of(&app).0, "Command palette");
@@ -2226,9 +2249,20 @@ fn menus_the_palette_and_dialogs_rise_over_a_dimmed_screen_with_a_shadow() {
     assert_eq!(buf[(60, 10)].bg, before[(60, 10)].bg, "Resize dims nothing");
 }
 
-/// Rows of menus and the palette hover on `surface.hover`; the hovered
-/// row, or with none the selected one, names itself whole in the status
-/// line, an unavailable command with its reason, as TUI design asks.
+/// The parts of a drawn row, split where it has two spaces or more: a
+/// row of a menu or the palette is its label and its key, nothing more.
+fn row_parts(buf: &ratatui::buffer::Buffer, row: Rect) -> Vec<String> {
+    let line: String = (row.left()..row.right()).map(|x| buf[(x, row.y)].symbol()).collect();
+    line.split("  ")
+        .map(|part| part.trim().trim_start_matches('›').trim().to_string())
+        .filter(|part| !part.is_empty())
+        .collect()
+}
+
+/// Rows of menus and the palette show their label and key only and hover
+/// on `surface.hover`; the hovered row, or with none the selected one, puts
+/// in the status line what it does, or for a disabled row why it cannot
+/// run, before and after a click on it (spec 019 Menus 4, acceptance 4).
 #[test]
 fn menu_and_palette_rows_hover_and_name_themselves_and_why_they_are_unavailable() {
     use crate::tui::commands::Category;
@@ -2236,13 +2270,21 @@ fn menu_and_palette_rows_hover_and_name_themselves_and_why_they_are_unavailable(
     let styles = app.styles().clone();
     let status = |buf: &ratatui::buffer::Buffer| text(buf)[39].clone();
     let reason = "scratches are not in this prototype; Ctrl+K ? s walks through them as a scripted scenario";
+
+    // A Ctrl+K category: the selected row, then a hovered one.
     keys(&mut app, "ctrl+k,f");
     let at = Cmd::in_category(Category::Files).iter().position(|cmd| *cmd == Cmd::NewScratch).unwrap();
     for _ in 0..at {
         press(&mut app, KeyCode::Down);
     }
     let buf = redraw(&mut app);
-    assert!(status(&buf).contains(&format!("   New scratch: {}", &reason[..30])), "{}", status(&buf));
+    assert!(status(&buf).contains(&format!("   {}", &reason[..40])), "{}", status(&buf));
+    assert!(!status(&buf).contains("New scratch"), "a whole label is not repeated: {}", status(&buf));
+    for (rect, hit) in app.hits.clone() {
+        if let Hit::Menu(Row::Command(cmd)) = hit {
+            assert_eq!(row_parts(&buf, rect), [cmd.meta().label.to_string(), cmd.meta().key.to_string()]);
+        }
+    }
     let scratch = hit_rect(&app, |hit| *hit == Hit::Menu(Row::Command(Cmd::NewScratch)));
     assert_eq!(buf[(scratch.x + 1, scratch.y)].fg, styles.of(Paint::TextDisabled).fg.unwrap(), "disabled");
     let second = Cmd::in_category(Category::Files)[usize::from(at == 0)];
@@ -2251,25 +2293,94 @@ fn menu_and_palette_rows_hover_and_name_themselves_and_why_they_are_unavailable(
     let buf = redraw(&mut app);
     assert_eq!(buf[(row.right() - 1, row.y)].bg, styles.of(Paint::SurfaceHover).bg.unwrap());
     assert_eq!(buf[(scratch.right() - 1, scratch.y)].bg, styles.of(Paint::SurfaceSelected).bg.unwrap());
-    assert!(status(&buf).contains(&format!("   {}", second.meta().label)), "{}", status(&buf));
+    let about = second.meta().about;
+    assert!(status(&buf).contains(&format!("   {}", &about[..about.len().min(40)])), "{}", status(&buf));
     mouse(&mut app, MouseEventKind::Moved, row.x + 3, row.y);
     assert!(app.take_quiet(), "the same row: no redraw");
+    // A click on the disabled row leaves the menu open, its reason shown.
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), scratch.x + 2, scratch.y);
+    let buf = redraw(&mut app);
+    assert!(app.menu.is_some(), "the menu stays: {:?} {:?}", app.menu, app.notice);
+    assert!(status(&buf).contains(&reason[..40]), "{:?} {:?} {}", app.menu, app.notice, status(&buf));
     keys(&mut app, "esc");
 
-    // The palette: hover a row, then the selection names itself again.
+    // A context menu: each row its label and keys.
+    app.notice = None;
+    app.nav.activate("alpha", &id("p1"));
+    screen(&mut app, 160, 40);
+    let session =
+        hit_rect(&app, |hit| matches!(hit, Hit::NavRow { key: Key::Session(_, _, s), .. } if s.as_str() == "s1"));
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Right), session.x + 2, session.y);
+    mouse(&mut app, MouseEventKind::Moved, 0, 39);
+    let buf = redraw(&mut app);
+    for (rect, hit) in app.hits.clone() {
+        if let Hit::Context(cmd) = hit {
+            assert_eq!(row_parts(&buf, rect), [cmd.meta().label.to_string(), cmd.keys()]);
+        }
+    }
+    assert!(status(&buf).contains(&format!("   {}", Cmd::Open.meta().about)), "the selected Open: {}", status(&buf));
+    let resume = hit_rect(&app, |hit| *hit == Hit::Context(Cmd::ResumeSession));
+    mouse(&mut app, MouseEventKind::Moved, resume.x + 2, resume.y);
+    let buf = redraw(&mut app);
+    assert!(status(&buf).contains("   it is still running"), "{}", status(&buf));
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), resume.x + 2, resume.y);
+    let buf = redraw(&mut app);
+    assert!(matches!(app.overlay, Some(Overlay::Context(_))), "the menu stays");
+    assert!(status(&buf).contains("it is still running"), "{}", status(&buf));
+    keys(&mut app, "esc");
+
+    // The palette: no category beside a row; hover a row, then the
+    // selection names itself again.
+    app.notice = None;
     keys(&mut app, "ctrl+p");
-    redraw(&mut app);
+    let buf = redraw(&mut app);
+    let Some(Overlay::Picker(picker, _)) = &app.overlay else { panic!("no palette") };
+    let labels: Vec<String> = picker.labels().iter().map(ToString::to_string).collect();
+    for (rect, hit) in app.hits.clone() {
+        if let Hit::Picker(n) = hit {
+            let cmd = Cmd::ALL.into_iter().find(|cmd| cmd.meta().label == labels[n]).unwrap();
+            assert_eq!(row_parts(&buf, rect), [labels[n].clone(), cmd.keys()]);
+        }
+    }
     let row = hit_rect(&app, |hit| *hit == Hit::Picker(1));
     mouse(&mut app, MouseEventKind::Moved, row.x + 2, row.y);
     let buf = redraw(&mut app);
     assert_eq!(buf[(row.right() - 1, row.y)].bg, styles.of(Paint::SurfaceHover).bg.unwrap());
     let Some(Overlay::Picker(picker, _)) = &app.overlay else { panic!("no palette") };
     let (hovered, selected) = (picker.whole(1).unwrap(), picker.whole(0).unwrap());
-    assert!(status(&buf).contains(&format!("   {hovered}")), "{}", status(&buf));
+    let about = |label: &str| Cmd::ALL.into_iter().find(|cmd| cmd.meta().label == label).unwrap().meta().about;
+    assert_eq!(hovered, about(&labels[1]), "a command's description");
+    let start = |said: &str| said.chars().take(30).collect::<String>();
+    assert!(status(&buf).contains(&format!("   {}", start(&hovered))), "{}", status(&buf));
     mouse(&mut app, MouseEventKind::Moved, 0, 39);
     let buf = redraw(&mut app);
-    assert!(status(&buf).contains(&format!("   {selected}")), "{}", status(&buf));
+    assert!(status(&buf).contains(&format!("   {}", start(&selected))), "{}", status(&buf));
+    keys(&mut app, "n,e,w,space,s,c,r,a,t,c,h");
+    let row = hit_rect(&app, |hit| *hit == Hit::Picker(0));
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), row.x + 2, row.y);
+    let buf = redraw(&mut app);
+    assert!(matches!(app.overlay, Some(Overlay::Picker(..))), "the palette stays");
+    assert!(status(&buf).contains(&reason[..40]), "{}", status(&buf));
     keys(&mut app, "esc");
+}
+
+/// A row cut to fit ends in `…`; the status line then says its whole
+/// label before what it does or why it cannot run.
+#[test]
+fn a_cut_row_names_its_whole_label_before_its_reason() {
+    let mut app = app();
+    app.nav.activate("alpha", &id("p1"));
+    screen(&mut app, 160, 40);
+    let session =
+        hit_rect(&app, |hit| matches!(hit, Hit::NavRow { key: Key::Session(_, _, s), .. } if s.as_str() == "s1"));
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Right), session.x + 2, session.y);
+    let wide = Hit::Context(Cmd::ResumeSession).name(&app).unwrap();
+    assert!(wide.starts_with("it is still running"), "whole, the row needs no label: {wide}");
+    let all = screen(&mut app, 22, 30).join("\n");
+    assert!(all.contains(" Resume agent or …"), "{all}");
+    let cut = Hit::Context(Cmd::ResumeSession).name(&app).unwrap();
+    assert_eq!(cut, format!("Resume agent or shell: {wide}"));
+    assert_eq!(Hit::Context(Cmd::Open).name(&app).unwrap(), Cmd::Open.meta().about, "Open fits");
 }
 
 /// A dialog's choices are buttons, `[ Label ]`: the letter that chooses

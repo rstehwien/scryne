@@ -12,7 +12,7 @@ use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 
 use super::chrome::{self, Pointer};
-use super::glyphs;
+use super::glyphs::{self, GlyphSet};
 use super::menus;
 use super::scrollbar::{Bar, Extent};
 use super::style::{Role, Styles};
@@ -27,8 +27,11 @@ pub struct Choice<T> {
     pub detail: String,
     /// Right-aligned, such as a key binding.
     pub hint: String,
-    /// Why it cannot be chosen now.
+    /// Why it cannot be chosen now: the status line says it, never the row.
     pub disabled: Option<String>,
+    /// What it does, as the status line says it while the row is hovered
+    /// or selected, such as a command's description.
+    pub about: String,
     /// The label is a path: cut at its start when it does not fit.
     pub path: bool,
     /// Extra words it matches, such as aliases.
@@ -46,6 +49,7 @@ impl<T> Choice<T> {
             detail: String::new(),
             hint: String::new(),
             disabled: None,
+            about: String::new(),
             path: false,
             aliases: String::new(),
             bonus: 0,
@@ -75,6 +79,8 @@ pub struct Picker<T> {
     pub shown: Vec<usize>,
     pub selected: usize,
     top: usize,
+    /// The shown rows whose label was cut to fit at the last draw.
+    cut: BTreeSet<usize>,
 }
 
 /// Choice indices ordered for `query`: every choice, the most recent first,
@@ -111,6 +117,7 @@ impl<T> Picker<T> {
             shown: Vec::new(),
             selected: 0,
             top: 0,
+            cut: BTreeSet::new(),
         };
         picker.refilter();
         picker
@@ -189,16 +196,26 @@ impl<T> Picker<T> {
         self.shown.iter().map(|index| self.choices[*index].label.as_str()).collect()
     }
 
-    /// The whole of the `n`th shown row, as the status line names it when
-    /// the row is hovered or selected: its label and detail, or its label
-    /// and why it cannot be chosen.
+    /// What the status line says for the `n`th shown row while it is
+    /// hovered or selected: why it cannot be chosen, else what it does,
+    /// each after its whole label when the row was cut to fit; a choice
+    /// with neither is named whole, its label and detail.
     pub fn whole(&self, n: usize) -> Option<String> {
         let choice = &self.choices[*self.shown.get(n)?];
-        Some(match (&choice.disabled, choice.detail.as_str()) {
-            (Some(reason), _) => format!("{}: {reason}", choice.label),
-            (None, "") => choice.label.clone(),
-            (None, detail) => format!("{}  {detail}", choice.label),
+        let said = choice.disabled.as_deref().unwrap_or(&choice.about);
+        Some(match (said, choice.detail.as_str()) {
+            ("", "") => choice.label.clone(),
+            ("", detail) => format!("{}  {detail}", choice.label),
+            (said, _) if self.cut.contains(&n) => format!("{}: {said}", choice.label),
+            (said, _) => said.to_string(),
         })
+    }
+
+    /// The key hints the status line shows while the picker is open, its
+    /// note first, as what is least known.
+    pub fn hints(&self) -> String {
+        let hints = "↑↓ choose · Enter run · Esc close";
+        if self.note.is_empty() { hints.to_string() } else { format!("{} · {hints}", self.note) }
     }
 
     /// Draws the picker raised, centred in `area`, and returns each shown
@@ -206,31 +223,31 @@ impl<T> Picker<T> {
     /// scrollbar, in the right margin, when there are more rows than it
     /// shows. `target` names what the choice acts on. Rows never scroll
     /// sideways: a row that does not fit ends in `…`, and a path keeps its
-    /// end.
+    /// end. Its key hints are the status line's ([`Picker::hints`]).
     pub fn render(
         &mut self,
         area: Rect,
         buf: &mut Buffer,
         target: Option<&str>,
-        styles: &Styles,
+        (styles, set): (&Styles, GlyphSet),
         pointer: Pointer,
     ) -> (Rect, Vec<(Rect, usize)>, Option<Bar>) {
         let width = area.width.saturating_sub(4).clamp(20, 90).min(area.width.saturating_sub(1));
         let rows = u16::try_from(self.shown.len().clamp(1, 14)).unwrap_or(14);
         let header = if target.is_some() { 3 } else { 2 };
-        let height = (rows + header + 3).min(area.height.saturating_sub(1));
+        let height = (rows + header + 2).min(area.height.saturating_sub(1));
         let rect = Rect {
             x: area.x + (area.width - width) / 2,
             y: area.y + area.height.saturating_sub(height) / 3,
             width,
             height,
         };
-        let inner = chrome::raised(buf, rect, area, (&self.title, ""), styles);
+        let inner = chrome::raised(buf, rect, area, (&self.title, ""), styles, set);
         let dim = styles.of(Role::TextMuted);
         let mut y = inner.y;
         if let Some(target) = target {
             let line = Line::from(vec![Span::styled("Target: ", dim), Span::raw(target.to_string())]);
-            buf.set_line(inner.x, y, &chrome::fit_end(&line, usize::from(inner.width)), inner.width);
+            buf.set_line(inner.x, y, &chrome::fit_end(&line, usize::from(inner.width), set), inner.width);
             y += 1;
         }
         // The filter is labeled, so it never looks like the selected row's ›.
@@ -242,12 +259,12 @@ impl<T> Picker<T> {
         // What the list covers, right of the filter, as far as it fits.
         let room = usize::from(inner.width).saturating_sub(prompt.width() + 2);
         if room > 1 {
-            let scope = chrome::fit_end_text(&self.scope, room);
+            let scope = chrome::fit_end_text(&self.scope, room, set);
             let x = inner.right() - u16::try_from(glyphs::width(&scope)).unwrap_or(inner.width);
             buf.set_string(x, y, scope, dim);
         }
         y += 1;
-        let list_height = usize::from(inner.bottom().saturating_sub(y).saturating_sub(1));
+        let list_height = usize::from(inner.bottom().saturating_sub(y));
         let list_top = y;
         if self.selected < self.top {
             self.top = self.selected;
@@ -255,6 +272,7 @@ impl<T> Picker<T> {
             self.top = self.selected + 1 - list_height;
         }
         let mut hits = Vec::new();
+        self.cut.clear();
         if self.shown.is_empty() {
             buf.set_string(inner.x + 2, y, "No match", dim);
         }
@@ -273,7 +291,10 @@ impl<T> Picker<T> {
             let hint_width = u16::try_from(glyphs::width(&choice.hint)).unwrap_or(u16::MAX);
             let hinted = !choice.hint.is_empty() && hint_width + 4 < row.width;
             let room = usize::from(if hinted { row.width - hint_width - 1 } else { row.width });
-            let line = choice.line(n == self.selected, room, &matched, styles);
+            let (line, cut) = choice.line(n == self.selected, room, &matched, (styles, set));
+            if cut {
+                self.cut.insert(n);
+            }
             buf.set_line(row.x, row.y, &line, row.width);
             if hinted {
                 buf.set_string(row.right() - hint_width, row.y, &choice.hint, dim);
@@ -282,12 +303,6 @@ impl<T> Picker<T> {
             hits.push((row, n));
             y += 1;
         }
-        let mut hints = "↑↓ choose · Enter run · Esc close".to_string();
-        if !self.note.is_empty() {
-            hints = format!("{hints} · {}", self.note);
-        }
-        let hints = chrome::fit_end_text(&hints, usize::from(inner.width));
-        buf.set_stringn(inner.x, inner.bottom().saturating_sub(1), hints, usize::from(inner.width), dim);
         let list = Rect {
             x: inner.right(),
             y: list_top,
@@ -302,20 +317,24 @@ impl<T> Picker<T> {
 impl<T> Choice<T> {
     /// The choice's row in `room` cells: the caret, its icon, its label
     /// with the characters `matched` (byte offsets into
-    /// [`Choice::haystack`]) in `match`, then its detail or why it cannot
-    /// be chosen. A row that does not fit ends in `…`; a path label drops
-    /// the detail and keeps its end instead (`…/src/tui/view.rs`).
-    fn line(&self, selected: bool, room: usize, matched: &BTreeSet<usize>, styles: &Styles) -> Line<'static> {
+    /// [`Choice::haystack`]) in `match`, then its detail, dimmed; never why
+    /// it cannot be chosen, which the status line says. A row that does
+    /// not fit ends in `…`; a path label drops the detail and keeps its end
+    /// instead (`…/src/tui/view.rs`). In `ascii` a `…` is `...`. Also
+    /// whether the label was cut.
+    fn line(
+        &self,
+        selected: bool,
+        room: usize,
+        matched: &BTreeSet<usize>,
+        (styles, set): (&Styles, GlyphSet),
+    ) -> (Line<'static>, bool) {
         let style = styles.of(if self.disabled.is_some() { Role::TextDisabled } else { Role::Text });
         let found = style.patch(styles.of(Role::Match));
         let dim = styles.of(Role::TextMuted);
         let caret = if selected { "›" } else { " " };
         let lead = if self.icon.is_empty() { format!("{caret} ") } else { format!("{caret} {} ", self.icon) };
-        let detail = match &self.disabled {
-            Some(reason) => format!("  {reason}"),
-            None if self.detail.is_empty() => String::new(),
-            None => format!("  {}", self.detail),
-        };
+        let detail = if self.detail.is_empty() { String::new() } else { format!("  {}", self.detail) };
         // The label from byte `from`, its matched characters marked.
         let label = |from: usize, mark: &str| {
             let mut spans = vec![Span::styled(lead.clone(), style)];
@@ -324,20 +343,23 @@ impl<T> Choice<T> {
             }
             for (at, c) in self.label[from..].char_indices() {
                 let shown = if matched.contains(&(from + at)) { found } else { style };
-                spans.push(Span::styled(c.to_string(), shown));
+                spans.push(Span::styled(chrome::spelled(c.encode_utf8(&mut [0; 4]), set), shown));
             }
             spans
         };
-        let mut spans = label(0, "");
-        spans.push(Span::styled(detail.clone(), dim));
+        let labelled = Line::from(label(0, ""));
+        let cut = labelled.width() > room;
+        let mut spans = labelled.spans;
+        spans.push(Span::styled(detail, dim));
         let whole = Line::from(spans);
         if whole.width() <= room || !self.path {
-            return chrome::fit_end(&whole, room);
+            return (chrome::fit_end(&whole, room, set), cut);
         }
-        let fitted = chrome::fit_path(&self.label, room.saturating_sub(glyphs::width(&lead)));
-        let kept = fitted.strip_prefix('…').unwrap_or(&fitted);
+        let ellipsis = chrome::ellipsis(set);
+        let fitted = chrome::fit_path(&self.label, room.saturating_sub(glyphs::width(&lead)), set);
+        let kept = fitted.strip_prefix(ellipsis).unwrap_or(&fitted);
         let from = self.label.len() - kept.len();
-        chrome::fit_end(&Line::from(label(from, if from > 0 { "…" } else { "" })), room)
+        (chrome::fit_end(&Line::from(label(from, if from > 0 { ellipsis } else { "" })), room, set), cut)
     }
 }
 
@@ -390,7 +412,7 @@ mod tests {
         picker.set_query("split");
         let area = Rect::new(0, 0, 60, 12);
         let mut buf = Buffer::empty(area);
-        picker.render(area, &mut buf, None, &Styles::terminal(false), Pointer::default());
+        picker.render(area, &mut buf, None, (&Styles::terminal(false), GlyphSet::Unicode), Pointer::default());
         let rows: Vec<String> = (0..area.height)
             .map(|y| (0..area.width).map(|x| buf[(x, y)].symbol()).collect::<String>().trim_end().to_string())
             .collect();
@@ -416,9 +438,13 @@ mod tests {
     }
 
     fn rendered(picker: &mut Picker<usize>, width: u16, styles: &Styles) -> (Buffer, Vec<String>) {
+        rendered_in(picker, width, styles, GlyphSet::Unicode)
+    }
+
+    fn rendered_in(picker: &mut Picker<usize>, width: u16, styles: &Styles, set: GlyphSet) -> (Buffer, Vec<String>) {
         let area = Rect::new(0, 0, width, 12);
         let mut buf = Buffer::empty(area);
-        picker.render(area, &mut buf, None, styles, Pointer::default());
+        picker.render(area, &mut buf, None, (styles, set), Pointer::default());
         let rows = (0..area.height)
             .map(|y| (0..area.width).map(|x| buf[(x, y)].symbol()).collect::<String>().trim_end().to_string())
             .collect();
@@ -468,5 +494,37 @@ mod tests {
         assert_eq!(picker.whole(0).as_deref(), Some("app/crates/scry/src/tui/a-file-with-a-long-name.rs  file"));
         picker.choices[1].disabled = Some("not here".into());
         assert_eq!(picker.whole(1).as_deref(), Some("Show a command whose label goes on and on: not here"));
+    }
+
+    #[test]
+    fn a_row_shows_its_label_and_key_and_the_status_line_its_description_or_reason() {
+        let styles = Styles::terminal(true);
+        let mut choices = choices();
+        choices[0].hint = "Ctrl+K w r".into();
+        choices[0].about = "Splits the focused group to the right".into();
+        choices[3].disabled = Some("nothing to close".into());
+        choices[3].about = "Closes the tab".into();
+        let mut picker = Picker::new("Commands", "All", choices);
+        let (_, rows) = rendered(&mut picker, 60, &styles);
+        let all = rows.join("\n");
+        assert!(all.contains("› Split group right") && all.contains("Ctrl+K w r"), "{all}");
+        assert!(!all.contains("nothing to close") && !all.contains("Splits the"), "{all}");
+        assert!(!all.contains("Esc close"), "the hints are the status line's: {all}");
+        assert_eq!(picker.whole(0).as_deref(), Some("Splits the focused group to the right"));
+        assert_eq!(picker.whole(3).as_deref(), Some("nothing to close"), "a disabled row's reason");
+        assert_eq!(picker.hints(), "↑↓ choose · Enter run · Esc close");
+    }
+
+    #[test]
+    fn in_ascii_a_picker_row_holds_no_ellipsis() {
+        let styles = Styles::terminal(false);
+        let mut picker = Picker::new(
+            "Commands…",
+            "All",
+            vec![Choice::new("Switch layout…", 0), Choice::new("Show a command whose label goes on and on", 1)],
+        );
+        let (_, rows) = rendered_in(&mut picker, 40, &styles, GlyphSet::Ascii);
+        let all = rows.join("\n");
+        assert!(!all.contains('…') && all.contains("Switch layout...") && all.contains("label go..."), "{all}");
     }
 }

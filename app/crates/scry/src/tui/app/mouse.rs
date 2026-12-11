@@ -18,7 +18,7 @@ use crate::tui::attention;
 use crate::tui::commands::{Cmd, Item, Target};
 use crate::tui::document::Presentation;
 use crate::tui::layout::Divider;
-use crate::tui::menus::{Menu, Row};
+use crate::tui::menus::{self, Menu, Row};
 use crate::tui::navigator::{FilterPart, Key};
 use crate::tui::panels::Resource;
 use crate::tui::scrollbar::{Axis, Bar};
@@ -258,14 +258,26 @@ impl Hit {
                 Some(reason) => format!("{}: {reason}", presentation.label()),
                 None => format!("Click: show {}", presentation.label()),
             }),
-            Self::Menu(Row::Palette) => Some("Command palette: search every command".into()),
-            Self::Menu(Row::Category(index)) => {
-                let category = crate::tui::commands::Category::ALL.get(*index)?;
-                Some(format!("{}: browse its commands", category.label()))
+            Self::Menu(row) => {
+                let target = app.capture();
+                let available = |cmd| app.check(cmd, &target);
+                let said = match row {
+                    Row::Palette => "Every command, by name; also Ctrl+P".into(),
+                    Row::Category(index) => {
+                        let category = crate::tui::commands::Category::ALL.get(*index)?;
+                        let count = Cmd::in_category(*category).len();
+                        format!("Its {count} commands; Enter or {} opens them", category.key())
+                    }
+                    Row::Command(cmd) => app.command_said(*cmd, &target),
+                };
+                Some(app.row_said(self, &menus::row_text(*row, &available), said))
             }
-            Self::Menu(Row::Command(cmd)) => Some(app.command_name(*cmd, &app.capture())),
             Self::Context(cmd) => match app.overlay() {
-                Some(Overlay::Context(menu)) => Some(app.command_name(*cmd, &menu.target)),
+                Some(Overlay::Context(menu)) => {
+                    let available = |cmd| app.check(cmd, &menu.target);
+                    let text = menus::context_row_text(*cmd, &available);
+                    Some(app.row_said(self, &text, app.command_said(*cmd, &menu.target)))
+                }
                 _ => None,
             },
             Self::Picker(n) => match app.overlay() {
@@ -1033,12 +1045,17 @@ impl App {
 
     /// A command as a menu row names it: its label, and why it cannot run
     /// on `target` when it cannot.
-    pub(in crate::tui) fn command_name(&self, cmd: Cmd, target: &Target) -> String {
-        let label = cmd.meta().label;
-        match self.check(cmd, target) {
-            Ok(()) => label.to_string(),
-            Err(reason) => format!("{label}: {reason}"),
-        }
+    /// What the status line says for a command's row: why it cannot run
+    /// on `target` now, else its description.
+    fn command_said(&self, cmd: Cmd, target: &Target) -> String {
+        self.check(cmd, target).err().unwrap_or_else(|| cmd.meta().about.to_string())
+    }
+
+    /// `said` for a menu's row, after the row's whole label when the row
+    /// as last drawn cut it to end in `…`.
+    fn row_said(&self, hit: &Hit, text: &menus::RowText, said: String) -> String {
+        let cut = self.hit_rect(hit).is_some_and(|rect| text.cut(usize::from(rect.width), self.glyphs.set()));
+        if cut { format!("{}: {said}", text.label) } else { said }
     }
 
     /// The terminal under the pointer and the cells its screen is drawn

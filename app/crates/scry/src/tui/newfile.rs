@@ -281,8 +281,15 @@ impl App {
             dim,
         ));
         let choices = [('\n', "Create draft".to_string()), ('\u{1b}', "Cancel".to_string())];
-        let (rect, buttons) =
-            choice_dialog(area, buf, "New file here", lines, &choices, self.styles(), self.overlay_pointer());
+        let (rect, buttons) = choice_dialog(
+            area,
+            buf,
+            "New file here",
+            lines,
+            &choices,
+            (self.styles(), self.glyphs().set()),
+            self.overlay_pointer(),
+        );
         self.record([(rect, Hit::Overlay)]);
         self.record_buttons(buttons);
     }

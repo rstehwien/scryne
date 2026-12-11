@@ -252,8 +252,15 @@ impl App {
     pub(super) fn draw_scripted(&mut self, script: &Script, area: Rect, buf: &mut Buffer) {
         let (title, lines) = script.lines(self.styles());
         let pointer = self.overlay_pointer();
-        let (rect, buttons) =
-            super::editing::choice_dialog(area, buf, &title, lines, &script.choices(), self.styles(), pointer);
+        let (rect, buttons) = super::editing::choice_dialog(
+            area,
+            buf,
+            &title,
+            lines,
+            &script.choices(),
+            (self.styles(), self.glyphs().set()),
+            pointer,
+        );
         self.record([(rect, Hit::Overlay)]);
         self.record_buttons(buttons);
     }
