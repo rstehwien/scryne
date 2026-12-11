@@ -1,0 +1,532 @@
+# Plan 020-editing
+
+Spec: [020-editing-spec.md](020-editing-spec.md).
+Status: approved for implementation by the developer's run-through instruction (2026-12-10).
+Open drafts: [020-editing-questions-04.md](020-editing-questions-04.md).
+
+Findings from earlier specs taken in: Phase 09 (each marked "Finding").
+Not this spec (to 021–022): SSH BatchMode for the bridge, late messages after Remove, Review changes setting the Changed filter, the glyph override notice overwritten, Attention's `done` for a read exit, ratatui's `unstable-rendered-line-info`, atlas's `? 2` count, two agents' tabs named alike, a lost shell's `❯ sh` row, Attention's `? input` for a lost session, and the palette's target line at 100 columns.
+
+## Run rules
+
+Phases 01–12 run one at a time, each in a fresh subagent, with a commit at
+each phase's end; Phase 13 is the developer's.
+
+- Pass all nine checks in `AGENTS.md`, the Windows cross-build and
+  `cargo audit` included, before marking a phase complete.
+- No daemon or protocol change: 020 uses `search.text`, `file.save` and
+  `file.mkdir` as they are. One new direct dependency, `regex` in `scry`
+  (Phase 05), already in the tree through `scryned` at the same version.
+  Stop and report if anything more seems needed.
+- Tests never touch the user's daemon, client directories, secrets,
+  `~/.ssh`, clipboard or Trash: temporary worlds, the sandbox,
+  `SCRYNE_CREDENTIAL_STORE=file`. The real-clipboard test runs only with
+  `SCRYNE_TEST_REAL_CLIPBOARD=1`.
+- Model tests sit beside their module (`tui/buffer.rs`,
+  `tui/editing/tests.rs`, `tui/docview/tests.rs`, `tui/app/tests.rs`,
+  `tui/recovery/tests.rs`, …); end-to-end tests go in a new
+  `app/integration-tests/tests/editing.rs`, with `Sandbox` and `Tty`, or
+  in-process against the sandbox's daemons where OSC 52 bytes are read.
+  Each new widget state gets review captures in the three themes of
+  `tests/captures.rs`.
+- Changing an existing test's expected text is allowed only where the row,
+  menu or status line itself changed; Evidence lists each such test.
+- Questions 04's recommendations are drafts: build them, name them in
+  Evidence, and do not fold them into the spec.
+- Each phase ends with an Evidence block: modules changed, tests added,
+  test count, check results, deviations, drafts used, developer
+  observations added to Phase 13.
+- A developer observation is never marked passed by an agent and never
+  stops the run.
+
+## Gaps
+
+- `app/crates/scry/src/tui/host.rs:181`: copies route by the workspace, not the display, and "no display variables" keeps no test off the macOS or Windows clipboard; questions 04, 1.
+- `app/integration-tests/src/terminal.rs:561`: the PTY driver sees the daemon's screen updates, never scry's own OSC 52 output, so copies are read in-process (Phase 02).
+- `specs/020-editing-spec.md:143`: Save as on an edited file leaves the original's draft unsaid; questions 04, 2.
+- `specs/020-editing-spec.md:109`: one results tab or one per search; questions 04, 3.
+
+## Phase 01 - Selection in Source
+
+Goal: Source selects with the keys and the mouse, moves by word, and typing, pasting and deleting act on the selection.
+
+### Tasks
+- [ ] `buffer.rs`: an anchor beside the cursor; `selection() ->
+      Option<Range<usize>>`; Shift with every motion extends it, a motion
+      without Shift clears it; `Motion::WordLeft` and `WordRight` (letters,
+      digits and `_` against the rest); `select_all`; undo and redo restore
+      the selection with the cursor.
+- [ ] `insert`, `backspace` and `delete` replace or remove a selection as
+      one step; a bracketed paste (`editing.rs` paste path) replaces it.
+- [ ] `editing.rs` `source_key`: Shift with the arrows, Home, End, PageUp,
+      PageDown, Ctrl+Home and Ctrl+End; Ctrl+Shift+Left and Right; Ctrl+A;
+      Ctrl+Left and Right move by word.
+- [ ] `app/mouse.rs`: in a Source view (`Hit::Doc`'s source position) a
+      drag selects, scrolling at the view's edges; double-click a word;
+      triple-click a line; Shift+click extends. A drag here never starts a
+      tab drag.
+- [ ] `docview.rs` `draw_source`: the selection's cells on `selection`,
+      across wrapped and sideways-scrolled lines.
+
+### Acceptance criteria
+- `buffer.rs` tests: each Shift motion, word motion over punctuation and
+  CRLF, select all, replace by typing and by paste, Backspace and Delete on
+  a selection, undo restoring text, cursor and selection.
+- `editing/tests.rs`: each key of Selection 1 and 4 in Source; each mouse
+  gesture of Selection 2 as `MouseEvent`s, triple-click included.
+
+### Out of scope
+- Clipboard (02); Preview, Diff and terminals (03, 04); indentation (06).
+
+### Risks / blockers
+- Triple-click needs a click count; `left_click` knows only double.
+- Ctrl+Shift+arrows may be taken by the emulator (tui-design's
+  collisions); the model test is what counts, the emulators go to Phase 13.
+
+### Notes
+- Selection is in bytes on character boundaries, as buffer positions are.
+
+## Phase 02 - Clipboard: the route, Cut, Copy and Paste
+
+Goal: Cut, Copy and Paste work in Source through the host's route, and tests read copies from OSC 52 bytes without reaching any clipboard.
+
+### Tasks
+- [ ] `host.rs` (questions 04, 1): `Host` knows whether `scry tui` has a
+      clipboard of its own (no `SSH_CONNECTION` or `SSH_TTY`, and arboard
+      opens); `Action::Copy` loses `local`, and Copy path and Export draft
+      follow the same route.
+- [ ] `Action::Paste`: the clipboard's text, delivered to the model as a
+      paste; with none, a notice to use the terminal's own paste
+      (Ctrl+Shift+V, Cmd+V), which arrives bracketed. `mod.rs` wires the
+      outcome back.
+- [ ] `commands.rs`: Cut, Copy, Paste (Edit, Ctrl+X, Ctrl+C, Ctrl+V in
+      documents), disabled with a reason when nothing is selected; the
+      Source text menu's first group is Cut, Copy, Paste (019 questions 03,
+      3), still at most eight entries plus More….
+- [ ] Harness: `Sandbox::tui_with` sets `SSH_CONNECTION` and empties
+      `DISPLAY` and `WAYLAND_DISPLAY`; tests' in-process driver (moved from
+      `tests/tui.rs` into the harness if shared) carries out Host effects
+      through `Host::perform` into a byte buffer.
+- [ ] Real clipboard: one test, only with `SCRYNE_TEST_REAL_CLIPBOARD=1`,
+      copies and pastes through arboard; `ci.yml` sets the variable on the
+      three runners, with a display for Linux (Xvfb).
+
+### Acceptance criteria
+- `host.rs` tests: the route with and without SSH variables and with no
+  clipboard; Paste's hint.
+- `tests/editing.rs` (in-process): a Source selection copied, the text
+  decoded from the OSC 52 bytes written; Cut removes it as one undo step;
+  a paste replaces a selection.
+- `tests/editing.rs` (PTY): Ctrl+C in Source says "through the terminal
+  (OSC 52)"; Ctrl+V says to use the terminal's paste; the context menu
+  lists Cut, Copy, Paste.
+- Existing copy tests (`tests/tui.rs` copy dialog) pass unchanged.
+
+### Out of scope
+- Preview's, Diff's and terminals' copies (03, 04).
+
+### Risks / blockers
+- Linux CI has no display: the gated test needs Xvfb, or the phase
+  reports a blocker instead of skipping it.
+- Moving the in-process driver touches `tests/tui.rs`; behaviour stays.
+
+### Notes
+- The copy dialog stays the last resort when OSC 52 is refused.
+
+## Phase 03 - Preview and Diff: a cursor through the text shown
+
+Goal: Preview and Diff move a character cursor through the text they show, select as Source does, and copy rendered text or the Markdown behind it.
+
+### Tasks
+- [ ] `docview.rs`: one model of the text a view shows (Preview's pieces
+      and spans with their source ranges; Diff's lines) mapping row and
+      cell to a position and back.
+- [ ] Preview's selected row becomes that cursor (`Document::selected`,
+      `pick`); the keys of Selection 1 and 4 and the mouse of Selection 2
+      move and extend it; Space toggles the checkbox and Enter comments at
+      the cursor's block.
+- [ ] A Preview table selects cell by cell in reading order; an image or
+      diagram whole. Diff gets the same cursor, its text read only.
+- [ ] Copy (Ctrl+C, menus): Preview's rendered text without Markdown
+      markers, table cells separated by tabs, an image as its alt text;
+      Diff's lines as shown. Copy as Markdown (Preview's menu) copies the
+      source lines behind the selection. Cut and Paste are disabled there
+      with a reason.
+- [ ] Draw the cursor on `cursor` and the selection on `selection` over
+      wrapped lines, sideways-scrolled blocks and visuals.
+- [ ] Context menus: Preview text starts Copy, Copy as Markdown; Diff text
+      starts Copy.
+
+### Acceptance criteria
+- `docview/tests.rs`: each key and mouse gesture in Preview and Diff; word
+  motion; a selection across a table, an image and a list; Space and Enter
+  acting on the cursor's block, as before.
+- `tests/editing.rs` (in-process): a Preview selection copied, decoded from
+  OSC 52, has no Markdown markers; Copy as Markdown gives the source lines.
+- Existing Preview edit tests pass with the cursor in place of the row.
+
+### Out of scope
+- Find in Preview (05).
+
+### Risks / blockers
+- The largest model change in 020: rendered edits act on a `Target` from
+  the cursor's block, so the stale-target refusal must keep holding.
+- A visual's picture rows have no text; they select as one unit.
+
+### Notes
+- Preview's existing tests on the selected row show what must keep working.
+
+## Phase 04 - Terminal views: select and copy
+
+Goal: a terminal view selects with the mouse on its screen and history, with the keyboard in its history view, and copies without taking keys a program needs.
+
+### Tasks
+- [ ] `terminal.rs` `Term`: a selection in absolute rows (history and
+      screen), and a history cursor placed on the bottom line shown when the
+      history view opens; text taken from rows with trailing blanks
+      trimmed and wrapped rows joined.
+- [ ] `app/mouse.rs`: in a terminal view a drag, double-click,
+      triple-click and Shift+click select as Selection 2; release copies
+      nothing; the selection stays until the next click or a key sent to
+      the program; programs never get the mouse.
+- [ ] `app/keys.rs` `history_key`: the arrows, Home, End, PageUp, PageDown,
+      Ctrl+Home and Ctrl+End move the cursor, scrolling to keep it shown;
+      with Shift they extend; Escape clears a selection, then returns to
+      the live screen; other keys return there and go to the program.
+- [ ] Live screen: Shift with the arrows, Home and End extend an existing
+      selection; otherwise every key goes to the program as now.
+- [ ] Ctrl+C with a selection copies and clears it; without one it goes to
+      the program. Ctrl+Shift+C copies when it arrives distinct. Ctrl+V goes
+      to the program. The agent and shell menus start with Copy, disabled
+      with a reason while nothing is selected.
+- [ ] Draw the selection on `selection` and the history cursor on `cursor`.
+
+### Acceptance criteria
+- `app/tests.rs`: each gesture and key above, on the screen and in history;
+  Ctrl+C with and without a selection (bytes sent or not); Escape twice.
+- `tests/editing.rs` (PTY): with `cat` running, a drag then Ctrl+C says it
+  copied and `cat` lives; a second Ctrl+C ends `cat`; a mouse release
+  copies nothing (no notice); a program in mouse mode receives no mouse
+  bytes.
+- `tests/editing.rs` (in-process): a terminal selection copied, decoded from
+  OSC 52.
+
+### Out of scope
+- Pasting images into agents (`TODO.md`).
+
+### Risks / blockers
+- History rows arrive from the daemon as needed; a selection reaching rows
+  not fetched yet copies once they arrive, or says it could not.
+
+### Notes
+- `tests/tui.rs`'s history-view test shows the keys used today.
+- Copies take Phase 02's route (questions 04, 1).
+
+## Phase 05 - Find and replace in a document
+
+Goal: the find bar finds in Source, Preview and Diff with case and regular expressions, and replaces in Source as one undo step.
+
+### Tasks
+- [ ] Add `regex` to `scry` (as `scryned` pins it, with its comment), the
+      dialect `search.text` uses.
+- [ ] New `tui/find.rs`: per view, query, `Aa`, `.*`, matches, current, an
+      invalid expression's error (matching nothing), an optional
+      replacement; matching over the buffer (Source), the shown text
+      (Diff) or Preview's rendered text.
+- [ ] `FindInDocument` runs (Ctrl+F): the bar opens prefilled with a
+      one-line selection; matches highlight as typed; Enter and Shift+Enter
+      move; Escape closes with the cursor on the current match.
+- [ ] Replace: the bar's toggle, a palette command, and Ctrl+H when it
+      arrives distinct from Backspace; Replace and Replace all, the latter
+      one buffer step. Unavailable in Preview and Diff, with a reason.
+- [ ] Preview's find scrolls to the block holding the match.
+- [ ] Draw the bar's rows (`input`, `button`, count, `‹` `›`) and matches on
+      `search.match`; mouse on its toggles and buttons.
+
+### Acceptance criteria
+- `find.rs` tests: case, regex, an invalid regex's error, wraparound.
+- `editing/tests.rs`: prefill, Enter and Shift+Enter, Escape's cursor,
+  Replace, Replace all undone in one step, Replace refused in Preview.
+- `docview/tests.rs`: find in Preview scrolls to the block.
+
+### Out of scope
+- Replace in files (Code editing spec).
+
+### Risks / blockers
+- Ctrl+H is Backspace without the kitty protocol; the binding only applies
+  when the key event says Ctrl and `h`.
+
+### Notes
+- Matches recompute on each generation; the bar keeps the query.
+
+## Phase 06 - Indentation, go to line, line numbers and language
+
+Goal: Enter keeps indentation, selected lines indent, the palette goes to a line, line numbers can be turned off, and a file's language and a project's recent files are kept in client state.
+
+### Tasks
+- [ ] Enter keeps the line's leading whitespace; with lines selected, Tab
+      and Shift+Tab indent and outdent by one level in the file's style
+      (tabs, else the width its lines use, else four spaces), as one step.
+- [ ] Palette: `:42` and `:42:7` move Source's cursor, or scroll Preview to
+      the block holding the line; Go to line… opens the palette at `:`.
+- [ ] `config.rs` `[documents] line-numbers` (default true); `draw_source`
+      drops the gutter when false.
+- [ ] Clicking the presentation row's cursor position opens Go to line…;
+      clicking the language chip, or Set language…, lists `highlight.rs`'s
+      syntaxes and Auto detect; the choice highlights that file and is kept
+      per workspace and path in `persist.rs`.
+- [ ] Recent files per project in `persist.rs`, newest first, capped;
+      Find file with an empty query lists them first.
+
+### Acceptance criteria
+- `buffer.rs`/`editing/tests.rs`: indentation in tab, two-space and
+  unindented files; outdent past column 0; one undo step.
+- `app/tests.rs`: `:42`, `:42:7`, Go to line… in Source and Preview; a
+  click on each chip; line numbers off.
+- `app/tests.rs`: a file's language set and files opened, the client state
+  saved and loaded into a new `App`, both kept (spec acceptance 1).
+
+### Out of scope
+- Tabs-to-spaces conversion (Code editing spec, questions 01, 6).
+
+### Risks / blockers
+- `document_facts` places the chips; hit areas must match what is drawn.
+
+### Notes
+- Old `tui-state.toml` files load with the new fields empty.
+
+## Phase 07 - Find in files and Reveal in Files
+
+Goal: Find in files searches a project or its workspace on the daemon, fills a results tab as hits arrive, opens hits at their line, and Reveal in Files finds any file in the tree.
+
+### Tasks
+- [ ] `Cmd::FindInFiles` (`search.in-files`, Ctrl+K s p, palette): a dialog
+      with the query, `Aa`, `.*`, include and exclude globs, and a scope
+      switch, project or workspace.
+- [ ] `jobs.rs` `Work::Search`: `search.text` with `projectId`, or no scope
+      for every root of the workspace, and `maxResults`; the output stream
+      read with `stream.credit` as `git.rs` `text` reads it; hits as news in
+      batches; cancel through `operation.cancel`; `partial` as the limit.
+- [ ] A Find in files tab (`panels.rs` resource; questions 04, 3): a header
+      row per file, `line: text` rows with the match on `search.match`,
+      filling in; a running line, then a total, "Cancelled", or the limit
+      note with the count.
+- [ ] Enter or a click opens the file at the hit's line and byte column,
+      keeping the tab; from the tab, Find in files refines the same query.
+- [ ] Reveal in Files in a result's context menu, beside the tab's and the
+      palette's; it expands the workspace, project and folders, sets a
+      hiding filter to All and scrolls the row into view.
+
+### Acceptance criteria
+- `jobs.rs` and `app/tests.rs`: stream batches, cancel, partial, refine.
+- `tests/editing.rs` (PTY): atlas with a second folder (added with `scry
+  project`), a query found in both; workspace scope finding it in notes;
+  Enter opens a hit at its line and column; a long search cancelled; a
+  file of more matching lines than the limit shows the note and count.
+- `tests/editing.rs` (PTY): Reveal in Files from a result and from a tab,
+  for `a/b/c/deep.md` in collapsed folders under a name filter that hides
+  it, finds it selected and on screen.
+
+### Out of scope
+- Replace in files; searching several workspaces.
+
+### Risks / blockers
+- Cancelling needs a search slow enough to catch; a large generated tree
+  in the test's own root, not the fixtures.
+
+### Notes
+- The CLI's `scry search text` stays the model for the stream.
+
+## Phase 08 - Scratches
+
+Goal: New scratch opens a nameless document kept only in the recovery store, hidden when closed, reopened from its project's Scratch group, and discarded for good on request.
+
+### Tasks
+- [ ] `NewScratch` runs (Ctrl+N, Ctrl+K f n, palette): `Scratch-N` in the
+      active project, the next unused N, a record (`Place::Unsaved`)
+      written at once, nothing sent to the host.
+- [ ] `recovery.rs`: the header gains `hidden` (absent in old records);
+      closing a scratch's tab sets it without asking; it is restored
+      hidden; `guard_close` and Quit never ask about a scratch.
+- [ ] Scratch tab: its name in italic on the `tab.*` roles.
+- [ ] `navigator.rs`: the Scratch group under its project after Shells and
+      before Files, drawn only while it has a scratch; a row per scratch,
+      name on `text`, first line on `text.muted`; choosing one reopens it.
+- [ ] Find file matches scratch names and opens them.
+- [ ] Discard scratch… (Scratch row and tab menus, palette): one question
+      naming the scratch and its line count, then the record deleted.
+- [ ] Retire `commands.rs` `SCRATCH` and the scratches' "not in this
+      prototype" reasons.
+
+### Acceptance criteria
+- `recovery/tests.rs`: an empty scratch's record; `hidden` kept across a
+  restore; old records load.
+- `app/tests.rs`: Scratch-N numbering; close asks nothing; Quit lists no
+  scratch; Discard's question text.
+- `tests/editing.rs` (PTY): a scratch typed, closed, `scry tui` killed
+  (`Sandbox::crash`) and restarted: still hidden, listed in the Scratch
+  group, reopened there with its text; Discard scratch removes another,
+  gone after a restart.
+
+### Out of scope
+- Save as (09); scratch Trash, Rename, Export copy (later Scratch spec).
+
+### Risks / blockers
+- A scratch's `DocKey` must never meet a real path's; key it apart.
+
+### Notes
+- Ctrl+K ? s's scripted scratch scenario goes in Phase 09 with Save as.
+
+## Phase 09 - Save as, the name step and New file conflicts
+
+Goal: Save as saves any document through the location browser's name step, a scratch becoming the file, and New file's and Save as's conflicts offer another name or Replace.
+
+### Tasks
+- [ ] `location.rs`: after the folder, a name step (`input`) taking new
+      folders (`newfile::parts`), with the path chosen so far above it;
+      Move to… and Copy to… keep ending at the folder.
+- [ ] `Cmd::SaveAs` (palette, tab and document menus' More…): starts at the
+      document's folder or a scratch's project; creates the file only if
+      absent, making missing folders first, in any connected workspace.
+- [ ] Confirmed (questions 04, 2): the tab is the new file's; a scratch
+      leaves the Scratch group, its record now the file's; an edited
+      original returns to Following file and its record is released.
+- [ ] Conflict, for New file and Save as: a dialog naming the file with
+      Another name… (back to the name) and Replace (saved over the file's
+      current revision), replacing today's Review path for new files.
+- [ ] Save on a scratch opens Save as; `editing.rs` `NO_FILE` and
+      `scripted.rs` `SaveAs` go.
+- [ ] Finding (016 Phase 06): a saved restored draft no longer says
+      "restored from the last run" when typed in again (`docview.rs:1052`).
+- [ ] Finding (016 Phase 06): New folder's status line drops "Making folder
+      …" when a conflict reopens its dialog (`entries.rs:477`), as Save
+      as's reopened name step does.
+
+### Acceptance criteria
+- `location.rs` tests: the name step, new folders, the crumb.
+- `editing/tests.rs`: Save as of a file and of a scratch; conflict's two
+  choices; one test per Finding, red before the fix.
+- `tests/editing.rs` (PTY): a scratch saved with Save as into a new folder
+  of beacon in beta; the file is there with its text, New agent here in
+  that folder starts there and a shell there `cat`s it; the Scratch group
+  is gone.
+
+### Out of scope
+- Rename of a scratch (later Scratch spec).
+
+### Risks / blockers
+- Re-keying a document across workspaces follows `entries.rs`'s moved
+  document; the recovery record must move with it.
+
+### Notes
+- `tests/tui.rs`'s New file conflict test changes with the new dialog.
+
+## Phase 10 - Review captures
+
+Goal: captures show 020's widgets in three themes, and the coverage test maps 020's Values rows.
+
+### Tasks
+- [ ] Scripts `31-selection` (Source, Preview, Diff, a terminal's
+      selection, the history cursor), `32-find` (the find bar with Replace,
+      line numbers on and off), `33-find-in-files`, `34-scratches` (a
+      scratch tab and the Scratch group), `35-save-as` (the location
+      browser's name step); each in `tests/captures.rs`.
+- [ ] `WIDGETS` gains 020's eight Values rows; the coverage test reads
+      020's table too.
+- [ ] Fix differences from the mockup in 020's elements.
+
+### Acceptance criteria
+- Spec acceptance 4 as the coverage test.
+
+### Out of scope
+- Visual judgment (Phase 13).
+
+### Risks / blockers
+- None known.
+
+### Notes
+- `SCRYNE_CAPTURES` per `captures/README.md`.
+
+## Phase 11 - Walkthrough and docs
+
+Goal: `docs/tui-walkthrough.md` covers 020 with scenarios that run against a scratch sandbox, and the docs match what shipped.
+
+### Tasks
+- [ ] Scenarios: selecting and copying in Source, Preview, Diff and a
+      terminal; find and replace; go to line and Set language; Find in
+      files and Reveal in Files; scratches from New scratch to Save as;
+      New file's conflict.
+- [ ] Update `docs/tui-design.md` (terminal input and mouse: no separate
+      select mode; scratch documents; key collisions for Ctrl+H and
+      Ctrl+Shift+C), `docs/client-editing.md` where it describes Save as or
+      scratches, `TODO.md`, and `tui/mod.rs`'s module table.
+- [ ] Run every scenario against a scratch sandbox through the terminal
+      driver, never the developer's own; list findings.
+
+### Acceptance criteria
+- Every scenario runs as written.
+
+### Out of scope
+- Getting-started guide (022).
+
+### Risks / blockers
+- None known.
+
+### Notes
+- Follow 019 Phase 09's way of running scenarios.
+
+## Phase 12 - Findings from Phase 11
+
+Runs before Phase 13, which stays deferred. Takes the Phase 11 findings
+that are 020's own; tasks are filled in when Phase 11 reports.
+
+Goal: editing, scratches and Find in files behave as the walkthrough describes.
+
+### Tasks
+- [ ] To be filled in from Phase 11's findings.
+
+### Acceptance criteria
+- One test per task, red before the fix.
+
+### Out of scope
+- Findings outside 020's work (routed to a later spec).
+
+### Risks / blockers
+- None known.
+
+### Notes
+- None.
+
+## Phase 13 - Developer testing
+
+Deferred by the developer (2026-12-10) until the daily driver (017–022) is
+ready; integration tests stay current meanwhile.
+
+Goal: the developer records the observations no test can make.
+
+### Tasks
+- [ ] Shift- and Ctrl+Shift-arrows, Ctrl+Shift+C and Ctrl+H in Ghostty,
+      Windows Terminal, kitty and the macOS terminals. Not automated: which
+      keys the emulator keeps for itself is outside the test PTY.
+- [ ] A copy over SSH and inside tmux lands in the desktop's clipboard
+      through OSC 52. Not automated: the emulator's clipboard is outside
+      the test PTY.
+- [ ] The terminal's own paste (Ctrl+Shift+V, Cmd+V) into Source and a
+      terminal view. Not automated: the emulator's paste key is its own.
+- [ ] Double- and triple-click timing in each emulator. Not automated: the
+      emulator's mouse reporting is outside the test PTY.
+- [ ] The 020 captures against the mockup per theme. Not automated:
+      visual judgment.
+- [ ] Chosen fixes go to the next daily-use spec not yet planned.
+
+### Acceptance criteria
+- Every observation is marked passed, failed or deferred by the developer.
+
+### Out of scope
+- Fixes (routed to later specs).
+
+### Risks / blockers
+- None.
+
+### Notes
+- Review captures: `SCRYNE_CAPTURES` per `captures/README.md`.
