@@ -1257,15 +1257,15 @@ dialog as Phase 09 built them) and 3 (one Find in files tab for atlas).
 Goal: `docs/tui-walkthrough.md` covers 020 with scenarios that run against a scratch sandbox, and the docs match what shipped.
 
 ### Tasks
-- [ ] Scenarios: selecting and copying in Source, Preview, Diff and a
+- [x] Scenarios: selecting and copying in Source, Preview, Diff and a
       terminal; find and replace; go to line and Set language; Find in
       files and Reveal in Files; scratches from New scratch to Save as;
       New file's conflict.
-- [ ] Update `docs/tui-design.md` (terminal input and mouse: no separate
+- [x] Update `docs/tui-design.md` (terminal input and mouse: no separate
       select mode; scratch documents; key collisions for Ctrl+H and
       Ctrl+Shift+C), `docs/client-editing.md` where it describes Save as or
       scratches, `TODO.md`, and `tui/mod.rs`'s module table.
-- [ ] Run every scenario against a scratch sandbox through the terminal
+- [x] Run every scenario against a scratch sandbox through the terminal
       driver, never the developer's own; list findings.
 
 ### Acceptance criteria
@@ -1279,6 +1279,76 @@ Goal: `docs/tui-walkthrough.md` covers 020 with scenarios that run against a scr
 
 ### Notes
 - Follow 019 Phase 09's way of running scenarios.
+
+### Evidence
+
+Implemented 2026-12-11 (implement-spec, Phase 11 subagent). Drafts used:
+questions 04, 1 (the walkthrough's "Where copies go", 4.4, tui-design's
+copy route and client-editing's Export draft follow the host route), 2
+(15.8 and tui-design: Save as on an edited file moves the tab to the new
+file, the original keeps its text) and 3 (15.6: one Find in files tab,
+refined from itself).
+
+- Walkthrough: new Scenario 15 (15.1 Source selection and copy, 15.2
+  Preview and Diff, 15.3 a terminal view and the history cursor, 15.4 find
+  and replace, 15.5 indentation, Go to line, Set language and line
+  numbers, 15.6 Find in files and Reveal in Files, 15.7 scratches from New
+  scratch to Save as, 15.8 New file's conflict and Save as on a file).
+  Stale text from earlier phases fixed: the opening (Scenario 15, spec
+  020); How to find commands (a terminal's Ctrl+C copies a selection); 4.2
+  (the history view's cursor); 4.4 (the copy route by host, the copy
+  dialog); 6.1 (Preview's cursor); 6.4 steps 7–8 (New file's conflict
+  dialog, not Review); 7 (the Save as script is gone, New scratch works);
+  12.3 (clickable chips); 13.1 (the Scratch group); 14.1 step 5 (the text
+  menus' Cut, Copy, Paste, Copy as Markdown, greyed with nothing
+  selected).
+- Docs: `docs/tui-design.md` (context-menu table with Scratch rows, hits,
+  session Copy; the copy route by host; terminal mouse and keys with no
+  select mode; direct bindings for Replace, Find in files, Go to line, Set
+  language, Reveal in Files, Save as…, Discard scratch…, Copy as Markdown,
+  indentation; collisions for Ctrl+H, Ctrl+Shift+C, Shift+Home/End and
+  Ctrl+Shift+arrows; what 020 shipped for scratches),
+  `docs/client-editing.md` (a scratch's record from creation, `hidden`,
+  restored with no tab; Discard scratch… and Save as release records;
+  Quit never asks about scratches; Export draft takes the host route),
+  `TODO.md` (020's entry: questions 04 open; the micro double/triple-click
+  candidate removed), `tui/mod.rs` (020 phases in the module table).
+- How run: a temporary ignored integration test drove `scry tui` through
+  the harness's `Tty` at 172 × 48 (shell inside, `SSH_CONNECTION` set,
+  `DISPLAY`, `WAYLAND_DISPLAY`, `TMUX` and `STY` empty), with
+  `scripts/tui-sandbox.sh` wrapped to `--dir` a scratch directory; 4.4's
+  copy dialog ran with `STY` set for that one launch. The test and the
+  scratch sandbox are deleted. Every new or changed scenario ran as
+  written; 15.6 step 7's cancel depends on timing (50,000 files, Esc at
+  once) and says so.
+- Tests added: none. Test count: 1076 before, 1076 after.
+- Findings, 020's own (added to Phase 12): the status line's key hints
+  for Preview (`↑↓ select · Space checkbox…`) and for Diff and read-only
+  documents (`↑↓ PgUp PgDn scroll`) predate Phase 03's cursor; a scratch's
+  input destination reads `document Scratch-1 · no project · alpha` though
+  it is in atlas; Find in Preview does not match a diagram's stand-in text
+  drawn when the terminal has no graphics (README's flowchart:
+  `Navigator` finds nothing). Re-seen, already in Phase 12: the find bar's
+  rows misalign with a long `Invalid: …` label; a terminal selection over
+  a row break highlights to the view's edge; a restored scratch is named
+  in the notice about drafts "checked against the file".
+- Outside 020: a folder a shell made in atlas after launch (`gen`, 50,000
+  files) never showed in atlas's Files tree, even after Reveal in Files
+  re-expanded it (018's tree refresh; seen once, cause not checked).
+- Not findings: a single click on a Scratch row selects it and Enter
+  opens it, as for file rows (spec New file and scratches 3 says
+  "selecting … reopens it"); Paste's description names this machine's
+  clipboard even over SSH, where running it says to use the terminal's
+  paste.
+- Checks: `cargo fmt --check`, clippy (Linux), `cargo test --workspace`
+  (1076 passed, 0 failed), both wasm32 builds, clippy and the build for
+  `x86_64-pc-windows-gnu`, `cargo audit` (11 allowed warnings) and
+  `cargo deny check licenses` all pass.
+- Deviations: none from the plan. The scenarios ran in a scratch sandbox
+  through a temporary test rather than the default sandbox directory, as
+  the phase brief requires.
+- Developer observations added to Phase 13: none (its items already cover
+  key delivery, OSC 52 in a real emulator and mouse timing).
 
 ## Phase 12 - Findings from Phase 11
 
@@ -1298,7 +1368,13 @@ Goal: editing, scratches and Find in files behave as the walkthrough describes.
       drafts "checked against the file".
 - [ ] Phase 07's PTY cancel test does not depend on search timing (a
       seam that holds the search until cancelled, or an equivalent).
-- [ ] To be filled in from Phase 11's findings.
+- [ ] The status line's key hints for Preview, Diff and read-only
+      documents say what ↑↓ do now (move the cursor), not `select` or
+      `scroll`.
+- [ ] A scratch's input destination in the status line names its project,
+      not `no project`.
+- [ ] Find in Preview matches a diagram's stand-in text where the terminal
+      draws it as text (no graphics).
 
 ### Acceptance criteria
 - One test per task, red before the fix.

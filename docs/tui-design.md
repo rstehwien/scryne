@@ -271,14 +271,17 @@ A right-click selects its target and focuses its panel, as a click does, then op
 | Project folder (a project of several folders) | New file here, New folder, New agent here, New shell here · Copy path · Remove from project |
 | Project, or its `FILES` label | New agent here, New shell here, New file here · New project…, Add folder…, Rename project…, Activate project · Remove project… |
 | Workspace band | Add workspace…, New project… · Reconnect workspace, Rename workspace…, Edit workspace settings… · Remove workspace…, Forget and revoke… |
-| Agent, shell, including under `No project` | Open, Rename agent or shell…, Move to project…, Scroll history · End agent or shell…, Resume agent or shell, Remove agent or shell |
-| Tab | Close, Close others, Keep open · Split right, Split down, Move panel to group · Copy path, Reveal in Files |
-| Source or Diff text | New file here, New agent here, New shell here |
-| Preview text | Toggle checkbox, Add comment here · New file here, New agent here, New shell here |
+| Agent, shell, including under `No project` | Copy · Open, Rename agent or shell…, Move to project…, Scroll history · End agent or shell…, Resume agent or shell, Remove agent or shell |
+| Tab | Close, Close others, Keep open · Split right, Split down, Move panel to group · Copy path, Reveal in Files (a file's tab) · Discard scratch… (a scratch's tab) |
+| Source text | Cut, Copy, Paste · New file here, New agent here, New shell here |
+| Diff text | Copy · New file here, New agent here, New shell here |
+| Preview text | Copy, Copy as Markdown · Toggle checkbox, Add comment here · New file here, New agent here, New shell here |
+| Scratch row | Open · Discard scratch… |
+| Find in files hit | Open, Open to the side · Copy path, Reveal in Files |
 | Empty panel area | New file here, New agent here, New shell here · Layout… |
 | Filter bar | Show all files, Show changes, Show hidden files · New file here, New folder |
 
-Each menu ends in More…. A tab's More… adds Switch layout…, Join, Maximize and Reset layout and its resource's commands, Rename among them (019 questions 03, 2, draft); a file's adds Copy to…, Duplicate, Copy relative path, Open in default app and Show in file manager. Cut, Copy, Paste and Copy as Markdown join the text and session menus with text selection in spec 020 (019 questions 03, 3, draft). New file here, New agent here and New shell here from a document, agent, shell or text act in that item's project and folder, and from an empty area in the active project's first folder; with no launch profile of the kind, New agent here or New shell here opens a dialog naming the settings file on the workspace's host and an example entry to copy.
+Each menu ends in More…. A tab's More… adds Switch layout…, Join, Maximize and Reset layout and its resource's commands, Rename among them (019 questions 03, 2, draft); a file's adds Copy to…, Duplicate, Copy relative path, Open in default app and Show in file manager. Cut, Copy, Paste and Copy as Markdown head the text and session menus (spec 020); with nothing selected they are greyed with `select text first`. New file here, New agent here and New shell here from a document, agent, shell or text act in that item's project and folder, and from an empty area in the active project's first folder; with no launch profile of the kind, New agent here or New shell here opens a dialog naming the settings file on the workspace's host and an example entry to copy.
 
 Right-click and keyboard Context actions open the same menu. Right-click captures a target without destroying editor selection; the menu explicitly identifies it. Never use a generic Delete label where Remove membership, Delete file, Close, or End have different consequences. Decision: defer general multi-selection in the Projects navigator; initial context commands target one resource. Allow explicit aggregate commands such as Close others and repository-scoped Git actions, with their scope clearly stated. They retain normal draft protection, process-lifetime rules, and per-target failure reporting. Future general batch actions must name counts and targets, expose only applicable operations, avoid silently skipping incompatible resources, and report partial failures.
 
@@ -294,7 +297,7 @@ Files and folders in the navigator, document tabs and Diff carry these actions. 
 | Show in file manager | Opens the host's file manager with the item selected |
 | New shell here / New agent here | `terminal.create` with a chosen shell or agent profile, the item's folder as working directory and the item's project as owner |
 
-Copies go to the system clipboard when the workspace is on this machine and otherwise through the terminal's OSC 52 clipboard sequence. When the terminal refuses OSC 52, as tmux does without `set-clipboard on`, Scry shows the text selected in a copy dialog instead.
+Where `scry tui` runs decides the route, not the workspace (020 questions 04, 1, draft). It has a clipboard of its own unless it runs over SSH (`SSH_CONNECTION` or `SSH_TTY` set) or the clipboard will not open (no display on Linux). A copy, from text, a terminal view or Copy path alike, goes to that clipboard, else through the terminal's OSC 52 clipboard sequence. When the terminal would drop OSC 52, as tmux does without `set-clipboard on`, GNU screen and the Linux console, Scry shows the text selected in a copy dialog instead. Paste reads Scry's own clipboard; without one it says to use the terminal's own paste, which arrives as a bracketed paste.
 
 Show in file manager is labeled Show in Finder on macOS, Show in Explorer on Windows and Show in file manager elsewhere; the palette matches all three plus reveal and folder. Scry sends both to the workspace's daemon as a [host open request](scryned-protocol-next.md#host-open), for a workspace on this machine too, and the daemon carries it out on its host with `open -R`, `explorer /select,` or the freedesktop `FileManager1.ShowItems` call, opening the parent folder when that call is unavailable; Open in default app uses `open`, `ShellExecute` or `xdg-open`.
 
@@ -320,12 +323,20 @@ These are proposed defaults for Scryne-owned widgets, subject to terminal compat
 | Save document | Ctrl+S | Prefix f s |
 | New scratch | Ctrl+N | Prefix f n |
 | Close (a tab; never ends a session) | Ctrl+W; a tab's `×` or a middle click | Prefix w c |
+| Save as… | — | Prefix f S |
+| Discard scratch… | — | Prefix f z |
 | Find in document | Ctrl+F | Prefix s f |
-| Project text search | — (terminals take Ctrl+Shift+F) | Prefix s p |
-| Copy/cut/paste | Ctrl+C / Ctrl+X / Ctrl+V | Edit group |
+| Replace in document | Ctrl+H, where delivered apart from Backspace | Prefix s r; the find bar's toggle |
+| Find in files | — (terminals take Ctrl+Shift+F) | Prefix s p |
+| Go to line | `:` in the palette; a click on the cursor's position | Prefix s l |
+| Set language… | a click on the language chip | Prefix e l |
+| Reveal in Files | — | Prefix f g |
+| Copy/cut/paste | Ctrl+C / Ctrl+X / Ctrl+V; in a terminal view Ctrl+C copies only a selection, Ctrl+Shift+C where delivered | Prefix e y / e t / e v |
+| Copy as Markdown | — | Prefix e m |
 | Undo/redo | Ctrl+Z / Ctrl+Y; Ctrl+Shift+Z alias | Edit group |
 | Select all | Ctrl+A | Edit group |
-| Extend selection | Shift+movement, where delivered | Edit group; mouse drag |
+| Extend selection | Shift+movement and Ctrl+Shift+Left/Right, where delivered | Mouse drag, double and triple click, Shift+click |
+| Indent / outdent | Tab / Shift+Tab with a selection over a line break | — |
 | Next/previous group | Optional F6 / Shift+F6 in Scry-owned views | Prefix Tab / Prefix Shift+Tab; Prefix arrow focuses directionally; Prefix w f chooses a target; Prefix w b returns to previous view |
 | Context actions | Shift+F10, where delivered | Prefix . |
 | Go to tab | — | Prefix w o |
@@ -359,10 +370,11 @@ Embedded-terminal encoding (`terminal.rs`) keeps sending children legacy bytes. 
 | Ctrl+Shift+P | command palette | Command palette alias | Ctrl+P, F1 or Ctrl+K / |
 | Ctrl+Shift+F | search | none; project search is Ctrl+K s p | — |
 | Shift+PageUp / PageDown | scroll page | terminal history scroll | wheel, which reaches the app, or the history view (below); Ghostty keeps these keys on the alternate screen too |
-| Shift+Home / End | scroll to top / bottom | proposed Shift+movement selection | mouse drag; Edit group |
-| Shift+arrows | adjust selection (only while a Ghostty selection exists) | proposed Shift+movement selection | reach the app when Ghostty has no selection |
+| Shift+Home / End | scroll to top / bottom | extend the selection | mouse drag, Shift+click |
+| Shift+arrows | adjust selection (only while a Ghostty selection exists) | extend the selection | reach the app when Ghostty has no selection |
+| Ctrl+Shift+C | copy | copy a terminal view's selection | Ctrl+C with a selection, or the menu's Copy |
 
-Ghostty also binds Ctrl+Shift+C/V/T/W/N/O/E/A/I/J/Q, Ctrl+Tab, Ctrl+PageUp/PageDown, Ctrl+Enter, Ctrl+Shift+Enter, Alt+1–9, Ctrl+, and Ctrl+=/−/0. Scry uses none of these today. Ctrl+Shift+Z is not a Ghostty binding, and Ghostty sends it distinctly (above). To select text with Ghostty's own selection while Scry has mouse capture, hold Shift.
+Ghostty also binds Ctrl+Shift+V/T/W/N/O/E/A/I/J/Q, Ctrl+Tab, Ctrl+PageUp/PageDown, Ctrl+Enter, Ctrl+Shift+Enter, Alt+1–9, Ctrl+, and Ctrl+=/−/0. Scry uses none of these. Ctrl+Shift+Z is not a Ghostty binding, and Ghostty sends it distinctly (above). To select text with Ghostty's own selection while Scry has mouse capture, hold Shift.
 
 Checked by hand on 2026-12-05 with `scripts/keyprobe.py`, with and without `--kitty` (Ghostty 1.3.0-dev on Linux, through remote desktop from a Mac, so function keys needed Fn). These reach the app: Shift+arrows, Ctrl+Shift+Z and Shift+Enter (distinct, as CSI u), right and left clicks, the wheel, F1, F6, Shift+F6, Shift+F10, Ctrl+K, Ctrl+], Ctrl+S and Ctrl+Q. The kitty keyboard query is answered. Without `--kitty`, Ctrl+Shift+Z still arrives as CSI u, not 0x1A. The keys that printed nothing are the ones Ghostty binds, so presumably Ghostty kept them; the remote desktop is not ruled out. To tell the two apart, add `keybind = <key>=unbind` and see whether the key then arrives.
 
@@ -374,14 +386,16 @@ Checked by hand on 2026-12-05 with `scripts/keyprobe.py`, with and without `--ki
 | Ctrl+Shift+F | Ghostty, WezTerm, Windows Terminal, GNOME Terminal, Konsole, Alacritty (find); kitty (move window) | none; project search is Ctrl+K s p |
 | Ctrl+Shift+Z | WezTerm (pane zoom); kitty, foot (previous prompt) | redo alias |
 | Shift+PageUp / PageDown | Ghostty, WezTerm, GNOME Terminal (not rebindable), foot; Alacritty on the normal screen only (`~Alt`) | terminal history scroll |
-| Shift+Home / End | Ghostty, GNOME Terminal; Alacritty on the normal screen only | proposed selection |
-| Shift+Left / Right | Konsole (previous / next tab); Ghostty (only while it has a selection) | proposed selection |
+| Shift+Home / End | Ghostty, GNOME Terminal; Alacritty on the normal screen only | extend the selection |
+| Shift+Left / Right | Konsole (previous / next tab); Ghostty (only while it has a selection) | extend the selection |
+| Ctrl+Shift+Left / Right | † not checked in any terminal yet | select by word |
+| Ctrl+Shift+C | Ghostty; GNOME Terminal, Konsole, kitty, foot, WezTerm, Windows Terminal, Alacritty (copy †) | copy a terminal view's selection; Ctrl+C with a selection is the dependable key |
 | Alt+1–9 | Ghostty, GNOME Terminal (go to tab) | none; embedded shells lose them |
 | Ctrl+Tab | Ghostty, WezTerm, Windows Terminal, kitty, Terminal.app | none; embedded programs lose it |
 | Alt+Enter | WezTerm, Windows Terminal (fullscreen) | none; embedded programs lose it |
 | Right-click | Ghostty (context menu, only when the app has not captured the mouse); Windows Terminal (copy or paste); kitty, foot, Alacritty (extend selection, when the app has not captured the mouse) | context actions |
 
-None of these terminals binds plain Ctrl+letter, F1, F6, Shift+F6, Shift+F10 or Ctrl+] by default. Windows Terminal binds plain Enter to copy, which presumably acts only while there is a selection. GNOME Terminal's F10 menu accelerator works only while its menubar is shown.
+None of these terminals binds plain Ctrl+letter, F1, F6, Shift+F6, Shift+F10 or Ctrl+] by default. Ctrl+H is a different case: in legacy encoding it is the Backspace byte, so it opens Replace only where the terminal sends it apart from Backspace (the kitty keyboard protocol); elsewhere it deletes a character, and Replace is Ctrl+K s r or the find bar's toggle. Windows Terminal binds plain Enter to copy, which presumably acts only while there is a selection. GNOME Terminal's F10 menu accelerator works only while its menubar is shown.
 
 To override mouse capture, hold Shift in Ghostty, kitty, foot, Alacritty, WezTerm, GNOME Terminal and Konsole. Ghostty sets this with `mouse-shift-capture` and WezTerm with `bypass_mouse_reporting_modifiers`.
 
@@ -428,7 +442,7 @@ The daemon owns one canonical terminal size. Other clients anchor that screen at
 
 Mouse support includes caret placement, drag selection, double-click word selection, wheel scrolling under the pointer, tab selection, split resizing, panel movement, and context menus. Scrolling does not change keyboard focus. Every drag has a keyboard equivalent with a destination chooser.
 
-A nested terminal may request mouse events. Its content forwards those events while Scryne chrome retains its own hit targets. Selecting output needs no separate mode: while a child has the mouse, drags go to it, and the history view, which the child never sees, selects with the mouse and with Shift+movement. Provide a menu button in terminal chrome; do not rely on right-click always being available inside a child application. Terminal-emulator interception may also prevent right-click delivery.
+Programs in a terminal view never get the mouse, even when they request mouse events (spec 020). Selecting output needs no separate mode: a drag selects on the live screen and in the history view alike, double and triple click select a word and a line, Shift+click extends, and Shift with the arrows, Home and End extends an existing selection; release copies nothing. Ctrl+C with a selection copies and clears it, and without one reaches the program; Ctrl+Shift+C copies where the terminal delivers it apart from Ctrl+C. The session's context menu starts with Copy. Do not rely on right-click always being available: terminal-emulator interception may prevent its delivery, and Ctrl+K . opens the same menu.
 
 Separate internal clipboard, system clipboard availability, and terminal-emulator paste. Support bracketed paste and treat pasted text as text rather than shortcut sequences. Test multiline and large pastes.
 
@@ -498,13 +512,15 @@ source or break its source-offset mapping.
 
 New scratch opens immediately without a path, filename, or daemon request. It receives a stable client-local identity, optional project association, language mode, and recoverable content.
 
-Scratch documents support Source/Preview, search, rename, Keep open, Show across projects, Save as, and Export copy. The normal flow is New scratch → edits → optionally Save as a new file; scratches need never become files. Save as picks the location in Scry's own location browser, the one Move to… and Copy to… use: workspace, then project, then a folder in that project's Files tree, then the name. Creating a new file uses create-if-absent and needs no replacement prompt. Export copy writes a copy while retaining the scratch.
+Scratch documents support Source/Preview, search, rename, Keep open, Show across projects, Save as, and Export copy. Spec 020 shipped New scratch, the Scratch group, search, Save as and Discard scratch…; Rename, Export copy, Trash and Restore for scratches, and the unassigned collection, are later. The normal flow is New scratch → edits → optionally Save as a new file; scratches need never become files. Save as picks the location in Scry's own location browser, the one Move to… and Copy to… use: workspace, then project, then a folder in that project's Files tree, then the name. Creating a new file uses create-if-absent and needs no replacement prompt. Export copy writes a copy while retaining the scratch.
 
 Decision: Save as follows normal save-generation handling. Preserve scratch recovery and the pending operation until the server confirms the outcome. Continued typing is allowed. Confirmed success associates the document with the authoritative file while preserving view and undo continuity: enter Following file only if the submitted generation is still current; otherwise use submitted bytes as the saved base and retain newer edits in Editing draft. Failed saves retain the scratch; unknown outcomes retain the operation record and must be reconciled before retrying. Persist the identity/recovery transition atomically so a crash cannot lose content between scratch and file identities.
 
 Destination collisions are an exceptional Save as path, not an extra step for new files. For an existing destination not already open in this client, require explicit replacement confirmation and a revision-checked save; intervening external changes conflict rather than being overwritten. If the destination is already open, offer Choose another path, Show existing document, or Cancel. Resolve and close that document through its normal Save/Discard/Cancel flow before replacing it, even if it currently has no edits. Never silently combine independent drafts or undo histories, or create two document buffers for the same file. Recheck local destination ownership before dispatching the save and coordinate in-flight destination identity so opening the same path during Save as cannot introduce a second buffer. If a file appears after selecting a new path, report a collision rather than automatically replacing it.
 
 Decision: new scratches default to the active project but remain stored on the originating client until Save as. An unassigned scratch collection is also available. Project removal preserves associated scratches as unassigned documents. Offline scratches remain usable; they do not automatically synchronize to other clients.
+
+What 020 shipped: New scratch (Ctrl+N, Prefix f n) opens `Scratch-N` in the active project at once, in italic, with its record in the recovery store from creation. A Scratch group under the project lists each scratch by name and first line; selecting one and pressing Enter reopens it, and Find file matches scratch names. Closing a scratch's tab hides it without asking, and it stays hidden across restarts; quitting never asks about scratches. Discard scratch…, in the Scratch row's and the tab's menus and the palette, asks once, naming the scratch and its line count, then deletes it for good. Save as… on a scratch or a file opens the location browser; a scratch saved becomes the file and leaves the group, and a file's tab, with its text and undo, becomes the new file's while the original keeps its text on its host (020 questions 04, 2, draft). An existing destination offers Replace, Another name… or Cancel; a destination already open with a draft is refused rather than resolved in the dialog.
 
 Decision: retain scratches indefinitely with automatic durable checkpointing and no age-based cleanup. Closing a tab preserves its searchable scratch. Delete scratch moves it to recoverable Trash; Restore reverses deletion. Trash has no automatic expiration. Empty trash is an explicit permanent-deletion action. Client restart or crash recovers the last successful checkpoint. Show storage usage and warn before configured limits; never silently evict scratches or Trash to make room. If checkpointing fails, show Not persisted and offer export rather than implying durability.
 

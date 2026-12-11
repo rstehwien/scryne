@@ -75,7 +75,12 @@ it), then `generate-plan` and `implement-spec`.
    Find in files and Reveal in Files; indentation; New file, scratches
    (Ctrl+N, the Scratch group, Discard) and Save as through the location
    browser. Questions 01, [02](specs/020-editing-questions-02.md) and
-   [03](specs/020-editing-questions-03.md) are folded; nothing is open.
+   [03](specs/020-editing-questions-03.md) are folded;
+   [questions 04](specs/020-editing-questions-04.md) (the clipboard route,
+   Save as on a file with a draft, one Find in files tab per project) are
+   open, their recommendations the working draft. Phases 01–11 are done
+   (Scenario 15 of the [walkthrough](docs/tui-walkthrough.md)); Phase 12
+   takes the walkthrough's findings.
 8. [ ] [021 protocol 0.3](specs/021-protocol-next-spec.md)
    ([questions](specs/021-protocol-next-questions-01.md)): exact version,
    detected launch profiles, the Git program, `host.open`, resize admission,
@@ -286,7 +291,6 @@ neither scheduled nor approved.
   skipped and why (Fresh).
 - [ ] Candidate: Enter continues Markdown bullets, numbers and checkboxes in
   Source (Fresh).
-- [ ] Candidate: double-click selects a word, triple-click a line (micro).
 - [ ] Define derived asset context (schema, extracted text, media metadata/time
   ranges) separately from rendering; label extraction and unavailable content.
 - [ ] Candidate previews: standalone Mermaid, fonts, notebooks, SQLite, 3D and

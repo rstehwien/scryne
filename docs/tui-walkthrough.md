@@ -11,8 +11,11 @@ Scenarios 11 and 12 spec 017's themes and chrome
 ([spec](../specs/017-visual-design-spec.md), [plan](../specs/017-visual-design-plan.md)),
 Scenario 13 spec 018's navigator
 ([spec](../specs/018-navigator-spec.md), [plan](../specs/018-navigator-plan.md)),
-and Scenario 14 spec 019's context menus, Layout button and tabs
-([spec](../specs/019-arrangement-spec.md), [plan](../specs/019-arrangement-plan.md)).
+Scenario 14 spec 019's context menus, Layout button and tabs
+([spec](../specs/019-arrangement-spec.md), [plan](../specs/019-arrangement-plan.md)),
+and Scenario 15 spec 020's editing: selection, the clipboard, find, Find in
+files and scratches
+([spec](../specs/020-editing-spec.md), [plan](../specs/020-editing-plan.md)).
 Terms follow [the TUI design](tui-design.md).
 
 Every scenario starts from `--reset`, so it begins with known fixtures. A part
@@ -55,7 +58,9 @@ typing goes (`Input → …`). Palettes and menus show what a command will act o
 (`Target: …`, or a context menu's title).
 
 A focused terminal receives every key except Ctrl+K, including Ctrl+Q, Ctrl+C
-and F1. With a terminal focused, use Ctrl+K or the mouse.
+and F1. The one exception is a selection in its view: then Ctrl+C copies it
+and the program gets nothing (Scenario 15.3). With a terminal focused, use
+Ctrl+K or the mouse.
 
 ## Launch the sandbox
 
@@ -394,9 +399,12 @@ Spec area: Terminals and file actions 1–4.
 **Expected:**
 - Step 2: older rows load from the daemon as you scroll, and typing returns to
   the live screen. Wheel-up, Shift+PageUp and Scroll history put the view in
-  its history view, whose status line reads `History view` with how far back
-  it is. There PageUp, PageDown and the arrows scroll instead of reaching the
-  shell. Esc returns to the live screen and sends nothing. A typed key returns
+  its history view, whose footer reads `History view` with how far back
+  it is (`History view −9`). There a cursor, one cell on the `cursor` role,
+  starts on the bottom line shown, at its first column. The arrows, PageUp,
+  PageDown, Ctrl+Home and Ctrl+End move it, and the view scrolls to keep it
+  shown, instead of reaching the shell; Shift with them selects (Scenario
+  15.3). Esc returns to the live screen and sends nothing. A typed key returns
   too and reaches the shell. Wheel-down past the end also returns. Use the
   history view where the terminal keeps Shift+PageUp for itself (Ghostty,
   GNOME Terminal, foot, WezTerm). Another terminal view keeps following its
@@ -457,8 +465,13 @@ Spec area: Terminals and file actions 1–4.
   at, the status line says why, `beta is not on this machine; opening on
   its host needs the daemon's host open request, which the next protocol
   adds`, cut with `…` where the window is narrower. Copy path still works.
-- Step 5: Copy uses OSC 52, or opens a copy dialog whose text you can select
-  with the terminal's own mouse. Scry releases mouse capture while it is open.
+- Step 5: with no clipboard of its own (over SSH, or with no display), Scry
+  copies through the terminal: `Copied the path through the terminal (OSC
+  52)`. Where the terminal would drop OSC 52 (tmux without `set-clipboard
+  on`, GNU screen, the Linux console), a copy dialog opens instead, with the
+  reason (`No clipboard took the copy: GNU screen does not pass OSC 52
+  copies on.`) and the text to select with the terminal's own mouse; Scry
+  releases mouse capture while it is open.
 
 ## 5. Documents and visual rendering
 
@@ -560,13 +573,14 @@ Spec area: Editing and saving 1–3.
 
 1. `scripts/tui-sandbox.sh --reset`. Expand `atlas` and open `README.md`
    from its Files.
-2. In Preview, select the task `Open this file in Preview` (↑↓ or click) and
-   press Space (or Edit › Toggle checkbox, Ctrl+K e x). Then right-click the
-   task `Toggle this checkbox from Preview` › Toggle checkbox.
-3. Select the paragraph under `# Atlas` and press Enter (or Edit › Add comment
-   here, Ctrl+K e c). Press Tab to cycle the label (Note, Question, Decision,
-   Reply), type a line, and press Esc.
-4. Select the `Question` quote and press Enter (Edit › Reply to comment,
+2. In Preview, put the cursor in the task `Open this file in Preview` (click
+   it, or move there with ↑↓) and press Space (or Edit › Toggle checkbox,
+   Ctrl+K e x). Then right-click the task `Toggle this checkbox from
+   Preview` › Toggle checkbox.
+3. Click in the paragraph under `# Atlas` and press Enter (or Edit › Add
+   comment here, Ctrl+K e c). Press Tab to cycle the label (Note, Question,
+   Decision, Reply), type a line, and press Esc.
+4. Click in the `Question` quote and press Enter (Edit › Reply to comment,
    Ctrl+K e a). Type a reply.
 5. Switch to Source (Ctrl+K e s) and type a few characters. Undo (Ctrl+Z, or
    Edit › Undo) back through every change, from Source and from Preview. Redo
@@ -577,8 +591,11 @@ Spec area: Editing and saving 1–3.
 6. Save (Ctrl+S, or Files › Save).
 
 **Expected:**
-- Right-click selects the task under the pointer, so Toggle checkbox (and Add
-  comment and Reply) act on it, whatever was selected before.
+- Preview has a cursor, one cell on the `cursor` role, that ↑↓ and a click
+  move through the text shown; Space, Enter and their commands act on the
+  block it is in. Right-click moves the cursor to the block under the
+  pointer, so Toggle checkbox (and Add comment and Reply) act on it,
+  wherever the cursor was before.
 - Each change shows in both Source and Preview. The header changes to
   `Editing draft`, and a Temporary tab becomes Kept.
 - Comments and replies are typed straight into the text as quotes, from the
@@ -662,8 +679,8 @@ draft-a-spec-then-hand-it-to-an-agent flow, with no outside editor.
 7. Focus the `docs/spec.md` tab and Close (Ctrl+W). Run New file here
    from `FILES` under `atlas` again with `docs/spec.md`, type a different
    line, and Save.
-8. Files › Review changes (Ctrl+K f v), then Esc. Close (Ctrl+W) and
-   choose Discard and close. In a shell in `atlas`, run `cat docs/spec.md`.
+8. Press Esc (Cancel). Close (Ctrl+W) and choose Discard and close. In a
+   shell in `atlas`, run `cat docs/spec.md`.
 
 **Expected:**
 - Step 2: the folder's entries show folders first and then files, with
@@ -685,33 +702,32 @@ draft-a-spec-then-hand-it-to-an-agent flow, with no outside editor.
 - Step 6: the agent starts in the `atlas` project (its row shows under
   `atlas`), in the `docs` folder. The shell's `pwd` ends in `atlas/docs`, and `ls` lists
   `spec.md` beside `design.md`: the spec is there for an agent to read.
-- Step 7: the draft opens with a notice that `docs/spec.md` already exists and
-  that saving conflicts. Save says it already exists, nothing was written and
-  the draft is kept. The document stays in `Editing draft`.
-- Step 8: Review shows `Base · none: a new file`, your draft and the file on
-  disk. `cat` shows the text from step 5, unchanged.
+- Step 7: the draft opens with a notice that `docs/spec.md` already exists: Save
+  writes nothing and offers Replace or another name. Save opens **Name in
+  use** with `[ Replace ]  [ Another name… ]  [ Cancel ]` (Scenario 15.8
+  follows both).
+- Step 8: Cancel keeps the draft in `Editing draft`. `cat` shows the text
+  from step 5, unchanged.
 
 ## 7. Scripted scenarios
 
 Spec area: Editing and saving 4. **Scripted: these are not live.** The
 protocol and prototype do not do these yet, so each is a labeled walk-through
-that writes nothing.
+that writes nothing. (Save as and scratches are live since spec 020:
+Scenarios 15.7 and 15.8.)
 
 1. `scripts/tui-sandbox.sh --reset`.
 2. Open Help › Scripted scenarios (Ctrl+K ? s, or type `scripted` in the
    palette). Run each:
-   - Save as: a scratch to a new file
    - Restore defaults with an affected draft
    - Restore defaults when the backup fails
 3. Follow every branch, including Cancel and Esc.
-4. Try Files › New scratch (Ctrl+N).
 
 **Expected:**
 - Each dialog is titled `Scripted scenario · …` and starts with `Scripted: this
   protocol and prototype do not do this yet. Nothing here writes a file.`
 - Each path ends by saying nothing was written. `git status` in
   `work/alpha/atlas` and the files in `client/` are unchanged.
-- New scratch is unavailable and points to the scripted scenarios.
 
 ## 8. Connection loss and reconnect
 
@@ -1262,7 +1278,8 @@ rows for 12.2 and 12.3; any size does elsewhere.
 2. `scripts/tui-sandbox.sh -- --glyphs unicode`, about 172 columns wide.
    Activate `atlas`. Find file (Ctrl+P, Backspace) `routes.rs`, open it, and
    press ↓ twice.
-3. Point at `Preview`, then at `Diff`.
+3. Point at `Preview`, then at `Diff`, then at the language chip `Rust` and
+   the position `3:1`.
 4. Open `crlf.txt` with Find file (`crlf`). Drag the divider between
    Documents and Agents about 20 cells to the right.
 5. Narrow the window step by step to about 100 columns.
@@ -1274,7 +1291,9 @@ rows for 12.2 and 12.3; any size does elsewhere.
   a gutter; the cursor's line has its own shade in the RGB themes, and its
   number is brighter.
 - Step 3: `Preview` is greyed; pointed at, the status line gives the reason
-  (`Preview: …`). `Diff` lights and says `Click: show Diff`.
+  (`Preview: …`). `Diff` lights and says `Click: show Diff`. The chip and the
+  position are buttons too: `Click: Set language…, to highlight it as
+  another syntax` and `Click: Go to line…` (Scenario 15.5 clicks them).
 - Step 4: at first the row's right end shows only `Plain Text`: what does
   not fit goes, the cursor's position first. Once Documents is wider it
   reads `Plain Text   UTF-8 · CRLF   1:1`: the encoding and line ending show
@@ -1427,7 +1446,9 @@ fit.
   files), `▸ ◇ notes` (a folder with no repository, so no branch), and
   `▸ ◇ beacon  main ↑1  ± 3`.
 - Step 2: `atlas` shows `▾`. It has no agents or shells yet, so it offers
-  `+ New agent here` and `+ New shell here`. Then `FILES` with a `+` at its
+  `+ New agent here` and `+ New shell here`. (A project with scratches has a
+  `SCRATCH` group next, Scenario 15.7; the sandbox starts with none.) Then
+  `FILES` with a `+` at its
   right, the filter bar `All │ Changed   ⌕ filter`, atlas's folder's
   entries (Scenario 13.2) and `+ Add folder…` last.
 - Step 3: the picker lists `Fixture agent` and, last, `Add an agent`,
@@ -1756,10 +1777,11 @@ the status line, and right-click.
 - Step 5: the right-click focuses Documents first: its edges turn heavy and
   the menu acts on the README, its title naming the file under its project
   (`alpha › atlas › README.md`), so the menu is as narrow as its rows. Preview text
-  offers Toggle checkbox and Add comment here, then New file here, New
-  agent here and New shell here; Source and Diff text offer the last three.
-  Cut, Copy, Paste and Copy as Markdown wait for text selection (spec
-  020).
+  offers Copy and Copy as Markdown, then Toggle checkbox and Add comment
+  here, then New file here, New agent here and New shell here. Source text
+  offers Cut, Copy and Paste, and Diff text Copy, each before the same last
+  three. With nothing selected, Copy, Cut and Copy as Markdown are greyed:
+  pointed at, they say `select text first` (Scenario 15.1 selects).
 - Step 6: titled `alpha › atlas › README.md`, as in step 5: Close, Close
   others and Keep open; Split right, Split down and
   Move panel to group; Copy path and Reveal in Files. Its More… adds Switch
@@ -1950,6 +1972,405 @@ the status line, and right-click.
 - Step 5: Ctrl+Q would reach the agent, which takes every key but Ctrl+K;
   the Files menu's Quit (Ctrl+K f q) quits the TUI, and the script prints
   `stopped alpha` and `stopped beta`.
+
+## 15. Editing: selection, clipboard, find, Find in files and scratches
+
+Spec area: 020 Selection 1–9, Clipboard 1–5, Find and replace 1–4,
+Indentation 1–2, Go to line and language 1–4, Find in files 1–6, New file
+and scratches 1–6; Acceptance 1–4
+([spec](../specs/020-editing-spec.md), [plan](../specs/020-editing-plan.md)).
+
+Each scenario starts past the Glyph check with `-- --glyphs unicode`, in a
+window about 172 columns by 48 rows unless a step says otherwise.
+
+**Where copies go.** When `scry tui` runs on the machine whose display it
+uses, a copy goes to that machine's clipboard and Paste (Ctrl+V) reads it.
+Over SSH (`SSH_CONNECTION` or `SSH_TTY` set), or with no display, Scry has no
+clipboard of its own: a copy goes through the terminal (OSC 52), which most
+terminals put on your desktop's clipboard, and Paste says to use the
+terminal's own paste (Ctrl+Shift+V, or Cmd+V on macOS), which arrives as one
+bracketed paste. Where the terminal would drop OSC 52 (tmux without
+`set-clipboard on`, GNU screen, the Linux console), a copy opens the copy
+dialog of Scenario 4.4 instead. The steps below say what each route shows. To check a copy,
+paste it into a shell with the terminal's own paste.
+
+**Keys with Shift.** Shift with the arrows, Home, End, PageUp and PageDown,
+and Ctrl+Shift with ← and →, select. Some terminals keep one of them for
+themselves (Ghostty keeps Shift+Home and End, Konsole Shift+← and →); the
+mouse selects everywhere. Many terminals also keep Shift+click for their own
+selection.
+
+### 15.1 Selecting and copying in Source
+
+1. `scripts/tui-sandbox.sh --reset -- --glyphs unicode`.
+2. Select `atlas` and activate it (Ctrl+K p a). Find file (Ctrl+P, then
+   Backspace), type `tasks.py`, and press Enter.
+3. Press ↓ twice. Press Shift+End, then Shift+↓. Copy (Ctrl+C).
+4. Paste (Ctrl+V).
+5. Copy `import os` from this page and paste it with the terminal's own
+   paste. Then Undo (Ctrl+Z).
+6. Double-click `pathlib` on line 5. Triple-click the same line. Then click
+   `re` on line 3, and Shift+click `Path` on line 5.
+7. Cut (Ctrl+X), then Undo (Ctrl+Z).
+8. Select all (Ctrl+A), then press ←. Press Ctrl+→ three times, then
+   Ctrl+Shift+→ twice.
+9. Type ` items in` (with its leading space). Press Shift+← three times,
+   then Backspace. Undo (Ctrl+Z) twice.
+10. Right-click the selection.
+
+**Expected:**
+- Step 2: `tasks.py` opens in Source, its lines numbered in a gutter, the
+  cursor at `1:1` at the right of the presentation row.
+- Step 3: `import re` and the start of line 4, `import sy`, are on the
+  selection's background, and the row reads `4:10`. Copy says `Copied the
+  selection through the terminal (OSC 52)` over SSH, or that it copied to
+  the clipboard.
+- Step 4: over SSH, `Paste: use the terminal's own paste (Ctrl+Shift+V or
+  Cmd+V); over SSH scry tui has no clipboard of its own`, and nothing
+  changes. Locally, the clipboard's text, the selection itself, replaces the
+  selection.
+- Step 5: the paste replaces the selection: line 3 reads `import oss`, the
+  header `Editing draft`, and the tab is Kept with `●`. Undo brings back both
+  lines.
+- Step 6: the double-click selects `pathlib`, the triple-click the whole
+  line. Shift+click selects from `re` on line 3 up to `Path`.
+- Step 7: Cut says it copied, as Copy does, and takes the selection out:
+  line 3 reads `import Path`. One Undo puts it all back.
+- Step 8: Select all selects the whole file; ←, with a selection, goes to
+  its start, `1:1`. Ctrl+→ stops at the end of each word or run of
+  punctuation: `1:4` after `"""`, then after `Count`, then after `the`
+  (`1:13`). Ctrl+Shift+→ twice selects ` tasks in`.
+- Step 9: typing replaces the selection: `"""Count the items in a
+  Markdown file`. Shift+← three times selects ` in`, and Backspace removes
+  it. The first Undo brings back ` in`, the second ` tasks in`, selected
+  again.
+- Step 10: the right-click keeps the selection and opens the Source text
+  menu, titled `alpha › atlas › tools/tasks.py`: Cut, Copy and Paste with
+  their keys (`Ctrl+K e t · Ctrl+X`), then New file here, New agent here and
+  New shell here, and More….
+
+### 15.2 Preview and Diff: a cursor through the text shown
+
+1. `scripts/tui-sandbox.sh --reset -- --glyphs unicode`.
+2. Expand `atlas` and open `README.md` from its Files (select it and press
+   Enter).
+3. In Preview, drag from `fixture` to the end of `repository` in the first
+   paragraph. Copy (Ctrl+C). Then right-click the selection › Copy as
+   Markdown.
+4. Cut (Ctrl+X), then Paste (Ctrl+V).
+5. Press PageDown. Click `Toggle this checkbox from Preview` in the Tasks
+   list and press Space. Undo (Ctrl+Z). Press Shift+↓ twice, then Copy.
+6. Find file (Ctrl+P, Backspace) `design.md`, and open it. Press PageDown
+   twice, to the Routes table. Drag from `local` in its first row to
+   `daemon` in its second, then Copy.
+7. Click the `README.md` tab. Git › Diff (Ctrl+K g d), then Ctrl+End.
+   Triple-click `+An unstaged line.`, Copy, and right-click it.
+
+**Expected:**
+- Step 3: the drag selects `fixture repository` on the selection's
+  background, between the cells pressed and released; Preview's cursor, a
+  cell on the `cursor` role, ends there. Copy says `Copied the selection
+  through the terminal (OSC 52)` (or to the clipboard); the copy is the
+  rendered text, without Markdown markers. The menu, titled `alpha › atlas ›
+  README.md`, starts with Copy and Copy as Markdown, then Toggle checkbox and
+  Add comment here; Copy as Markdown says `Copied the selection as Markdown`
+  and copies the whole source line behind the selection.
+- Step 4: neither changes the text: `Cut: Preview and Diff are not edited
+  as text; use Source`, and the same for Paste.
+- Step 5: the click puts the cursor in that task, and Space toggles the
+  checkbox at the cursor: it reads `[x]` and the header `Editing draft`.
+  Undo clears it again; the document stays in Editing draft. Shift+↓
+  twice selects from the cursor down into the Question quote below, as
+  Source does.
+- Step 6: in a table a selection runs cell by cell in reading order: the
+  whole of `local`'s row from it on, then `wss` and the whole `Reaches` cell
+  of its row. The copy holds the cells separated by tabs, a row on each
+  line.
+- Step 7: Diff's cursor goes to the patch's last line. The triple-click
+  selects the line; Copy copies it as shown, `+` included. Diff's menu
+  starts with Copy alone, then New file here, New agent here and New shell
+  here.
+
+### 15.3 A terminal view: select, copy, and the history view's cursor
+
+1. `scripts/tui-sandbox.sh --reset -- --glyphs unicode`.
+2. Select `atlas` and New shell here (Ctrl+K a t). Run `seq 1 30`.
+3. Drag from `17` down to `19`, and look at the shell's footer. Copy
+   (Ctrl+C), then press Ctrl+C again.
+4. Drag across `25`, then press Shift+→ twice. Press Esc.
+5. Run `printf '\033[?1000h'; cat -v`, which asks for the mouse. Click in
+   the shell, drag across `27`, and press Ctrl+C. Type `hello` and Enter,
+   then press Ctrl+C. Run `printf '\033[?1000l'`.
+6. Scroll history (Ctrl+K a h). Press ↑ three times, then Shift+↑ twice.
+   Right-click the selection › Copy.
+7. Scroll history again, press ↑, then Shift+↑. Press Esc, then Esc again.
+
+**Expected:**
+- Step 3: the drag selects from `17` to `19` on the selection's background,
+  up to the cell under the pointer, not including it; releasing the mouse
+  copies nothing. The footer adds `selected: Ctrl+C copies`. Ctrl+C copies
+  and clears the selection (`Copied the selection through the terminal (OSC
+  52)`, or to the clipboard), and the shell gets nothing. The second Ctrl+C,
+  with nothing selected, reaches the shell: `^C` and a new prompt.
+- Step 4: Shift+→ grows the selection by a cell each time, and nothing
+  reaches the shell; Esc goes to the shell and ends the selection.
+- Step 5: the shell's program asked for the mouse, but the click and the
+  drag never reach it (`cat -v` shows nothing for them), and the drag
+  selects as before. Ctrl+C copies and `cat` keeps running: `hello` comes
+  back. The last Ctrl+C, with nothing selected, ends `cat`.
+- Step 6: the footer reads `History view at the end: ↑↓←→ PgUp/PgDn
+  Home/End Ctrl+Home/End move, Shift selects, Esc or typing goes live`, cut
+  at the view's width. A cursor, one cell on the `cursor` role, starts on the
+  bottom line shown, at its first column, and ↑ moves it up. Shift+↑ selects
+  from it up two lines. The shell's menu starts with Copy, which copies and
+  clears the selection; with nothing selected it is greyed, and pointed at
+  says why.
+- Step 7: the first Esc clears the selection and stays in the history view;
+  the second returns to the live screen and sends nothing to the shell.
+
+### 15.4 Find and replace in a document
+
+1. `scripts/tui-sandbox.sh --reset -- --glyphs unicode`.
+2. Select `atlas` and activate it (Ctrl+K p a). Find file (Ctrl+P,
+   Backspace) `tasks.py`, and open it.
+3. Find in document (Ctrl+F) and type `found`. Press Enter twice, then
+   Shift+Enter. Press Esc.
+4. Ctrl+F again. Press Backspace five times and type `task`. Click `Aa` (or
+   press Alt+C).
+5. Click `.*` (Alt+R). Type `s?\(`, then `(`. Press Backspace.
+6. Press Backspace eight times, Alt+R and Alt+C, and type `found`. Replace
+   in document (Ctrl+K s r, Ctrl+H where the terminal sends it apart from
+   Backspace, or the `▸` at the bar's left). Type `items` and press Enter.
+   Then Replace all (Alt+A, or click it). Undo (Ctrl+Z).
+7. Press Esc. Open `README.md` with Find file. Ctrl+F, type `fixture`, and
+   press Enter. Click the `▸` at the bar's left.
+
+**Expected:**
+- Step 3: a find bar opens at the top of the document: `▸ Find`, the
+  query, `Aa`, `.*`, the count, `‹ ›` and `×`, and the status line says
+  `find bar: Enter next · Shift+Enter previous · Tab next field · Esc
+  closes`. Matches highlight as you type, the current one selected: `1 of
+  7`. Enter moves to `2 of 7` and `3 of 7`, Shift+Enter back to `2 of 7`,
+  scrolling to each. Esc closes the bar and leaves the cursor on that match,
+  `16:18`.
+- Step 4: the bar opens with the selection, `found`, as its query. `task`
+  finds 6 ignoring case; with `Aa` on, 4.
+- Step 5: `tasks?\(` is an expression: `2 of 2`. With `(` added it is
+  invalid: the count gives way to `Invalid: unclosed group`, and nothing is
+  highlighted. Backspace makes it valid again.
+- Step 6: a `Replace` row opens under the query, with `[ Replace ]` and `[
+  Replace all ]`, and `▸` turns to `▾`. Enter in the replacement replaces
+  the current match, on line 16, and moves to the next: `2 of 6`. Replace
+  all says `Replaced 6 matches`. One Undo puts all six back; line 16 keeps
+  `items`.
+- Step 7: in Preview the bar finds the rendered text: `1 of 2`, and Enter
+  scrolls to the code block holding the second. `▸` is greyed; clicked, it
+  says `Replace: Preview and Diff are not edited as text; Replace works in
+  Source`.
+
+### 15.5 Indentation, Go to line, Set language and line numbers
+
+1. `scripts/tui-sandbox.sh --reset -- --glyphs unicode`.
+2. Select `atlas` and activate it (Ctrl+K p a). Find file (Ctrl+P,
+   Backspace) `tasks.py`, and open it.
+3. Press Ctrl+P and type `:21`, then Enter. Again with `:21:5`.
+4. Press End, then Enter, and type `pass`.
+5. Press Shift+↑ twice, then Tab. Press Shift+Tab twice. Undo (Ctrl+Z)
+   three times.
+6. Point at the cursor's position at the right of the presentation row
+   (`20:9`), and click it. Type `5` and press Enter.
+7. Point at the language chip, `Python`, and click it. Type `rust` and press
+   Enter.
+8. Quit (Ctrl+K f q). Run `scripts/tui-sandbox.sh -- --glyphs unicode` (no
+   reset). Find file (Ctrl+P, Backspace), and look at the list. Press Esc,
+   then Set language… (Ctrl+K e l). Type `auto` and press Enter.
+9. Quit, turn line numbers off, and start again:
+   ```
+   printf '[documents]\nline-numbers = false\n' >> app/target/tui-sandbox/client/tui.toml
+   scripts/tui-sandbox.sh -- --glyphs unicode
+   ```
+
+**Expected:**
+- Step 3: typed after the palette's `>`, `:` turns it into **Go to line**,
+  `Lines of tasks.py · 1 to 32`, with one row, `Line 21`. Enter moves the
+  cursor there, `21:1`, then `21:5`.
+- Step 4: the new line 22 starts with the four spaces of line 21, so `pass`
+  lines up under `path`.
+- Step 5: the selection runs over two line breaks, so Tab indents lines 20
+  to 22 by four spaces, the file's own step; each Shift+Tab takes a level
+  off each line, and `def main` at the margin stays there. Each is one undo
+  step: the three Undos go back through them to the lines step 4 left, with
+  the cursor at `20:9`.
+- Step 6: pointed at, the position says `Click: Go to line…`; the click opens
+  Go to line with `:` typed and `Type a line number, or line:column`. `5`
+  goes to `5:1`.
+- Step 7: pointed at, the chip says `Click: Set language…, to highlight it
+  as another syntax`. The list starts with `Auto detect  Python, by its name
+  · current`, then every syntax Scry knows. Choosing Rust highlights the file
+  as Rust, says `tasks.py is highlighted as Rust`, and the chip reads
+  `Rust`.
+- Step 8: quitting with a draft asks nothing: the draft is kept and comes
+  back as `Editing draft · restored from the last run`. With an empty query,
+  Find file lists `tools/tasks.py  file · recent` first, before atlas's
+  changed files. Set language… shows `Rust  current`: the choice was kept.
+  Auto detect says `tasks.py is highlighted by its name again`.
+- Step 9: Source has no gutter; the text starts at the view's left edge.
+
+### 15.6 Find in files and Reveal in Files
+
+1. Set up a second folder for atlas and a file of many matching lines:
+   ```
+   scripts/tui-sandbox.sh --reset --no-tui
+   mkdir -p app/target/tui-sandbox/work/alpha/extra; printf 'Kept apart, never stale.\n' > app/target/tui-sandbox/work/alpha/extra/apart.md
+   seq 1 1200 | sed 's/^/needle /' > app/target/tui-sandbox/work/alpha/atlas/many.txt
+   scripts/tui-sandbox.sh -- --glyphs unicode
+   ```
+2. Select `atlas` and expand it (→). Select `+ Add folder…` and press
+   Enter. Type the absolute path of `app/target/tui-sandbox/work/alpha/extra`
+   (Tab completes each folder) and press Enter.
+3. Select `atlas` and activate it (Ctrl+K p a). Find in files (Ctrl+K s p,
+   or `find in files` in the palette): type `stale` and press Enter.
+4. Press ↓, then Enter.
+5. Click the `Find in files` tab, and Find in files again. Press Alt+W, then
+   Enter.
+6. Find in files again: press Backspace five times, type `needle`, and press
+   Enter.
+7. New shell here (Ctrl+K a t) and run `mkdir gen && seq 1 5000000 | split
+   -l 100 - gen/f`. Click the `Find in files` tab, Find in files again,
+   replace the query with `zzz-none`, press Enter and at once Esc.
+8. Click `⌕ filter` in atlas's Files and type `tasks`. Run Find in files for
+   `stale` again. Right-click the hit on line 31 › Reveal in Files.
+9. Select `docs` in Files and press ← to collapse it. Right-click the
+   `design.md` tab › Reveal in Files.
+
+**Expected:**
+- Step 2: atlas now has two folders, so its Files lists `atlas` (with its
+  branch) and `extra` as rows, and the status line says `Added … to atlas`.
+- Step 3: the dialog reads `Project atlas's folders, in workspace alpha`,
+  with Find, Include and Exclude (globs separated by commas), `[ ] Aa Match
+  case  Alt+C`, `[ ] .* Regular expression  Alt+R` and `Scope  [x] Project
+  atlas  [ ] Workspace alpha  Alt+W`. Enter opens a `⌕ Find in files` tab
+  that fills in as hits arrive: `3 results in 2 files for “stale” in
+  atlas`, a header row per file with its folder and count (`docs/design.md
+  atlas  2`, `apart.md  extra  1`), then each hit as `line: text`, the match
+  on `search.match`, cut at the left when it is far along the line.
+- Step 4: Enter opens `design.md` at the hit, keeping the results tab: in
+  Preview, scrolled to the Routes table that holds line 31, the cursor at
+  the start of its `wss` row.
+- Step 5: from its tab the dialog opens with the same query and toggles.
+  Alt+W switches the scope to `[x] Workspace alpha`, and the tab's results
+  are replaced: `4 results in 3 files for “stale” in every folder of alpha`,
+  `ideas.md  notes` among them.
+- Step 6: the search stops at 1000 hits: `Stopped at the result limit: 1000
+  results in 1 file; refine the search to see the rest`, `many.txt  atlas
+  1000`.
+- Step 7 (timing-dependent; the search may finish first): Esc in the tab
+  stops the search: `Cancelled after 0 results in 0 files`. Finished first,
+  it reads `No results for “zzz-none” in every folder of alpha`.
+- Step 8: the filter shows only `tools/tasks.py`, so `design.md` is hidden.
+  The hit's menu, titled `alpha › atlas › docs/design.md`, lists Open, Open
+  to the side, Copy path and Reveal in Files. Reveal in Files clears the
+  name filter, expands `atlas` and `docs`, and selects `design.md` in the
+  navigator, scrolled into view and focused.
+- Step 9: the tab's menu has Reveal in Files too, which does the same from
+  the tab.
+
+### 15.7 Scratches, from New scratch to Save as
+
+1. `scripts/tui-sandbox.sh --reset -- --glyphs unicode`.
+2. Select `atlas` and activate it (Ctrl+K p a). New scratch (Ctrl+N). Type
+   `Meeting notes`, Enter, and `- ask about the release`.
+3. New scratch again (Ctrl+K f n), and type `Throwaway`.
+4. Click the `Scratch-1` tab and Close it (Ctrl+W). List
+   `app/target/tui-sandbox/client/recovery/records` from another terminal.
+5. Quit (Ctrl+K f q), and run `scripts/tui-sandbox.sh -- --glyphs unicode`
+   (no reset).
+6. Select `Scratch-1` in atlas's `SCRATCH` group and press Enter. Then Find
+   file (Ctrl+P, Backspace) and type `scratch`. Press Esc.
+7. Right-click `Scratch-2` in the group › Discard scratch…, and press `d`.
+8. Click the `Scratch-1` tab. Save as… (Ctrl+K f S, Save with Ctrl+S, or the
+   tab's More…). Press ← twice, select `beta` and press Enter, then Enter on
+   `beacon`, on its folder and on `✓ Save here`. Erase the name, type
+   `drafts/meeting.md`, and press Enter.
+9. In beacon's Files, right-click `drafts` › New shell here, and run `pwd;
+   cat meeting.md`.
+10. Quit and run `scripts/tui-sandbox.sh -- --glyphs unicode` again. Select
+    `atlas` and expand it.
+
+**Expected:**
+- Step 2: `Scratch-1` opens at once in Documents as a Kept tab, its name in
+  italic, with `Editing draft · no file yet`; nothing is written on the
+  host. The status line says `Scratch-1 in atlas: no file; kept until you
+  discard it, closed or not`. Under `atlas`, after its agents and shells
+  and before `FILES`, a `SCRATCH` group appears with a `+` at its right and
+  the row `Scratch-1  Meeting notes`: its name, then its first line, muted.
+- Step 3: `Scratch-2` opens beside it, and its row joins the group.
+- Step 4: the tab closes without asking; the group keeps both rows. Each
+  scratch has a record in the folder from the moment it opened.
+- Step 5: quitting asks nothing about the scratches. At launch `Scratch-2`
+  opens again with `restored from the last run`; `Scratch-1`, closed,
+  stays hidden and is still listed in the group.
+- Step 6: Enter reopens `Scratch-1` with its two lines. Find file lists
+  `Scratch-1  scratch` and `Scratch-2  scratch`, the active project's
+  scratches, by name.
+- Step 7: the menu of a Scratch row offers Open and Discard scratch…. The
+  question: `Discard scratch?`, `Scratch-2 in atlas has 1 line.`,
+  `Discarding deletes it for good: it has no file, and no copy is kept.`,
+  `[ Discard ]  [ Cancel ]`. `d` closes its tab and its row, says
+  `Discarded Scratch-2`, and deletes its record.
+- Step 8: Save as… opens Scry's location browser, `Save Scratch-1 · alpha as
+  a new file`, at `To: alpha › atlas › choose a folder`; ← steps up to
+  `choose a workspace`. Each step lists the next (`beta › beacon`, then its
+  folders), and the folder step starts with `✓ Save here: …/beacon`. Enter
+  there goes on to the name, `Name: Scratch-1`, with `Use / for new
+  folders; any that are missing are made. It is created only if nothing has
+  its name.` Enter makes `drafts` and the file: `Saved Scratch-1 as
+  …/beacon/drafts/meeting.md`. The tab becomes `meeting.md` in `Following
+  file`, beacon becomes the active project with `drafts` in its Files, and
+  the Scratch group goes with atlas's last scratch. The recovery folder is
+  empty.
+- Step 9: the shell starts in `…/work/beta/beacon/drafts`, and `cat` prints
+  the two lines.
+- Step 10: atlas has no `SCRATCH` group: the discarded scratch did not come
+  back, and the saved one is the file.
+
+### 15.8 New file's conflict, and Save as on a file
+
+1. `scripts/tui-sandbox.sh --reset -- --glyphs unicode`.
+2. Select `atlas` and expand it (→). Click the `+` at the right of `FILES`
+   (New file here). Type `TODO.md` and press Enter.
+3. Type `Replaced from a new file.` and Save (Ctrl+S). Click `[ Another
+   name… ]`. Erase the name, type `TODO-2.md`, and press Enter.
+4. Click the `+` at the right of `FILES` again: `TODO.md`, Enter, type
+   `Replaced from a new file.`, Save, and press `r` (Replace).
+5. Find file (Ctrl+P, Backspace) `README.md` and open it. Switch to Source
+   (Ctrl+K e s), press End and type ` (draft)`.
+6. Save as… (Ctrl+K f S). Press Enter on `✓ Save here`. Erase the name, type
+   `README-copy.md`, and press Enter.
+7. Open `README.md` with Find file again. In a shell (Ctrl+K a t), run
+   `head -1 README.md README-copy.md TODO.md TODO-2.md`.
+
+**Expected:**
+- Step 2: the name is checked first: the draft opens with `Editing draft ·
+  new file: Save creates it if not…`, and the status line says `TODO.md
+  already exists: Save writes nothing and offers Replace or another name`.
+- Step 3: Save writes nothing and opens **Name in use**: `TODO.md already
+  exists at …/atlas/TODO.md.`, `Replace saves this text over it, as it is
+  now; Another name… goes back to the name.`, with `[ Replace ]  [ Another
+  name… ]  [ Cancel ]`; the status line says `TODO.md is taken, so nothing
+  was written: Replace or Another name…`. Another name… opens Save as's
+  name step at the folder, `Name: TODO.md`, with `Not saved: …/TODO.md is
+  taken; type another name`. Enter creates `TODO-2.md` (`Saved TODO.md as
+  …/TODO-2.md`), and the tab becomes `TODO-2.md` in Following file.
+- Step 4: Replace saves over the file's current revision: `Saved TODO.md`.
+- Step 6: Save as… starts at the document's folder with `✓ Save here`
+  selected; Enter goes on to `Name: README.md`. Enter saves the draft as the
+  new file: `Saved README.md as …/README-copy.md`. The tab, with its text
+  and undo, is now `README-copy.md` in Following file; `README.md` is left as
+  it was on the host, and its draft is gone with the tab.
+- Step 7: `README.md` opens in Following file with its own text. `head`
+  shows `# Atlas`, `# Atlas (draft)`, `Replaced from a new file.` and
+  `Replaced from a new file.`
 
 ## Checking without an interactive terminal
 

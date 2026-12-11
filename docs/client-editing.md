@@ -182,7 +182,8 @@ storage (`transfers/`) and the pending-operation records are separate from
 it and never part of it.
 
 **Records.** Every document in Editing draft, or with a save whose outcome
-is not known, has one file, `recovery/records/<ID>.record`: a line of JSON
+is not known, and every scratch from the moment New scratch opens it, has
+one file, `recovery/records/<ID>.record`: a line of JSON
 naming the workspace (connection name and ID), the place, the line
 separator, the encoding (`utf-8`; the TUI edits UTF-8 text only), the base's
 version and length, the draft's generation and length, whether it is a new
@@ -191,7 +192,8 @@ pending save's operation ID, generation and send time; then the base's
 bytes, the draft's text and the pending save's submitted bytes. The place
 is a host path, with its location once the workspace's roots said, and the
 project its tab belongs to; or, for a draft with no location (a scratch),
-a name and a project, with no base or revision. A record is written whole
+a name and a project, with no base or revision, and `hidden` once its tab
+is closed (which commits at once). A record is written whole
 to a private temporary file and renamed over the last one, so a crash
 leaves the last checkpoint or the new one; a temporary file a dead run
 left is cleared when the store is next opened.
@@ -215,24 +217,31 @@ when it changed, the document shows `File changed on server · Review
 changes`, and Review offers Keep my draft, Take server text and Copy
 draft. The TUI computes no merge. A pending save is looked up once
 connected and never sent again by itself. A draft with no location is
-restored as it was, with nothing to read and no Review. When two records
+restored as it was, with nothing to read and no Review; a hidden scratch is
+restored with no tab, listed in its project's Scratch group. When two records
 name one document, the newest is restored and the other stays kept until
 that one is saved or discarded.
 
 **Release.** A record goes when the document's current generation is
 confirmed saved, or when its draft is explicitly discarded: Discard as its
-last view closes, or Take server text in Review. Nothing else deletes one:
-closing a view any other way, switching layouts, quitting and crashing all
-keep it. Quitting with drafts asks nothing while they are kept; it asks
-when they would be lost.
+last view closes, Take server text in Review, or Discard scratch…, which
+deletes a scratch for good. A confirmed Save as releases the record too:
+the scratch, or the edited file's draft, is now the new file, and the
+original file keeps its text on its host (020 questions 04, 2, draft).
+Nothing else deletes one: closing a view any other way (a scratch's tab
+closes without asking), switching layouts, quitting and crashing all keep
+it. Quitting with drafts asks nothing while they are kept, and never asks
+about scratches; it asks when drafts would be lost.
 
 **Budget and impairment.** Records take at most 1 GiB, counting the
 temporary copy a write makes. A write that fails, or would pass the
 budget, leaves the last checkpoint as it was; the status line says why,
 the document's header shows `Recovery impaired · Save or Export draft`,
 and the write is tried again each second until it succeeds. Export draft
-(Ctrl+K f p) copies the draft's text to the clipboard, through the
-terminal for a remote workspace, or shows it to select. Quit asks first
+(Ctrl+K f p) copies the draft's text by the same route as every copy: the
+clipboard of the machine `scry tui` runs on, else through the terminal
+(OSC 52), else a dialog that shows it to select (020 questions 04, 1,
+draft). Quit asks first
 while any record is impaired. No record is deleted to make room.
 
 **One instance.** The running `scry tui` holds `recovery/lock` with an
