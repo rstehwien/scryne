@@ -673,3 +673,226 @@ fn following_file_documents_still_refresh_while_another_is_edited() {
     assert_eq!(text_of(&app), "# New\n", "Following file takes the new text");
     assert!(effects.iter().all(|effect| !matches!(effect, Effect::Link(_, Command::Files(FileCommand::Unwatch(_))))));
 }
+
+/// The document's selected text, if any.
+fn selected(app: &App) -> Option<String> {
+    let buffer = doc(app).buffer.as_ref()?;
+    let range = buffer.selection()?;
+    buffer.text().get(range).map(str::to_string)
+}
+
+fn with(app: &mut App, code: KeyCode, modifiers: KeyModifiers) -> Vec<Effect> {
+    app.key(KeyEvent::new(code, modifiers))
+}
+
+fn shifted(app: &mut App, code: KeyCode) {
+    with(app, code, KeyModifiers::SHIFT);
+}
+
+/// Opens the fixture in Source, laid out.
+fn source_app() -> App {
+    let mut app = editing_app();
+    app.invoke(Cmd::ShowSource, target(&app, PATH));
+    settle(&mut app);
+    app
+}
+
+/// Selection 1 and 4: Shift with each motion key extends, Ctrl moves by
+/// word, Ctrl+A selects all, and a key without Shift clears.
+#[test]
+fn source_keys_select_move_by_word_and_select_all() {
+    let mut app = source_app();
+    let both = KeyModifiers::CONTROL | KeyModifiers::SHIFT;
+    with(&mut app, KeyCode::Home, KeyModifiers::CONTROL);
+    shifted(&mut app, KeyCode::End);
+    assert_eq!(selected(&app).as_deref(), Some("# Notes"), "Shift+End");
+    shifted(&mut app, KeyCode::Left);
+    assert_eq!(selected(&app).as_deref(), Some("# Note"), "Shift+Left");
+    shifted(&mut app, KeyCode::Right);
+    shifted(&mut app, KeyCode::Down);
+    assert_eq!(selected(&app).as_deref(), Some("# Notes\n"), "Shift+Down, clamped to the empty line");
+    shifted(&mut app, KeyCode::PageDown);
+    assert_eq!(selected(&app).as_deref(), Some(TEXT), "Shift+PageDown to the last line");
+    shifted(&mut app, KeyCode::PageUp);
+    assert_eq!(selected(&app).as_deref(), Some("# Notes"), "Shift+PageUp back to the first, at the kept column");
+    with(&mut app, KeyCode::End, both);
+    assert_eq!(selected(&app).as_deref(), Some(TEXT), "Ctrl+Shift+End");
+    with(&mut app, KeyCode::Home, both);
+    assert_eq!(selected(&app), None, "Ctrl+Shift+Home back to the anchor selects nothing");
+    shifted(&mut app, KeyCode::Down);
+    shifted(&mut app, KeyCode::Down);
+    shifted(&mut app, KeyCode::End);
+    shifted(&mut app, KeyCode::Home);
+    assert_eq!(selected(&app).as_deref(), Some("# Notes\n\n"), "Shift+Home");
+
+    // Without Shift every motion clears it.
+    for code in [KeyCode::Up, KeyCode::Down, KeyCode::PageUp, KeyCode::PageDown, KeyCode::Home, KeyCode::End] {
+        with(&mut app, KeyCode::Char('a'), KeyModifiers::CONTROL);
+        press(&mut app, code);
+        assert_eq!(selected(&app), None, "{code:?} clears");
+    }
+
+    // Ctrl+Left and Right move by word; with Shift they extend by word.
+    with(&mut app, KeyCode::Home, KeyModifiers::CONTROL);
+    with(&mut app, KeyCode::Right, KeyModifiers::CONTROL);
+    with(&mut app, KeyCode::Right, KeyModifiers::CONTROL);
+    assert_eq!(doc(&app).buffer.as_ref().unwrap().cursor(), 7, "after `#`, then after `Notes`");
+    with(&mut app, KeyCode::Left, KeyModifiers::CONTROL);
+    assert_eq!(doc(&app).buffer.as_ref().unwrap().cursor(), 2, "back to the start of `Notes`");
+    with(&mut app, KeyCode::Right, both);
+    assert_eq!(selected(&app).as_deref(), Some("Notes"), "Ctrl+Shift+Right");
+    with(&mut app, KeyCode::Left, both);
+    with(&mut app, KeyCode::Left, both);
+    assert_eq!(selected(&app).as_deref(), Some("# "), "Ctrl+Shift+Left across the anchor");
+
+    // Ctrl+A, then typing replaces it all as one undo step that brings the
+    // selection back.
+    with(&mut app, KeyCode::Char('a'), KeyModifiers::CONTROL);
+    assert_eq!(selected(&app).as_deref(), Some(TEXT), "Ctrl+A");
+    typed(&mut app, "Hi");
+    assert_eq!(text_of(&app), "Hi");
+    assert_eq!(doc(&app).state, State::Editing);
+    ctrl(&mut app, KeyCode::Char('z'));
+    assert_eq!((text_of(&app), selected(&app).as_deref()), (TEXT.to_string(), Some(TEXT)));
+}
+
+/// Typing, a paste, Backspace and Delete act on the selection.
+#[test]
+fn typing_pasting_and_deleting_replace_the_source_selection() {
+    let mut app = source_app();
+    let both = KeyModifiers::CONTROL | KeyModifiers::SHIFT;
+    with(&mut app, KeyCode::Home, KeyModifiers::CONTROL);
+    with(&mut app, KeyCode::End, KeyModifiers::NONE);
+    with(&mut app, KeyCode::Left, both);
+    press(&mut app, KeyCode::Backspace);
+    assert!(text_of(&app).starts_with("# \n"), "Backspace removed `Notes`: {:?}", text_of(&app));
+    with(&mut app, KeyCode::Left, both);
+    press(&mut app, KeyCode::Delete);
+    assert!(text_of(&app).starts_with("\n\nFirst"), "Delete removed `# `: {:?}", text_of(&app));
+    ctrl(&mut app, KeyCode::Char('z'));
+    ctrl(&mut app, KeyCode::Char('z'));
+    assert_eq!(text_of(&app), TEXT, "each removal one step");
+    assert_eq!(selected(&app).as_deref(), Some("Notes"), "the first one's selection is back");
+    app.paste("Ideas\rand more");
+    assert!(text_of(&app).starts_with("# Ideas\nand more\n\nFirst"), "{:?}", text_of(&app));
+    assert_eq!(selected(&app), None);
+    ctrl(&mut app, KeyCode::Char('z'));
+    assert_eq!((text_of(&app), selected(&app).as_deref()), (TEXT.to_string(), Some("Notes")), "a paste is one step");
+}
+
+fn mouse(app: &mut App, kind: crossterm::event::MouseEventKind, (column, row): (u16, u16), shift: bool) {
+    let modifiers = if shift { KeyModifiers::SHIFT } else { KeyModifiers::NONE };
+    app.mouse(crossterm::event::MouseEvent { kind, column, row, modifiers });
+}
+
+/// Selection 2 in Source: a drag selects, never moving the tab; a double
+/// click a word; a triple click a line; Shift+click extends.
+#[test]
+fn source_mouse_drags_double_triple_and_shift_clicks_select() {
+    use crossterm::event::{MouseButton, MouseEventKind};
+    let (down, drag, up) = (
+        MouseEventKind::Down(MouseButton::Left),
+        MouseEventKind::Drag(MouseButton::Left),
+        MouseEventKind::Up(MouseButton::Left),
+    );
+    let mut app = source_app();
+    let tabs = app.panels().tabs.clone();
+    let (x, y) = cell_of(&mut app, "First paragraph.");
+    mouse(&mut app, down, (x + 6, y), false);
+    mouse(&mut app, drag, (x + 3, y + 2), false);
+    mouse(&mut app, drag, (x + 30, y + 2), false);
+    assert!(matches!(app.dragging(), Some(crate::tui::app::Drag::Select { .. })), "{:?}", app.dragging());
+    mouse(&mut app, up, (x + 30, y + 2), false);
+    assert_eq!(selected(&app).as_deref(), Some("paragraph.\n\n- [ ] one"), "dragged to past a line's end");
+    assert_eq!(app.dragging(), None);
+    assert_eq!(app.panels().tabs, tabs, "a drag in the text moves no tab");
+
+    // Double- and triple-click at one cell, soon after each other.
+    mouse(&mut app, down, (x + 9, y), false);
+    mouse(&mut app, up, (x + 9, y), false);
+    assert_eq!(selected(&app), None, "a click clears the selection");
+    mouse(&mut app, down, (x + 9, y), false);
+    mouse(&mut app, up, (x + 9, y), false);
+    assert_eq!(selected(&app).as_deref(), Some("paragraph"), "double-click");
+    mouse(&mut app, down, (x + 9, y), false);
+    mouse(&mut app, up, (x + 9, y), false);
+    assert_eq!(selected(&app).as_deref(), Some("First paragraph.\n"), "triple-click");
+
+    // Shift+click extends from where the cursor is.
+    mouse(&mut app, down, (x, y), false);
+    mouse(&mut app, up, (x, y), false);
+    mouse(&mut app, down, (x + 5, y + 2), true);
+    assert_eq!(selected(&app).as_deref(), Some("First paragraph.\n\n- [ ]"), "Shift+click");
+    mouse(&mut app, up, (x + 5, y + 2), true);
+    assert_eq!(doc(&app).state, State::Following, "selecting edits nothing");
+}
+
+/// A drag past the bottom of the view scrolls it, the selection running
+/// to the line beyond.
+#[test]
+fn a_source_drag_past_the_views_edge_scrolls_it() {
+    use crossterm::event::{MouseButton, MouseEventKind};
+    let mut app = app();
+    let path = "/s/atlas/long.txt";
+    let text: String = (0..200).map(|n| format!("row{n}")).collect::<Vec<_>>().join("\n") + "\n";
+    opened(&mut app, path, &text);
+    let shown = draw(&mut app);
+    let last = (0..200).rev().find(|n| shown.contains(&format!("row{n} "))).expect("rows shown");
+    let (x, y) = cell_of(&mut app, "row0");
+    let key = ("alpha".to_string(), path.to_string());
+    let below = cell_of(&mut app, &format!("row{last} ")).1 + 2;
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), (x, y), false);
+    mouse(&mut app, MouseEventKind::Drag(MouseButton::Left), (x + 2, below), false);
+    let shown = draw(&mut app);
+    let doc = &app.docs()[&key];
+    let buffer = doc.buffer.as_ref().unwrap();
+    assert_eq!(buffer.position(buffer.cursor()), (last + 1, 2), "the line past the last shown");
+    assert_eq!(buffer.selection().map(|range| range.start), Some(0));
+    assert_eq!(doc.scroll(Presentation::Source), 1, "scrolled one line to show it");
+    assert!(shown.contains(&format!("row{}", last + 1)) && !shown.contains("row0 "), "{shown}");
+}
+
+/// The selection's cells are drawn on `selection`, through the line's end
+/// when the break is selected, and where a long line scrolls sideways.
+#[test]
+fn source_draws_the_selection_on_its_role() {
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+    fn cells(app: &mut App) -> ratatui::buffer::Buffer {
+        let mut terminal = Terminal::new(TestBackend::new(200, 40)).unwrap();
+        terminal.draw(|frame| app.render(frame)).unwrap();
+        terminal.backend().buffer().clone()
+    }
+    let mut app = source_app();
+    let (x, y) = cell_of(&mut app, "First paragraph.");
+    let selection = app.styles().of(Role::Selection);
+    assert_ne!(selection, ratatui::style::Style::default(), "selection is drawn somehow");
+    // `paragraph.` and the break after it.
+    let start = doc(&app).buffer.as_ref().unwrap().line_start(2) + 6;
+    app.documents_mut().get_mut(&key()).unwrap().buffer.as_mut().unwrap().select(start..start + 11);
+    let drawn = cells(&mut app);
+    let on = |drawn: &ratatui::buffer::Buffer, (x, y): (u16, u16)| {
+        let cell = &drawn[(x, y)];
+        selection.bg.is_none_or(|bg| cell.bg == bg) && cell.modifier.contains(selection.add_modifier)
+    };
+    assert!(!on(&drawn, (x + 5, y)), "the space before it is not selected");
+    assert!((6..17).all(|dx| on(&drawn, (x + dx, y))), "the word, its dot and one cell for the break");
+    assert!(!on(&drawn, (x + 17, y)));
+    assert!(!on(&drawn, (x, y + 1)), "nothing of the next line");
+
+    // A word far along a long line, shown by scrolling sideways.
+    let mut app = super::super::docview::tests::app();
+    let path = "/s/atlas/wide.txt";
+    let text = format!("short\n{} target word\n", "a".repeat(300));
+    opened(&mut app, path, &text);
+    let key = ("alpha".to_string(), path.to_string());
+    let doc = app.documents_mut().get_mut(&key).unwrap();
+    doc.buffer.as_mut().unwrap().select(307..313);
+    doc.reveal = true;
+    draw(&mut app);
+    assert!(app.docs()[&key].hscroll > 0, "scrolled sideways");
+    let (x, y) = cell_of(&mut app, "target");
+    let drawn = cells(&mut app);
+    assert!((0..6).all(|dx| on(&drawn, (x + dx, y))), "the selected word");
+    assert!(!on(&drawn, (x - 1, y)) && !on(&drawn, (x + 6, y)), "and no more");
+}

@@ -1418,6 +1418,17 @@ fn draw_source(
             .filter(|line| line.spans.iter().map(|span| span.content.as_ref()).collect::<String>() == line_text)
             .map_or_else(|| Line::from(line_text.clone()), |line| styled(line, styles));
         draw_line(shift(&line, scrolled), area.x + gutter, y, area.width.saturating_sub(gutter), buf);
+        if let Some(buffer) = &doc.buffer
+            && let Some((from, to)) = selected_cells(buffer, number)
+        {
+            // The cells shown of the selected columns.
+            let (from, to) = (from.max(scrolled) - scrolled, to.min(scrolled + room).saturating_sub(scrolled));
+            if from < to {
+                let x = area.x + gutter + u16::try_from(from).unwrap_or(u16::MAX);
+                let width = u16::try_from(to - from).unwrap_or(u16::MAX);
+                buf.set_style(Rect { x, y, width, height: 1 }.intersection(area), styles.of(style::Role::Selection));
+            }
+        }
     }
     let shown = cursor.and_then(|(line, column)| {
         let row = line.checked_sub(top).filter(|row| *row < usize::from(area.height))?;
@@ -1430,6 +1441,20 @@ fn draw_source(
         bars.sideways.push((bar, None));
     }
     (shown, gutter, bars)
+}
+
+/// The columns of a line the buffer's selection covers, from and to; one
+/// cell past the text when it takes the line's break.
+fn selected_cells(buffer: &super::buffer::Buffer, line: usize) -> Option<(usize, usize)> {
+    let range = buffer.selection()?;
+    let start = buffer.line_start(line);
+    let end = start + buffer.line(line).len();
+    if range.end <= start || range.start > end {
+        return None;
+    }
+    let from = buffer.position(range.start.max(start)).1;
+    let to = buffer.position(range.end.min(end)).1 + usize::from(range.end > end);
+    (from < to).then_some((from, to))
 }
 
 /// What a highlighted patch depends on: the patch and the styles, so a

@@ -322,11 +322,16 @@ impl App {
         self.scroll_document(key, delta);
     }
 
-    /// Source: typed text goes in at the cursor; the cursor keys move it.
+    /// Source: typed text goes in at the cursor, in place of a selection;
+    /// the cursor keys move it, by word with Ctrl, and with Shift extend
+    /// the selection; Ctrl+A selects all.
     fn source_key(&mut self, key: &DocKey, event: KeyEvent) {
         let page = self.view_height(key).saturating_sub(1).max(1);
         let ctrl = event.modifiers.contains(KeyModifiers::CONTROL);
+        let shift = event.modifiers.contains(KeyModifiers::SHIFT);
         let motion = match event.code {
+            KeyCode::Left if ctrl => Some(Motion::WordLeft),
+            KeyCode::Right if ctrl => Some(Motion::WordRight),
             KeyCode::Left => Some(Motion::Left),
             KeyCode::Right => Some(Motion::Right),
             KeyCode::Up => Some(Motion::Up(1)),
@@ -343,7 +348,20 @@ impl App {
             if let Some(doc) = self.documents_mut().get_mut(key)
                 && let Some(buffer) = doc.buffer.as_mut()
             {
-                buffer.step(motion);
+                if shift {
+                    buffer.extend(motion);
+                } else {
+                    buffer.step(motion);
+                }
+                doc.reveal = true;
+            }
+            return;
+        }
+        if ctrl && matches!(event.code, KeyCode::Char('a' | 'A')) {
+            if let Some(doc) = self.documents_mut().get_mut(key)
+                && let Some(buffer) = doc.buffer.as_mut()
+            {
+                buffer.select_all();
                 doc.reveal = true;
             }
             return;
@@ -602,8 +620,8 @@ impl App {
         Vec::new()
     }
 
-    /// Pasted text for the comment surface or a focused Source; true when
-    /// one took it. Terminals send a pasted line break as CR (xterm, VTE,
+    /// Pasted text for the comment surface or a focused Source, where it
+    /// replaces a selection; true when one took it. Terminals send a pasted line break as CR (xterm, VTE,
     /// Windows Terminal) or as it was copied, so CR, LF and CR LF each
     /// break a line.
     pub(super) fn paste_document(&mut self, text: &str) -> bool {
@@ -624,6 +642,8 @@ impl App {
         }
         self.change(&key, |buffer| {
             let pasted = if buffer.newline() == "\r\n" { text.replace('\n', "\r\n") } else { text.clone() };
+            // A paste is its own step, never part of the typing before it.
+            buffer.seal();
             buffer.insert(&pasted);
             buffer.seal();
             true
@@ -1354,23 +1374,78 @@ impl App {
         Vec::new()
     }
 
-    /// A click in a document: Source puts the cursor there, Preview
-    /// selects the row.
+    /// A click in a document, as a right-click makes it: Source puts the
+    /// cursor there, keeping a selection the click is inside so its menu
+    /// acts on it; Preview selects the row.
     pub(super) fn document_click(&mut self, tab: u64, row: usize, column: Option<usize>) {
-        let Some(found) = self.panels().tab(tab).cloned() else { return };
-        self.set_focus(super::app::Point { group: found.group, tab: Some(tab) });
-        let resource = found.view;
-        let Resource::File { workspace, path } = resource else { return };
-        let Some(doc) = self.documents_mut().get_mut(&(workspace, path)) else { return };
+        let Some(doc) = self.clicked_document(tab) else { return };
         match column {
             Some(column) => {
                 if let Some(buffer) = doc.buffer.as_mut() {
                     let offset = buffer.offset_at(row, column);
-                    buffer.set_cursor(offset);
+                    if !buffer.selection().is_some_and(|range| range.contains(&offset) || range.end == offset) {
+                        buffer.set_cursor(offset);
+                    }
                 }
             }
             None => doc.selected = row,
         }
+    }
+
+    /// Focuses a document's tab; its document.
+    fn clicked_document(&mut self, tab: u64) -> Option<&mut Document> {
+        let found = self.panels().tab(tab).cloned()?;
+        self.set_focus(super::app::Point { group: found.group, tab: Some(tab) });
+        let Resource::File { workspace, path } = found.view else { return None };
+        self.documents_mut().get_mut(&(workspace, path))
+    }
+
+    /// A left press in Source at a line and column: the `clicks`-th in a
+    /// row puts the cursor there, selects the word, or selects the line,
+    /// and the next after a line starts again; with Shift it extends the
+    /// selection to there.
+    pub(super) fn source_press(&mut self, tab: u64, (row, column): (usize, usize), clicks: u8, shift: bool) {
+        let Some(doc) = self.clicked_document(tab) else { return };
+        let Some(buffer) = doc.buffer.as_mut() else { return };
+        let offset = buffer.offset_at(row, column);
+        if shift {
+            buffer.select_to(offset);
+            return;
+        }
+        match clicks.saturating_sub(1) % 3 {
+            0 => buffer.set_cursor(offset),
+            1 => buffer.select(buffer.word_at(offset)),
+            _ => buffer.select(buffer.line_range(row)),
+        }
+    }
+
+    /// A drag in Source to a cell, its text area being `area`: the
+    /// selection extends to the line and column there; past an edge of the
+    /// area, to the line or column beyond it, which scrolls into view.
+    pub(super) fn source_drag(&mut self, tab: u64, area: Rect, (x, y): (u16, u16)) {
+        let Some(Resource::File { workspace, path }) = self.panels().tab(tab).map(|found| found.view.clone()) else {
+            return;
+        };
+        let Some(doc) = self.documents_mut().get_mut(&(workspace, path)) else { return };
+        let (top, left) = (doc.scroll(Presentation::Source), doc.hscroll);
+        let line = if y < area.y {
+            top.saturating_sub(1)
+        } else if y >= area.bottom() {
+            top + usize::from(area.height)
+        } else {
+            top + usize::from(y - area.y)
+        };
+        let column = if x < area.x {
+            left.saturating_sub(1)
+        } else if x >= area.right() {
+            left + usize::from(area.width)
+        } else {
+            left + usize::from(x - area.x)
+        };
+        let Some(buffer) = doc.buffer.as_mut() else { return };
+        let offset = buffer.offset_at(line, column);
+        buffer.select_to(offset);
+        doc.reveal = true;
     }
 }
 

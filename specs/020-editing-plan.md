@@ -51,21 +51,21 @@ each phase's end; Phase 13 is the developer's.
 Goal: Source selects with the keys and the mouse, moves by word, and typing, pasting and deleting act on the selection.
 
 ### Tasks
-- [ ] `buffer.rs`: an anchor beside the cursor; `selection() ->
+- [x] `buffer.rs`: an anchor beside the cursor; `selection() ->
       Option<Range<usize>>`; Shift with every motion extends it, a motion
       without Shift clears it; `Motion::WordLeft` and `WordRight` (letters,
       digits and `_` against the rest); `select_all`; undo and redo restore
       the selection with the cursor.
-- [ ] `insert`, `backspace` and `delete` replace or remove a selection as
+- [x] `insert`, `backspace` and `delete` replace or remove a selection as
       one step; a bracketed paste (`editing.rs` paste path) replaces it.
-- [ ] `editing.rs` `source_key`: Shift with the arrows, Home, End, PageUp,
+- [x] `editing.rs` `source_key`: Shift with the arrows, Home, End, PageUp,
       PageDown, Ctrl+Home and Ctrl+End; Ctrl+Shift+Left and Right; Ctrl+A;
       Ctrl+Left and Right move by word.
-- [ ] `app/mouse.rs`: in a Source view (`Hit::Doc`'s source position) a
+- [x] `app/mouse.rs`: in a Source view (`Hit::Doc`'s source position) a
       drag selects, scrolling at the view's edges; double-click a word;
       triple-click a line; Shift+click extends. A drag here never starts a
       tab drag.
-- [ ] `docview.rs` `draw_source`: the selection's cells on `selection`,
+- [x] `docview.rs` `draw_source`: the selection's cells on `selection`,
       across wrapped and sideways-scrolled lines.
 
 ### Acceptance criteria
@@ -85,6 +85,55 @@ Goal: Source selects with the keys and the mouse, moves by word, and typing, pas
 
 ### Notes
 - Selection is in bytes on character boundaries, as buffer positions are.
+
+### Evidence
+
+Implemented 2026-12-10 (implement-spec, Phase 01 subagent). Drafts used:
+none (questions 04 concerns Phases 02, 04, 07 and 09).
+
+- Modules changed: `tui/buffer.rs` (`anchor`; `selection`, `select`,
+  `select_to`, `select_all`, `extend`, `word_at`, `line_range`;
+  `Motion::WordLeft`/`WordRight` with `Class` (word characters, spaces and
+  tabs, the rest; a line break, CRLF as one, is its own stop); `step`
+  clears the selection; `insert` replaces it, the typing after it in the
+  same step; `backspace`/`delete` remove it as one step; each `Step` keeps
+  the anchor before it, so undo restores text, cursor and selection);
+  `tui/editing.rs` (`source_key`: Shift with every motion key,
+  Ctrl+Left/Right by word, Ctrl+Shift+Left/Right, Ctrl+A; `paste_document`
+  seals first so a paste is its own step; `source_press`, `source_drag`,
+  `clicked_document`; `document_click`, now only a right-click's, keeps a
+  selection the click is inside); `tui/app/mouse.rs` (`Pointing::clicks`
+  counts presses in a row; a left press on Source text puts the cursor,
+  selects a word or a line, or extends with Shift, then holds
+  `Drag::Select`, so it never starts a tab drag; `source_area`);
+  `tui/docview.rs` (`draw_source` puts the selected cells on `selection`,
+  one cell past a line's text when its break is selected, offset by the
+  sideways scroll; `selected_cells`).
+- Tests added: `buffer::tests::each_motion_with_shift_extends_the_selection_and_without_it_clears_it`,
+  `word_motion_stops_at_punctuation_and_crosses_a_crlf_as_one_break`,
+  `select_all_a_word_and_a_line`,
+  `typing_and_pasting_replace_a_selection_as_one_step`,
+  `backspace_and_delete_remove_a_selection_as_one_step`;
+  `editing::tests::source_keys_select_move_by_word_and_select_all`,
+  `typing_pasting_and_deleting_replace_the_source_selection`,
+  `source_mouse_drags_double_triple_and_shift_clicks_select`,
+  `a_source_drag_past_the_views_edge_scrolls_it`,
+  `source_draws_the_selection_on_its_role`. No existing test's expected
+  text changed.
+- Test count: 983 before, 993 after (`cargo test --workspace`, all pass).
+- Checks: `cargo fmt --check` pass; `cargo clippy --workspace
+  --all-targets -D warnings` pass; `cargo test --workspace` pass; wasm32
+  builds of `scryne-protocol` and `scryne-client` pass; Windows clippy and
+  Windows build pass; `cargo audit` pass (allowed warnings only);
+  `cargo deny check licenses` pass.
+- Deviations: Left or Right without Shift on a selection goes to its start
+  or end, as editors do, rather than a character on from the cursor;
+  Source lines do not wrap, so "across wrapped lines" applies only to
+  Preview and Diff (Phase 03). A fourth press in a row starts again at a
+  plain click. A drag that stops at the view's edge scrolls one line or
+  column per reported move, not on a timer. A paste right after typing is
+  now its own undo step (before, it joined the typing).
+- Developer observations added to Phase 13: Shift+click in Source.
 
 ## Phase 02 - Clipboard: the route, Cut, Copy and Paste
 
@@ -514,6 +563,9 @@ Goal: the developer records the observations no test can make.
 - [ ] The terminal's own paste (Ctrl+Shift+V, Cmd+V) into Source and a
       terminal view. Not automated: the emulator's paste key is its own.
 - [ ] Double- and triple-click timing in each emulator. Not automated: the
+      emulator's mouse reporting is outside the test PTY.
+- [ ] Shift+click in Source extends the selection in each emulator; many
+      keep Shift with the mouse for their own selection. Not automated: the
       emulator's mouse reporting is outside the test PTY.
 - [ ] The 020 captures against the mockup per theme. Not automated:
       visual judgment.

@@ -10,7 +10,7 @@
 
 use std::time::{Duration, Instant};
 
-use crossterm::event::{KeyCode, MouseButton, MouseEvent, MouseEventKind};
+use crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::Rect;
 use scryne_protocol::types::Id;
 
@@ -351,6 +351,12 @@ pub enum Drag {
         bar: Bar,
         grab: usize,
     },
+    /// A selection being dragged out in a tab's Source, whose text takes
+    /// `area`.
+    Select {
+        tab: u64,
+        area: Rect,
+    },
 }
 
 impl Drag {
@@ -386,8 +392,10 @@ const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 /// What only mouse handling changes.
 #[derive(Default)]
 pub(super) struct Pointing {
-    /// The last left press, for double clicks.
+    /// The last left press, for double and triple clicks.
     click: Option<(Instant, u16, u16)>,
+    /// Left presses in a row on one cell, each soon after the last.
+    clicks: u8,
     drag: Option<Drag>,
     drop: Option<Drop>,
     /// Where the mouse pointer was last reported, for hover.
@@ -465,6 +473,23 @@ impl App {
     /// Where a hit was last drawn.
     pub(in crate::tui) fn hit_rect(&self, hit: &Hit) -> Option<Rect> {
         self.hits.iter().rev().find(|(_, drawn)| drawn == hit).map(|(rect, _)| *rect)
+    }
+
+    /// Where a tab's Source text was last drawn: its rows, from the
+    /// column after the gutter.
+    fn source_area(&self, tab: u64) -> Option<Rect> {
+        let rows: Vec<(Rect, u16)> = self
+            .hits
+            .iter()
+            .filter_map(|(rect, hit)| match hit {
+                Hit::Doc { tab: of, source: Some((start, _)), .. } if *of == tab => Some((*rect, *start)),
+                _ => None,
+            })
+            .collect();
+        let (first, start) = *rows.first()?;
+        let bottom = rows.iter().map(|(rect, _)| rect.bottom()).max()?;
+        let top = rows.iter().map(|(rect, _)| rect.y).min()?;
+        Some(Rect { x: start, y: top, width: first.right().saturating_sub(start), height: bottom - top })
     }
 
     /// The topmost recorded hit at a cell.
@@ -564,20 +589,30 @@ impl App {
                 }
                 Vec::new()
             }
-            MouseEventKind::Down(MouseButton::Left)
-                if self.overlay.is_none()
-                    && self.menu.is_none()
-                    && let Some(Hit::Doc { tab, row, source }) = hit.clone() =>
-            {
-                let column = source.map(|(start, scrolled)| usize::from(x.saturating_sub(start)) + scrolled);
-                self.document_click(tab, row, column);
-                Vec::new()
-            }
             MouseEventKind::Down(MouseButton::Left) => {
                 let double = self.pointing.click.is_some_and(|(at, cx, cy)| {
                     (cx, cy) == (x, y) && self.now.saturating_duration_since(at) <= DOUBLE_CLICK
                 });
                 self.pointing.click = Some((self.now, x, y));
+                self.pointing.clicks = if double { self.pointing.clicks.saturating_add(1) } else { 1 };
+                if self.overlay.is_none()
+                    && self.menu.is_none()
+                    && let Some(Hit::Doc { tab, row, source }) = hit.clone()
+                {
+                    match source {
+                        // Source: a drag from here selects, and never moves the tab.
+                        Some((start, scrolled)) => {
+                            let column = usize::from(x.saturating_sub(start)) + scrolled;
+                            let shift = event.modifiers.contains(KeyModifiers::SHIFT);
+                            self.source_press(tab, (row, column), self.pointing.clicks, shift);
+                            if let Some(area) = self.source_area(tab) {
+                                self.pointing.drag = Some(Drag::Select { tab, area });
+                            }
+                        }
+                        None => self.document_click(tab, row, None),
+                    }
+                    return Vec::new();
+                }
                 self.left_click(hit, double, (x, y))
             }
             MouseEventKind::Down(MouseButton::Right) => {
@@ -612,6 +647,7 @@ impl App {
                     Some(Drag::Thumb { scrolls, bar, grab }) => {
                         self.scroll_to(&scrolls, &bar, bar.drag(grab, (x, y)));
                     }
+                    Some(Drag::Select { tab, area }) => self.source_drag(tab, area, (x, y)),
                     Some(Drag::Close { .. } | Drag::Press(_)) | None => {}
                 }
                 Vec::new()
