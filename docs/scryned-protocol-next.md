@@ -54,28 +54,6 @@ The current operation deadline and deduplication rules apply to resize. Resize
 responses return the newly observed control alongside size. Passive viewers use
 the canonical dimensions, background padding and viewport scrolling.
 
-## Daemon settings file
-
-The daemon watches its settings file and reloads it within five seconds of a
-change, as it does for its credential store. A reload parses and validates the
-whole file before applying any of it. A valid file is applied: profiles,
-detection, Git resolution, limits, discovery, launch environment and listener
-certificate files. Any other change to `listeners`, and any change to
-`allowedOrigins`, takes effect at the next start. An invalid file leaves every
-running setting in place. Either way `event.settingsChanged` follows, so clients
-read the new state.
-
-| Method | Parameters | Result and semantics |
-| --- | --- | --- |
-| `daemon.settings` (V) | `{}` | Gains `error: SettingsError\|null`, the last reload's failure, cleared by a valid file, and `pendingRestart: [string]`, the settings keys whose file value waits for the next start |
-| `daemon.settingsFile` (V) | `{}` | `{path: string, text: string, revision: Revision\|null}`; the file's native path on the daemon's host and its text; when the file is missing, `text` is a commented example and `revision` is null |
-| `daemon.saveSettings` (V) | Mutation fields; `text: string, expectedRevision: Revision\|null` | `{revision: Revision}`; null writes only if the file is absent; a stale revision returns `conflict` with the current revision; the text is parsed and validated before writing, and invalid text returns -32602 with `data.details` a `SettingsError`; neither failure changes the file or the running settings; valid text is written atomically, applied as a reload is, and followed by `event.settingsChanged`; deduplicates by operation ID |
-
-`SettingsError` is `{message: string, line: Count, column: Count}`, one-based.
-An invalid `daemon.saveSettings` is the one -32602 error that carries `data`
-(`kind: "invalid"`, `retry: "never"`). The settings file stays outside every
-registered root; clients reach it only through these methods.
-
 ## Detected launch profiles
 
 The daemon carries a catalog of known agents and shells. Each entry has an ID,
@@ -156,11 +134,5 @@ the request with `allowExecutable: true`. `show` never executes the item.
   `daemon.settings` reports that path and version.
 - `host.open` on an executable without `allowExecutable` opens nothing; without
   a desktop session it returns `no-desktop`.
-- A valid settings file changed on disk is applied within five seconds and
-  `event.settingsChanged` follows; an invalid one leaves running settings in
-  place and `daemon.settings` reports its line and column; a changed listener
-  appears in `pendingRestart`.
-- `daemon.saveSettings` with invalid text or a stale revision leaves the file
-  and running settings unchanged; valid text is written and applied.
 - The production implementation updates types, descriptors, daemon handlers,
   clients, golden examples, HTML walkthrough and platform tests together.

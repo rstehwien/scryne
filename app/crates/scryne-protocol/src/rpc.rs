@@ -30,6 +30,10 @@ pub enum ErrorKind {
     Io,
     Draining,
     OperationMismatch,
+    /// Parameters a method refuses with a reason it describes: the one
+    /// -32602 error that carries `data` (`daemon.saveSettings`' invalid
+    /// text, its `details` a `SettingsError`).
+    Invalid,
 }
 
 impl ErrorKind {
@@ -51,6 +55,7 @@ impl ErrorKind {
             Self::Io => -32014,
             Self::Draining => -32015,
             Self::OperationMismatch => -32016,
+            Self::Invalid => INVALID_PARAMS,
         }
     }
 

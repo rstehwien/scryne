@@ -6,13 +6,14 @@ pub mod bucket;
 pub mod connection;
 pub mod dispatch;
 pub mod pump;
+pub mod reload;
 pub mod streams;
 
 use std::collections::HashMap;
 use std::io;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use scryne_protocol::limits::Limits;
@@ -32,7 +33,7 @@ use crate::files::Files;
 use crate::memory::Memory;
 use crate::ops::Operations;
 use crate::platform::{Disk, NativeDisk, NativeTerminals, Terminals as Spawner};
-use crate::state::Hub;
+use crate::state::{Hub, Outlet};
 use crate::terminals::Terminals;
 use crate::workspace::Workspace;
 use bucket::Bucket;
@@ -66,6 +67,8 @@ pub enum Command {
 struct Registered {
     credential_id: Id,
     commands: mpsc::UnboundedSender<Command>,
+    /// Where the connection's events go.
+    outlet: Outlet,
 }
 
 /// The daemon state every connection shares.
@@ -91,6 +94,9 @@ pub struct Shared {
     /// The `checkpointBytesGlobal` account.
     pub checkpoints: Arc<Memory>,
     pub draining: AtomicBool,
+    /// The settings file a started daemon watches and saves; unset for a
+    /// daemon built without one.
+    pub settings_file: OnceLock<reload::SettingsFile>,
     /// Set once, when a stop or a finished retirement ends the daemon: why.
     exit: tokio::sync::watch::Sender<Option<&'static str>>,
     registry: Mutex<HashMap<Id, Registered>>,
@@ -199,7 +205,7 @@ impl Shared {
         let memory = Memory::daemon(&limits);
         let state = Hub::new(incarnation.clone(), limits.clone(), workspace.initial_rows(), Arc::clone(&memory));
         let terminals = Terminals::new(spawner, workspace.state_dir().join("terminals"));
-        let git = crate::git::Git::new(&limits, &workspace.settings);
+        let git = crate::git::Git::new(&limits);
         let shared = Arc::new(Self {
             workspace_id,
             version,
@@ -218,6 +224,7 @@ impl Shared {
             credentials: Mutex::new(credentials),
             ops,
             draining: AtomicBool::new(false),
+            settings_file: OnceLock::new(),
             exit: tokio::sync::watch::Sender::new(None),
             registry: Mutex::new(HashMap::new()),
             connections: AtomicUsize::new(0),
@@ -301,9 +308,23 @@ impl Shared {
         wait.unwrap_or(1000).div_ceil(1000).clamp(1, 60)
     }
 
-    pub(crate) fn register(&self, connection_id: &Id, credential_id: &Id, commands: mpsc::UnboundedSender<Command>) {
-        let registered = Registered { credential_id: credential_id.clone(), commands };
+    pub(crate) fn register(
+        &self,
+        connection_id: &Id,
+        credential_id: &Id,
+        commands: mpsc::UnboundedSender<Command>,
+        outlet: Outlet,
+    ) {
+        let registered = Registered { credential_id: credential_id.clone(), commands, outlet };
         self.registry.lock().expect("registry lock").insert(connection_id.clone(), registered);
+    }
+
+    /// Sends an event to every ready connection.
+    pub fn announce(&self, method: &str, params: &impl serde::Serialize) {
+        let text = crate::state::event(method, params);
+        for registered in self.registry.lock().expect("registry lock").values() {
+            registered.outlet.force(text.clone());
+        }
     }
 
     pub(crate) fn unregister(&self, connection_id: &Id) {
@@ -382,12 +403,14 @@ impl Shared {
     }
 }
 
-/// Serves one TCP listener until the task is dropped.
-pub async fn accept(shared: Arc<Shared>, listener: TcpListener, tls: TlsAcceptor) {
+/// Serves one TCP listener until the task is dropped, each connection with
+/// the acceptor current when it arrives.
+pub async fn accept(shared: Arc<Shared>, listener: TcpListener, tls: reload::Acceptor) {
     loop {
         let Ok((tcp, address)) = listener.accept().await else { continue };
         let _ = tcp.set_nodelay(true);
-        let (shared, tls) = (Arc::clone(&shared), tls.clone());
+        let tls: TlsAcceptor = tls.lock().expect("acceptor lock").clone();
+        let shared = Arc::clone(&shared);
         tokio::spawn(async move {
             let Ok(Ok(stream)) = tokio::time::timeout(HANDSHAKE, tls.accept(tcp)).await else { return };
             upgrade(shared, stream, Some(address)).await;
@@ -458,6 +481,15 @@ pub async fn watch_credentials(shared: Arc<Shared>) {
             Ok(false) => {}
             Err(error) => crate::log!("reloading credentials: {error}"),
         }
+    }
+}
+
+/// Watches the settings file: a change is read within a second or two,
+/// then applied or reported, and `event.settingsChanged` follows.
+pub async fn watch_settings(shared: Arc<Shared>) {
+    loop {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        reload::check(&shared);
     }
 }
 

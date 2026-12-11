@@ -442,7 +442,8 @@ never parsed for policy. Application errors always supply `data`.
 
 | Code | `kind` | Meaning / retry rule |
 | --- | --- | --- |
-| -32700 / -32600 / -32601 / -32602 / -32603 | None; standard errors carry no `data` | Parse / request / method / params / internal error; no automatic mutation retry on internal error |
+| -32700 / -32600 / -32601 / -32602 / -32603 | None; standard errors carry no `data`, except `invalid` below | Parse / request / method / params / internal error; no automatic mutation retry on internal error |
+| -32602 | `invalid` | Settings text `daemon.saveSettings` refuses; details a `SettingsError`; never retried as sent |
 | -32001 | `unauthenticated` | No authority; reconnect after credential repair |
 | -32002 | `incompatible` | Protocol version mismatch; details `{clientVersion, serverVersion}`; never retried, both programs need the same protocol version |
 | -32003 | `invalidState` | Wrong lifecycle/attachment state; reconcile |
@@ -851,11 +852,46 @@ index is walked again.
 
 ### Daemon settings and environment
 
+The daemon watches its settings file and reloads it within five seconds of a
+change, as it does for its credential store. A reload parses and validates the
+whole file before applying any of it. A valid file is applied: profiles,
+discovery, the launch environment (captured again when `env` or `scrubEnv`
+changed) and listener certificate files. A change to `listeners`,
+`allowedOrigins` or `limits` takes effect at the next start; until then the
+effective settings keep the running values and `pendingRestart` names the key.
+An invalid file leaves every running setting in place and is reported as
+`error`. Either way `event.settingsChanged` follows, so clients read the new
+state. A missing file is the defaults.
+
 | Method | Params | Result / effect |
 | --- | --- | --- |
-| `daemon.settings` (V) | `{}` | `{settings: object, revision: Revision}`; effective daemon settings (listeners, origins, limits, discovery, profiles, launch environment names) with secrets omitted |
+| `daemon.settings` (V) | `{}` | `{settings: object, revision: Revision, error: SettingsError\|null, pendingRestart: [string]}`; effective daemon settings (listeners, origins, limits, discovery, profiles, launch environment names) with secrets omitted; `error` is the last reload's refusal, cleared by a valid file; `pendingRestart` lists the settings keys whose file value waits for the next start; the revision changes with any of them |
+| `daemon.settingsFile` (V) | `{}` | `{path: string, text: string, revision: Revision\|null}`; the file's native path on the daemon's host, its text and a revision that is the digest of its bytes; when the file is missing, `text` is a commented example of every key, which as given means the defaults, and `revision` is null |
+| `daemon.saveSettings` (V) | Mutation fields; `text: string, expectedRevision: Revision\|null` | `{revision: Revision}`; null writes only if the file is absent; a stale revision returns `conflict` with the current revision (null when the file is missing); the text is parsed and validated before admission, and invalid text returns -32602 with `data.details` a `SettingsError`; neither failure changes the file or the running settings; valid text is written atomically (a staged file renamed over the file, or over the file a link names), applied as a reload is, and followed by `event.settingsChanged`; deduplicates by operation ID |
 | `daemon.environment` | `{}` | `{variables: [string]}`; names only, so a client can show what agents inherit without revealing values |
-| `event.settingsChanged` | `{revision: Revision}` | After a reload; `profile` rows update through the journal |
+| `event.settingsChanged` | `{revision: Revision}` | To every ready connection after a reload, valid or not, and after a save; `profile` rows update through the journal first |
+
+`SettingsError` is `{message: string, line: Count, column: Count}`, one-based,
+the column counted in characters. An invalid `daemon.saveSettings` is the one
+-32602 error that carries `data` (`kind: "invalid"`, `retry: "never"`). The
+settings file stays outside every registered root; clients reach it only
+through these methods.
+
+```json
+{"jsonrpc":"2.0","id":"d1","method":"daemon.settingsFile","params":{}}
+{"jsonrpc":"2.0","id":"d1","result":{"path":"/home/me/.config/scryned/settings.toml","text":"[limits]\nsessions = 64\n","revision":"sf5a1c"}}
+{"jsonrpc":"2.0","id":"d2","method":"daemon.saveSettings","params":{"operationId":"opS1","deadlineMs":10000,"text":"[limits]\nsessions = 0\n","expectedRevision":"sf5a1c"}}
+{"jsonrpc":"2.0","id":"d2","error":{"code":-32602,"message":"The settings are invalid: line 2, column 1: limit sessions must be positive","data":{"kind":"invalid","retry":"never","details":{"message":"limit sessions must be positive","line":2,"column":1}}}}
+{"jsonrpc":"2.0","id":"d3","method":"daemon.saveSettings","params":{"operationId":"opS2","deadlineMs":10000,"text":"[limits]\nsessions = 32\n","expectedRevision":"sf5a1c"}}
+{"jsonrpc":"2.0","id":"d3","result":{"operation":{"operationId":"opS2","method":"daemon.saveSettings","state":"succeeded","disposition":"committed","acceptedAt":"2026-12-11T10:00:00.000Z","retainUntil":"2026-12-12T10:00:00.000Z","value":{"revision":"sf9e02"}}}}
+{"jsonrpc":"2.0","method":"event.settingsChanged","params":{"revision":"rv41d7"}}
+{"jsonrpc":"2.0","id":"d4","method":"daemon.settings","params":{}}
+{"jsonrpc":"2.0","id":"d4","result":{"settings":{"listeners":[{"address":"127.0.0.1:0"}],"allowedOrigins":[],"limits":{"sessions":64},"discovery":{},"profiles":{},"env":[],"scrubEnv":["CLAUDECODE"]},"revision":"rv41d7","error":null,"pendingRestart":["limits"]}}
+```
+
+The daemon applied the save, but a changed limit waits for the next start: the
+effective `limits` keep the running value (only `sessions` is shown here) and
+`pendingRestart` names the key.
 
 ## Terminals
 

@@ -1,17 +1,19 @@
 //! Roots, projects and session membership, launch profiles, the settings
 //! view and the launch environment. Roots and projects persist in
-//! `state/shared.json`, written before a change is published.
+//! `state/shared.json`, written before a change is published. Profiles,
+//! the settings view, discovery and the launch environment's settings
+//! live behind one lock, so a settings reload replaces them together.
 
 use std::collections::{BTreeMap, HashMap};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use scryne_protocol::Limits;
 use scryne_protocol::events::RowChange;
 use scryne_protocol::methods::{
     ProjectPut, ProjectRemove, ProjectSessions, RootAdd, RootRemove, SessionAt, SessionMetadata, SessionMove,
-    TerminalRename,
+    SettingsError, TerminalRename,
 };
 use scryne_protocol::rows::{AttentionValue, NAME_BYTES, ProjectItem, RootPlatform, RootValue};
 use scryne_protocol::rpc::{ErrorKind, RpcError};
@@ -21,6 +23,7 @@ use serde_json::{Value, json};
 
 use crate::attention::{self, Action};
 use crate::environment::{self, Variables};
+use crate::git::Discovery;
 use crate::server::new_id;
 use crate::settings::Settings;
 use crate::state::{Hub, put, remove};
@@ -69,15 +72,56 @@ pub struct Workspace {
     id: Id,
     file: PathBuf,
     limits: Limits,
+    /// The settings the daemon started with: listeners, allowed origins
+    /// and limits keep these until the next start.
+    started: Settings,
     /// Each root's canonical native path.
     paths: Mutex<HashMap<Id, PathBuf>>,
     initial: Vec<Row>,
-    /// The effective settings, secrets omitted, and their revision.
-    pub settings: Object,
-    pub settings_revision: Revision,
+    live: Mutex<Live>,
+}
+
+/// What a settings reload replaces, together.
+struct Live {
+    /// Profile rows in the settings file's order.
+    profiles: Vec<Row>,
+    /// The effective settings, secrets omitted.
+    view: Object,
+    discovery: Discovery,
+    environment: Arc<Capture>,
+    /// The last reload's refusal, cleared by a valid file.
+    error: Option<SettingsError>,
+    /// Keys whose file value waits for the next start.
+    pending_restart: Vec<String>,
+}
+
+/// One launch environment: the login shell's, with `env` applied and
+/// `scrubEnv` removed, captured on first use.
+struct Capture {
     env: Vec<(String, String)>,
     scrub_env: Vec<String>,
-    environment: OnceLock<Variables>,
+    variables: OnceLock<Arc<Variables>>,
+}
+
+impl Capture {
+    fn new(settings: &Settings) -> Arc<Self> {
+        Arc::new(Self { env: settings.env.clone(), scrub_env: settings.scrub_env.clone(), variables: OnceLock::new() })
+    }
+}
+
+/// Profile rows in the settings file's order. A row's revision is its
+/// value's digest, so an unchanged profile keeps its revision.
+fn profile_rows(settings: &Settings) -> Vec<Row> {
+    settings
+        .profiles
+        .iter()
+        .map(|(id, value)| Row {
+            kind: "profile".into(),
+            id: id.clone(),
+            revision: revision_of(value),
+            value: object(value),
+        })
+        .collect()
 }
 
 fn revision_of(value: &impl Serialize) -> Revision {
@@ -156,27 +200,33 @@ impl Workspace {
         }
         // Attention keeps its read and dismissed state across a restart.
         initial.extend(stored.attention);
-        for (id, value) in &settings.profiles {
-            initial.push(Row {
-                kind: "profile".into(),
-                id: id.clone(),
-                revision: revision_of(value),
-                value: object(value),
-            });
-        }
-        let view = Self::view(settings);
+        let profiles = profile_rows(settings);
+        initial.extend(profiles.iter().cloned());
+        let live = Live {
+            profiles,
+            view: Self::view(settings, settings),
+            discovery: Self::discovery_of(settings, &settings.limits)?,
+            environment: Capture::new(settings),
+            error: None,
+            pending_restart: Vec::new(),
+        };
         Ok(Self {
             id: workspace_id,
             file,
             limits: settings.limits.clone(),
+            started: settings.clone(),
             paths: Mutex::new(paths),
             initial,
-            settings_revision: revision_of(&view),
-            settings: view,
-            env: settings.env.clone(),
-            scrub_env: settings.scrub_env.clone(),
-            environment: OnceLock::new(),
+            live: Mutex::new(live),
         })
+    }
+
+    fn discovery_of(settings: &Settings, limits: &Limits) -> io::Result<Discovery> {
+        Discovery::parse(settings.raw.get("discovery"), limits).map_err(invalid)
+    }
+
+    fn live(&self) -> MutexGuard<'_, Live> {
+        self.live.lock().expect("settings lock")
     }
 
     /// A session row as a new daemon finds it: a process the last daemon
@@ -205,9 +255,11 @@ impl Workspace {
         self.initial.clone()
     }
 
-    /// Effective settings without secrets: env values are omitted.
-    fn view(settings: &Settings) -> Object {
-        let listeners: Vec<Value> = settings
+    /// Effective settings without secrets: env values are omitted. The
+    /// listeners, origins and limits are the ones `running` started with;
+    /// the rest is `file`'s.
+    fn view(running: &Settings, file: &Settings) -> Object {
+        let listeners: Vec<Value> = running
             .listeners
             .iter()
             .map(|listener| match &listener.certificate {
@@ -216,35 +268,113 @@ impl Workspace {
                     "certificateFile": certificate.display().to_string(), "keyFile": key.display().to_string()}),
             })
             .collect();
-        let profiles: serde_json::Map<String, Value> = settings
-            .profiles
-            .iter()
-            .map(|(id, value)| (id.as_str().to_string(), Value::Object(object(value))))
-            .collect();
-        let env: Vec<&String> = settings.env.iter().map(|(name, _)| name).collect();
+        let profiles: serde_json::Map<String, Value> =
+            file.profiles.iter().map(|(id, value)| (id.as_str().to_string(), Value::Object(object(value)))).collect();
+        let env: Vec<&String> = file.env.iter().map(|(name, _)| name).collect();
         let mut view = Object::new();
         view.insert("listeners".into(), json!(listeners));
-        view.insert("allowedOrigins".into(), json!(settings.allowed_origins));
-        view.insert("limits".into(), json!(settings.limits));
-        view.insert("discovery".into(), settings.raw.get("discovery").cloned().unwrap_or_else(|| json!({})));
+        view.insert("allowedOrigins".into(), json!(running.allowed_origins));
+        view.insert("limits".into(), json!(running.limits));
+        view.insert("discovery".into(), file.raw.get("discovery").cloned().unwrap_or_else(|| json!({})));
         view.insert("profiles".into(), Value::Object(profiles));
         view.insert("env".into(), json!(env));
-        view.insert("scrubEnv".into(), json!(settings.scrub_env));
+        view.insert("scrubEnv".into(), json!(file.scrub_env));
         view
     }
 
+    /// `daemon.settings`: the effective settings, the last reload's
+    /// refusal and the keys waiting for a restart, with a revision that
+    /// changes with any of them.
+    pub fn settings(&self) -> scryne_protocol::methods::Settings {
+        let live = self.live();
+        let revision =
+            revision_of(&json!({"settings": live.view, "error": live.error, "pendingRestart": live.pending_restart}));
+        scryne_protocol::methods::Settings {
+            settings: live.view.clone(),
+            revision,
+            error: live.error.clone(),
+            pending_restart: live.pending_restart.clone(),
+        }
+    }
+
+    /// The repository walk's bounds, as the settings last applied give them.
+    pub fn discovery(&self) -> Discovery {
+        self.live().discovery.clone()
+    }
+
     /// The launch environment, captured on first use. Blocking: a login
-    /// shell may take seconds.
-    pub fn environment(&self) -> &Variables {
-        self.environment.get_or_init(|| {
+    /// shell may take seconds. A reload that changes `env` or `scrubEnv`
+    /// starts a new capture; launches before it ends wait for it.
+    pub fn environment(&self) -> Arc<Variables> {
+        let capture = Arc::clone(&self.live().environment);
+        let variables = capture.variables.get_or_init(|| {
             let shell = environment::shell();
-            environment::capture(Path::new(&shell), &self.env, &self.scrub_env)
-        })
+            Arc::new(environment::capture(Path::new(&shell), &capture.env, &capture.scrub_env))
+        });
+        Arc::clone(variables)
     }
 
     /// Profile rows in the settings file's order.
     pub fn profiles(&self) -> Vec<Row> {
-        self.initial.iter().filter(|row| row.kind == "profile").cloned().collect()
+        self.live().profiles.clone()
+    }
+
+    /// The keys whose value in `file` differs from the running one and
+    /// waits for the next start.
+    fn waiting(&self, file: &Settings) -> Vec<String> {
+        let mut keys = Vec::new();
+        if file.listeners != self.started.listeners {
+            keys.push("listeners".to_string());
+        }
+        if file.allowed_origins != self.started.allowed_origins {
+            keys.push("allowedOrigins".to_string());
+        }
+        if file.limits != self.started.limits {
+            keys.push("limits".to_string());
+        }
+        keys
+    }
+
+    /// Applies a valid settings file: profile rows change through the
+    /// journal, and the view, discovery and environment settings are
+    /// replaced with them. True when `env` or `scrubEnv` changed, so the
+    /// launch environment must be captured again.
+    pub fn apply(&self, hub: &Hub, file: &Settings, now_ms: u64) -> Result<bool, RpcError> {
+        let profiles = profile_rows(file);
+        let discovery = Self::discovery_of(file, &self.limits)
+            .map_err(|error| RpcError::app(ErrorKind::Io, format!("discovery: {error}")))?;
+        let view = Self::view(&self.started, file);
+        let pending_restart = self.waiting(file);
+        // Under the hub's lock, so `profile.list` and the journal agree.
+        hub.commit(now_ms, |rows| {
+            let mut changes: Vec<RowChange> = rows
+                .values()
+                .filter(|row| row.kind == "profile" && !profiles.iter().any(|kept| kept.id == row.id))
+                .map(|row| remove("profile", &row.id))
+                .collect();
+            changes.extend(
+                profiles
+                    .iter()
+                    .filter(|row| rows.get(&("profile".to_string(), row.id.clone())) != Some(row))
+                    .map(|row| put(row.clone())),
+            );
+            let mut live = self.live();
+            let recapture = live.environment.env != file.env || live.environment.scrub_env != file.scrub_env;
+            if recapture {
+                live.environment = Capture::new(file);
+            }
+            live.profiles = profiles;
+            live.view = view;
+            live.discovery = discovery;
+            live.error = None;
+            live.pending_restart = pending_restart;
+            Ok((changes, recapture))
+        })
+    }
+
+    /// Records a settings file the daemon refused; nothing else changes.
+    pub fn refuse(&self, error: SettingsError) {
+        self.live().error = Some(error);
     }
 
     pub fn root_path(&self, root: &Id) -> Option<PathBuf> {

@@ -10,6 +10,7 @@ pub mod input;
 pub mod light;
 pub mod pending;
 pub mod pool;
+pub mod settings;
 pub mod sync;
 pub mod terminal;
 pub mod wasm;

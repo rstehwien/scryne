@@ -126,7 +126,6 @@ pub struct Git {
     pub runner: Runner,
     repos: Mutex<HashMap<Id, Repo>>,
     wake: Arc<Notify>,
-    pub discovery: Discovery,
     limits: Limits,
 }
 
@@ -222,13 +221,11 @@ fn walk(root: &Path, bounds: &Discovery, stop: &dyn Fn() -> Option<Stop>) -> Res
 }
 
 impl Git {
-    pub fn new(limits: &Limits, settings: &scryne_protocol::types::Object) -> Self {
-        let discovery = Discovery::parse(settings.get("discovery"), limits).expect("settings were checked at load");
+    pub fn new(limits: &Limits) -> Self {
         Self {
             runner: Runner::new(limits.git_concurrency),
             repos: Mutex::new(HashMap::new()),
             wake: Arc::new(Notify::new()),
-            discovery,
             limits: limits.clone(),
         }
     }
@@ -467,7 +464,7 @@ pub async fn discover(
         move || control.as_ref().and_then(|control| control.stop())
     };
     let walked = {
-        let (root, bounds, stop) = (root.clone(), shared.git.discovery.clone(), stop.clone());
+        let (root, bounds, stop) = (root.clone(), shared.workspace.discovery(), stop.clone());
         tokio::task::spawn_blocking(move || walk(&root, &bounds, &stop))
             .await
             .map_err(|_| RpcError::app(ErrorKind::Io, "The walk stopped"))?

@@ -548,8 +548,6 @@ impl Connection {
         match outcome {
             Ok((result, credential_id)) => {
                 self.send(&Response::ok(id, result).to_value());
-                self.shared.register(&self.id, &credential_id, self.commands.clone());
-                self.shared.release_unauthenticated();
                 let outlet = Outlet::with_budget(
                     self.commands.clone(),
                     Arc::clone(&self.queued),
@@ -557,6 +555,8 @@ impl Connection {
                     usize::try_from(self.shared.limits.connection_queue_bytes).unwrap_or(usize::MAX),
                     Arc::clone(&self.shared.memory),
                 );
+                self.shared.register(&self.id, &credential_id, self.commands.clone(), outlet.clone());
+                self.shared.release_unauthenticated();
                 let conn = Conn {
                     id: self.id.clone(),
                     commands: self.commands.clone(),

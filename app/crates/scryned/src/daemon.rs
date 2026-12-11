@@ -5,7 +5,7 @@ use std::fs::{File, OpenOptions};
 use std::io;
 use std::net::{SocketAddr, TcpStream};
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use scryne_protocol::descriptor::Descriptor;
@@ -193,6 +193,7 @@ pub async fn start(paths: &Paths, settings: Settings, clock: Clock) -> io::Resul
     let mut tasks = vec![tokio::spawn(server::watch_credentials(Arc::clone(&shared)))];
     let mut addresses = Vec::new();
     let mut descriptor = None;
+    let mut certified = Vec::new();
     for listener in &settings.listeners {
         let identity = match &listener.certificate {
             None => None,
@@ -223,15 +224,26 @@ pub async fn start(paths: &Paths, settings: Settings, clock: Clock) -> io::Resul
             });
         }
         addresses.push(address);
-        let acceptor = TlsAcceptor::from(identity.server_config()?);
+        let acceptor = Arc::new(Mutex::new(TlsAcceptor::from(identity.server_config()?)));
+        if let Some((certificate, key)) = &listener.certificate {
+            certified.push(server::reload::Certified {
+                address: listener.address.clone(),
+                certificate: certificate.clone(),
+                key: key.clone(),
+                acceptor: Arc::clone(&acceptor),
+            });
+        }
         tasks.push(tokio::spawn(server::accept(Arc::clone(&shared), bound, acceptor)));
     }
     if addresses.is_empty() {
         return Err(io::Error::new(io::ErrorKind::AddrNotAvailable, "no listener started"));
     }
+    // A change to the file from here on is a reload.
+    let _ = shared.settings_file.set(server::reload::SettingsFile::new(paths.settings.clone(), certified));
     if let Some(descriptor) = &descriptor {
         platform::write_private(&paths.descriptor(), &serde_json::to_vec(descriptor).expect("descriptors serialize"))?;
     }
+    tasks.push(tokio::spawn(server::watch_settings(Arc::clone(&shared))));
     tasks.push(crate::terminals::sweep(&shared));
     tasks.push(crate::git::start(&shared));
     Ok(Running { shared, descriptor, addresses, tasks, _lock: lock })

@@ -333,29 +333,29 @@ Developer observations added to Phase 16: none.
 Goal: the daemon applies a changed settings file within five seconds, reports an invalid one, and serves and saves its own file.
 
 ### Tasks
-- [ ] `workspace.rs`: the settings view, profiles, `env`, `scrubEnv` and
+- [x] `workspace.rs`: the settings view, profiles, `env`, `scrubEnv` and
       discovery live behind one lock, so a reload replaces them. Profile
       rows change through the hub's journal. A change to `env` or
       `scrubEnv` captures the launch environment again, off the async
       threads.
-- [ ] `server/mod.rs`: `watch_settings` sits beside `watch_credentials`.
+- [x] `server/mod.rs`: `watch_settings` sits beside `watch_credentials`.
       It polls once a second by size, modification time and digest.
       Parse and validate the whole file before applying any of it: a
       valid file is applied, then `event.settingsChanged`. An invalid file
       sets `error` and changes nothing. Listener certificate files are
       read again into their acceptors.
-- [ ] `daemon.settings` gains `error` and `pendingRestart`: `listeners`,
+- [x] `daemon.settings` gains `error` and `pendingRestart`: `listeners`,
       `allowedOrigins` and `limits` (questions 04, 2).
-- [ ] `daemon.settingsFile` (V) returns the path, the text and a revision
+- [x] `daemon.settingsFile` (V) returns the path, the text and a revision
       (the bytes' digest). For a missing file it returns a commented
       example of every key, with a null revision.
-- [ ] `daemon.saveSettings` (mutation) deduplicates by operation ID.
+- [x] `daemon.saveSettings` (mutation) deduplicates by operation ID.
       Invalid text gets `-32602` with a `SettingsError` in
       `data.details`. A stale revision gets `conflict` with the current
       one. Valid text is written atomically (temporary file and rename),
       then applied as a reload is.
-- [ ] `scryne-client`: typed calls for both methods.
-- [ ] Docs: Daemon settings and environment; `scryned-protocol-next.md`
+- [x] `scryne-client`: typed calls for both methods.
+- [x] Docs: Daemon settings and environment; `scryned-protocol-next.md`
       loses Daemon settings file.
 
 ### Acceptance criteria
@@ -384,6 +384,86 @@ Goal: the daemon applies a changed settings file within five seconds, reports an
 
 ### Notes
 - An invalid file at start still stops the start, as it does today.
+
+### Evidence
+
+Modules changed:
+- `scryne-protocol`: `methods.rs` (`Settings` gains `error` and
+  `pendingRestart`; new `SettingsFile`, `SaveSettings`, `SettingsSaved`;
+  `daemon.settingsFile` (query) and `daemon.saveSettings` (mutation) in the
+  method table); `rpc.rs` (`ErrorKind::Invalid`, code -32602, retry never:
+  the one -32602 that carries `data`).
+- `scryned`: `workspace.rs` (profiles, the settings view, discovery, the
+  launch environment's `env`/`scrubEnv` capture, `error` and
+  `pendingRestart` behind one `Live` lock; `apply` commits profile row
+  changes through the hub's journal and starts a new capture when `env` or
+  `scrubEnv` changed; `refuse`; `settings()`, `discovery()`,
+  `environment() -> Arc<Variables>`; the start settings kept for
+  `pendingRestart`); new `server/reload.rs` (`SettingsFile`: the file's
+  stamp and digest, `check` (one poll), `contents`
+  (`daemon.settingsFile`), `admissible` and `save`
+  (`daemon.saveSettings`), listener `Certified` acceptors read again on
+  every applied reload); `server/mod.rs` (`watch_settings`, polling once a
+  second; `Shared.settings_file`; `Shared::announce` to every ready
+  connection; registered connections keep their outlet; `accept` takes a
+  swappable acceptor); `server/connection.rs` (outlet registered);
+  `server/dispatch.rs` (both methods; invalid text refused before
+  admission); `daemon.rs` (acceptors per listener, the settings file set
+  once listeners start, the watcher task); `git/mod.rs` (discovery read
+  from the workspace; `Git::new` takes limits only); `settings.rs`
+  (`EXAMPLE`, every key commented out; `parse_bytes`, which `load` uses).
+- `scryne-client`: new `settings.rs` (`READ`, `file`, `SaveCall` with
+  `params`, `record`, `refused`, `judge` → `SaveOutcome`).
+- Docs: `scryned-protocol.md` Daemon settings and environment (reload rules,
+  the three methods, `SettingsError`, an exchange the golden test decodes)
+  and the error table (`invalid`); `scryned-protocol-next.md` loses Daemon
+  settings file and its two acceptance bullets.
+
+Tests added:
+- `scryned/tests/settings.rs`: `a_valid_change_on_disk_is_applied_then_announced`,
+  `a_changed_environment_is_captured_again`,
+  `an_invalid_change_keeps_the_running_settings_and_says_where`,
+  `listeners_origins_and_limits_wait_for_the_next_start`,
+  `a_missing_file_reads_as_the_commented_example`,
+  `saving_refuses_invalid_text_and_a_stale_revision_and_applies_valid_text`
+  (including a repeated operation ID and no second reload of the saved
+  file), `saving_a_missing_file_creates_it`,
+  `a_reload_reads_listener_certificates_again`.
+- `scryned` `settings::tests::the_example_is_the_defaults_and_names_every_key`,
+  `text_that_is_not_utf8_is_refused_where_it_stops_being_text`.
+- `scryne-client` `settings::tests::a_save_is_recorded_whole_and_judged_by_its_outcome`,
+  `invalid_text_is_refused_with_its_line_and_column`,
+  `the_file_decodes_with_or_without_a_revision`.
+
+Test count: 1098 before, 1111 after (`cargo test --workspace`, Linux).
+
+Expected text changed: `scryne-protocol` `every_method_has_a_class`, 71
+methods to 73 (the two new methods). No other existing test changed.
+
+Checks: `cargo fmt --check` pass; `cargo clippy` (pedantic, `-D warnings`)
+pass; `cargo test --workspace` pass (1111); wasm32 `scryne-protocol` pass;
+wasm32 `scryne-client` pass; Windows clippy pass; Windows build pass;
+`cargo audit` pass (11 allowed warnings); `cargo deny check licenses` pass.
+
+Drafts used: questions 04, 2 (`limits` waits for the next start and is
+named in `pendingRestart`; the effective view keeps the running limits).
+
+Deviations:
+- `event.settingsChanged` also follows a refused file, as the contract's
+  "either way" says, so a client learns of the new `error`; the revision of
+  `daemon.settings` covers `error` and `pendingRestart`.
+- Invalid save text is refused before admission (no operation record), as
+  an uncompilable watch rule is; a conflict or a success is recorded and
+  deduplicated. The error needed a new `ErrorKind::Invalid`.
+- A save writes through a link to its target, keeps the file's
+  permissions, and creates a missing configuration folder.
+- Only `daemon::start` gives a daemon its settings file; a `Shared` built
+  directly in a test answers `unsupported` to both methods.
+- `discovery` moved from `Git` to the workspace's settings lock.
+- For Phase 04: reload's hook is `Workspace::apply`, called by
+  `server::reload` for every applied file and save.
+
+Developer observations added to Phase 16: none.
 
 ## Phase 04 - Detected launch profiles
 

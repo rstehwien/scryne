@@ -1051,9 +1051,42 @@ pub struct TextHit {
 
 // ----- daemon ----------------------------------------------------------
 
+/// `daemon.settings`: the effective settings, secrets omitted, the last
+/// reload's refusal, and the keys whose file value waits for a restart.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Settings {
     pub settings: Object,
+    pub revision: Revision,
+    #[serde(deserialize_with = "nullable")]
+    pub error: Option<SettingsError>,
+    pub pending_restart: Vec<String>,
+}
+
+/// `daemon.settingsFile`: the file's native path on the daemon's host, its
+/// text, and the digest of its bytes; a commented example and a null
+/// revision when the file is missing.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SettingsFile {
+    pub path: String,
+    pub text: String,
+    #[serde(deserialize_with = "nullable")]
+    pub revision: Option<Revision>,
+}
+
+/// `daemon.saveSettings`: null writes only when the file is absent.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SaveSettings {
+    pub operation_id: Id,
+    pub deadline_ms: Count,
+    pub text: String,
+    #[serde(deserialize_with = "nullable")]
+    pub expected_revision: Option<Revision>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SettingsSaved {
     pub revision: Revision,
 }
 
@@ -1642,6 +1675,7 @@ mutation!(
     SearchText,
     DaemonStop,
     DaemonRetire,
+    SaveSettings,
     TakeControl,
     Resize,
     Release,
@@ -1815,6 +1849,8 @@ methods! {
     "daemon.inspect" => DaemonInspect(Empty) -> Inspect, Query;
     "daemon.stop" => DaemonStop(DaemonStop) -> Stopped, Mutation;
     "daemon.retire" => DaemonRetire(DaemonRetire) -> Retired, Mutation;
+    "daemon.settingsFile" => DaemonSettingsFile(Empty) -> SettingsFile, Query;
+    "daemon.saveSettings" => DaemonSaveSettings(SaveSettings) -> SettingsSaved, Mutation;
     "terminal.attach" => TerminalAttach(Attach) -> Attachment, Query;
     "terminal.ready" => TerminalReady(TerminalReady) -> Ready, Query;
     "terminal.scrollback" => TerminalScrollback(ScrollbackParams) -> ScrollbackRows, Query;
@@ -1963,7 +1999,7 @@ mod tests {
 
     #[test]
     fn every_method_has_a_class() {
-        assert_eq!(METHODS.len(), 71);
+        assert_eq!(METHODS.len(), 73);
         assert!(METHODS.iter().all(|method| class(method).is_some()));
     }
 }

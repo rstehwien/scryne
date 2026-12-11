@@ -49,13 +49,25 @@ impl Settings {
     /// Reads `path`; a missing file is the defaults. A refused file's error
     /// reads `path:line:column: message`.
     pub fn load(path: &Path) -> io::Result<Self> {
-        match std::fs::read_to_string(path) {
-            Ok(text) => Self::parse(&text).map_err(|error| {
+        match std::fs::read(path) {
+            Ok(bytes) => Self::parse_bytes(&bytes).map_err(|error| {
                 let SettingsError { message, line, column } = error;
                 io::Error::new(io::ErrorKind::InvalidData, format!("{}:{line}:{column}: {message}", path.display()))
             }),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
             Err(error) => Err(error),
+        }
+    }
+
+    /// Parses and validates a settings file's bytes: text that is not
+    /// UTF-8 is refused where its first invalid byte is.
+    pub fn parse_bytes(bytes: &[u8]) -> Result<Self, SettingsError> {
+        match std::str::from_utf8(bytes) {
+            Ok(text) => Self::parse(text),
+            Err(error) => {
+                let valid = std::str::from_utf8(&bytes[..error.valid_up_to()]).expect("the prefix is valid");
+                Err(placed(valid, valid.len(), "the file is not UTF-8 text"))
+            }
         }
     }
 
@@ -155,6 +167,56 @@ impl Settings {
         Ok(Self { listeners, allowed_origins, limits, profiles, env, scrub_env, raw })
     }
 }
+
+/// What `daemon.settingsFile` gives for a missing file: every key, each
+/// commented out, so the file as given means the defaults.
+pub const EXAMPLE: &str = r##"# The settings of this workspace's daemon, scryned. Every key is optional:
+# remove the "# " before a line to use it. A saved change applies at once,
+# except listeners, allowedOrigins and limits, which wait for the next start.
+
+# Browser origins that may connect, each exactly scheme://host[:port].
+# allowedOrigins = ["https://desk.example.ts.net:8443"]
+
+# Variables removed from the environment sessions start with.
+# scrubEnv = ["CLAUDECODE"]
+
+# Where the daemon listens; the first loopback address is the local one.
+# [[listeners]]
+# address = "127.0.0.1:0"
+
+# A listener with its own certificate and key, as tailscale cert writes them.
+# [[listeners]]
+# address = "100.64.0.7:7701"
+# certificateFile = "/home/me/tls/desk.crt"
+# keyFile = "/home/me/tls/desk.key"
+
+# Resource limits; each one left out keeps its default.
+# [limits]
+# sessions = 64
+
+# How deep and how long the daemon looks for Git repositories in a root.
+# [discovery]
+# depth = 3
+# excludes = ["node_modules"]
+
+# A launch profile, which New agent or New shell lists.
+# [profiles.claude]
+# name = "Claude"
+# kind = "agent"
+# command = "claude"
+# agent = true
+# restore = "resume"
+# resumeLatest = "claude --continue"
+
+# A watch rule: output that matches marks the session as needing input.
+# [[profiles.claude.watch]]
+# pattern = "Do you want to proceed\\?"
+# status = "needsInput"
+
+# Variables set in the environment sessions start with.
+# [env]
+# EDITOR = "vi"
+"##;
 
 /// A step from a table to one of its keys, or from an array to an item.
 #[derive(Clone, Debug)]
@@ -547,6 +609,35 @@ mod tests {
         let expected = format!("{}:2:1: limit sessions must be positive", path.display());
         assert_eq!(error.to_string(), expected);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The example of a missing file means the defaults as it is, and
+    /// names every key once its settings lines are uncommented.
+    #[test]
+    fn the_example_is_the_defaults_and_names_every_key() {
+        assert_eq!(Settings::parse(EXAMPLE).unwrap(), Settings::default());
+        let setting =
+            |line: &str| line.starts_with('[') || line.split_once(" = ").is_some_and(|(key, _)| !key.contains(' '));
+        let uncommented: String = EXAMPLE
+            .lines()
+            .map(|line| match line.strip_prefix("# ") {
+                Some(rest) if setting(rest) => rest,
+                _ => line,
+            })
+            .fold(String::new(), |text, line| text + line + "\n");
+        let settings = Settings::parse(&uncommented).unwrap_or_else(|error| panic!("{error}\n{uncommented}"));
+        let keys: Vec<&str> = settings.raw.keys().map(String::as_str).collect();
+        for key in KEYS {
+            assert!(keys.contains(key), "the example shows {key}: {keys:?}");
+        }
+        assert_eq!(settings.profiles[0].1.watch.len(), 1);
+    }
+
+    #[test]
+    fn text_that_is_not_utf8_is_refused_where_it_stops_being_text() {
+        let error = Settings::parse_bytes(b"[limits]\nsessions = 8 # caf\xe9\n").unwrap_err();
+        assert_eq!((error.line, error.column), (2, 19), "{error}");
+        assert!(error.message.contains("UTF-8"), "{error}");
     }
 
     #[test]

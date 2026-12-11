@@ -9,7 +9,7 @@ use std::time::Duration;
 use scryne_protocol::methods::{
     Accepted, Acknowledged, Auth, Call, CancelResult, Class, Closed, CredentialIssue, CredentialRevoke,
     CredentialSource, DaemonState, InitializeParams, InitializeResult, Inspect, IssuedCredential, Nonce,
-    OperationResult, PageParams, Ready, Retired, Revoked, Settings, Stopped, Subscribe, Variables, class,
+    OperationResult, PageParams, Ready, Retired, Revoked, Stopped, Subscribe, Variables, class,
 };
 use scryne_protocol::rpc::{ErrorKind, Request, Response, RpcError};
 use scryne_protocol::types::{Digest, Disposition, Id, Operation, OperationState, Page, Platform, Version};
@@ -150,7 +150,7 @@ async fn answer(
     if let Call::DaemonEnvironment(_) = call {
         // A login shell may still be starting: wait for it off the async threads.
         let shared = Arc::clone(shared);
-        let names = tokio::task::spawn_blocking(move || crate::environment::names(shared.workspace.environment()))
+        let names = tokio::task::spawn_blocking(move || crate::environment::names(&shared.workspace.environment()))
             .await
             .map_err(|_| RpcError::app(ErrorKind::Io, "Capturing the environment failed"))?;
         return Ok(to_value(&Variables { variables: names }));
@@ -241,10 +241,8 @@ fn query(shared: &Arc<Shared>, context: &Context, call: Call, request: &Id) -> R
             Ok(to_value(&Closed { closed: shared.state.close(me, &reference.subscription_id) }))
         }
         Call::ProfileList(page) => page_of(shared, &shared.workspace.profiles(), &page),
-        Call::DaemonSettings(_) => Ok(to_value(&Settings {
-            settings: shared.workspace.settings.clone(),
-            revision: shared.workspace.settings_revision.clone(),
-        })),
+        Call::DaemonSettings(_) => Ok(to_value(&shared.workspace.settings())),
+        Call::DaemonSettingsFile(_) => super::reload::contents(shared),
         Call::DaemonInspect(_) => Ok(to_value(&inspect(shared))),
         Call::OperationGet(reference) => {
             Ok(to_value(&OperationResult { operation: shared.ops.get(&reference.operation_id) }))
@@ -489,6 +487,10 @@ async fn mutate(shared: &Arc<Shared>, context: &Context, call: Call, received: I
     if matches!(call, Call::DaemonStop(_) | Call::DaemonRetire(_)) {
         return lifecycle(shared, call, received).await;
     }
+    // Settings text the daemon would refuse refuses the request itself.
+    if let Call::DaemonSaveSettings(params) = &call {
+        super::reload::admissible(shared, params)?;
+    }
     // A rule that does not compile refuses the request itself.
     if let Call::TerminalCreate(params) = &call {
         crate::attention::compile(params.watch.as_deref().unwrap_or_default()).map_err(RpcError::invalid_params)?;
@@ -561,6 +563,7 @@ async fn mutate(shared: &Arc<Shared>, context: &Context, call: Call, received: I
         Call::FileRename(params) => Ok(accepted(files::rename(shared, operation, params).await)),
         Call::FileCopy(params) => Ok(accepted(files::copy(shared, operation, params).await)),
         Call::FileDelete(params) => Ok(accepted(files::delete(shared, operation, params).await)),
+        Call::DaemonSaveSettings(params) => Ok(accepted(super::reload::save(shared, operation, &params))),
         other => {
             let error = unsupported(other.method());
             Ok(accepted(shared.ops.run_now(operation, |_| Err(Failure::Error(error)))))
