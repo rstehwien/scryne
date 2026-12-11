@@ -792,6 +792,7 @@ async fn an_idle_daemon_never_exits() {
         test_trash: None,
         test_version: None,
         test_opener: None,
+        test_no_desktop: false,
     };
     scryned::platform::private_dir(&paths.state).unwrap();
     let mut store = Store::open(&paths.state, 64).unwrap();

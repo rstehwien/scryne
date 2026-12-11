@@ -165,7 +165,10 @@ pub async fn start(paths: &Paths, settings: Settings, clock: Clock) -> io::Resul
     let opener: Arc<dyn crate::opener::Opener> = match &paths.test_opener {
         Some(file) => {
             crate::log!("host.open is recorded in {} and opens nothing (SCRYNED_TEST_OPENER)", file.display());
-            Arc::new(crate::opener::Recorder { file: file.clone(), desktop: true })
+            if paths.test_no_desktop {
+                crate::log!("host.open reports no desktop session (SCRYNED_TEST_NO_DESKTOP)");
+            }
+            Arc::new(crate::opener::Recorder { file: file.clone(), desktop: !paths.test_no_desktop })
         }
         None => Arc::new(crate::opener::NativeOpener),
     };

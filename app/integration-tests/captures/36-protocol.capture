@@ -1,0 +1,17 @@
+# Protocol 0.3 on the workspace bands (021 Phases 01 and 03): beta's
+# daemon speaks protocol 0.4, so its band gives both versions and what to
+# install while alpha works; alpha's settings file gains a [limits] table,
+# which waits for scryned's next start; then a broken line, whose error
+# the band gives with its line and column beside what still waits.
+themes tokyo-night catppuccin-latte terminal
+size 120 36
+daemon-env beta SCRYNED_TEST_PROTOCOL_VERSION 0.4
+wait "the daemon protocol 0.4"
+capture mismatch
+daemon-setting alpha "[limits]"
+daemon-setting alpha "sessions = 32"
+wait "start: limits"
+capture pending-restart
+daemon-setting alpha "[profiles"
+wait "Settings not applied:"
+capture settings-error

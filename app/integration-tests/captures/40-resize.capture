@@ -1,0 +1,16 @@
+# Resize admission (021 Phase 07): another client holds control of a
+# shell at 40×10, so this client's view of it is padded and its footer
+# says another client has control; a deliberate resize here, the
+# window's, is refused, and the status line says so and offers Take
+# control.
+themes tokyo-night catppuccin-latte terminal
+size 150 32
+click "atlas"
+key Ctrl+K a t
+wait "control free"
+hold 40 10
+wait "view only: another client has control · 40×10 padded"
+capture held-elsewhere
+size 140 32
+wait "Sized by another client · Take control"
+capture refused-resize

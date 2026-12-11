@@ -1707,7 +1707,7 @@ Developer observations added to Phase 16: none.
 Goal: captures show 021's visible states in the three themes.
 
 ### Tasks
-- [ ] New scripts, each in `tests/captures.rs`:
+- [x] New scripts, each in `tests/captures.rs`:
   - `36-protocol`: a band with both versions, a band with a settings
     error and its line and column, and `pendingRestart`;
   - `37-profiles`: New agent with settings and detected rows and their
@@ -1717,7 +1717,7 @@ Goal: captures show 021's visible states in the three themes.
   - `39-host-open`: the executable confirmation, and Open and Show
     disabled for `no-desktop`;
   - `40-resize`: `Sized by another client · Take control`.
-- [ ] Fix differences from the mockup in 021's elements.
+- [x] Fix differences from the mockup in 021's elements.
 
 ### Acceptance criteria
 - Each capture renders in tokyo-night, catppuccin-latte and terminal,
@@ -1733,6 +1733,81 @@ Goal: captures show 021's visible states in the three themes.
 
 ### Notes
 - `SCRYNE_CAPTURES` per `captures/README.md`.
+
+### Evidence
+
+Modules changed:
+- `integration-tests/captures/`: new scripts `36-protocol` (beta's band
+  with both versions; alpha's band waiting for the next start on
+  `limits`, then with a settings error at line 11, column 10 beside it),
+  `37-profiles` (New agent here: Fixture agent from the settings, then
+  Claude Code `detected · …/bin/claude`; the profile's menu with Copy
+  settings entry hovered), `38-settings` (beta's `settings.toml` in
+  Source, `= broken` saved and refused at line 1, column 1 with the
+  draft kept, alpha's no-profile dialog with its path and Edit workspace
+  settings…), `39-host-open` (beta with no desktop: the Files menu with
+  Show in file manager hovered for its reason; Open on atlas's
+  `build.cmd` asking first), `40-resize` (another client holding a shell
+  at 40×10: the footer's `view only: another client has control · 40×10
+  padded`, then a window resize refused with `Sized by another client ·
+  Take control`). Each runs under tokyo-night, catppuccin-latte and
+  terminal. `README.md` documents the new steps.
+- `integration-tests/src/capture.rs`: leading steps `detect`,
+  `daemon-env WORKSPACE NAME VALUE` and `program "PATH" "TEXT"`; steps
+  `daemon-setting WORKSPACE "LINE"` and `hold COLS ROWS`. With beta's
+  daemon started again, `scry tui` starts once beta's band shows rather
+  than beacon.
+- `integration-tests/src/sandbox.rs`: `with_agent_and_detection`,
+  `restart_with` (what `with_beta_speaking` now uses), `daemon_settings`,
+  `append_daemon_setting` (the file replaced by a rename, so the watch
+  never reads it half written), `started_showing`.
+- `integration-tests/src/terminal.rs`: `Tty::hold` attaches to a running
+  session as another client, takes control at a size, and renews the
+  lease every second by a same-size `terminal.resize` with its
+  generation, which resets nobody's attachment.
+- `scryned` `paths.rs`, `daemon.rs`: `SCRYNED_TEST_NO_DESKTOP`, with
+  `SCRYNED_TEST_OPENER`, makes the recorder report no desktop session
+  (`Paths.test_no_desktop`); `world.rs` and the daemon tests' `Paths`
+  literals gain the field.
+- `tests/captures.rs`: the five scripts; a `PROTOCOL` table of 021's
+  states and their captures; the Session footer's `held elsewhere` is
+  now captured (`40-resize`) and leaves `NOT_DRAWN`.
+
+Tests added:
+- `tests/captures.rs`: `protocol_mismatch_settings_error_and_pending_restart`,
+  `detected_profiles_and_copy_settings_entry`,
+  `edit_workspace_settings_and_the_no_profile_dialog`,
+  `host_open_executable_and_no_desktop`,
+  `resize_refused_while_another_client_holds_control`,
+  `protocol_settings_profiles_host_open_and_resize_have_review_captures`.
+- Extended: `capture::tests` (the new steps parsed and refused, naming
+  the line), `paths::tests::overrides_win_empty_ones_are_ignored_and_relative_ones_fail`
+  (`SCRYNED_TEST_NO_DESKTOP`).
+
+Test count: 1193 before, 1199 after (`cargo test --workspace`, Linux).
+
+Expected text changed: `capture::tests` `empty`'s refusal names the new
+steps it refuses beside it (`detect`, `hold`, `daemon-env`).
+
+Checks: `cargo fmt --check` pass; `cargo clippy` (pedantic, `-D
+warnings`) pass; `cargo test --workspace` pass (1199); wasm32
+`scryne-protocol` pass; wasm32 `scryne-client` pass; Windows clippy
+pass; Windows build pass; `cargo audit` pass (8 allowed warnings);
+`cargo deny check licenses` pass.
+
+Drafts used: none new.
+
+Deviations:
+- A daemon test seam, `SCRYNED_TEST_NO_DESKTOP`, was added: no child
+  daemon could report `no-desktop`, which `39-host-open` needs.
+- `38-settings`'s no-profile dialog is New agent here's (alpha has no
+  agent profile), as `19-overlays`' `add-a-profile` also shows it.
+- Mockup: the v3.1 mockup draws none of 021's states; the captures'
+  text was read against it for the elements it does draw (band, notes in
+  `text.muted`, menus, dialogs, footer, status line) and no difference was
+  found to fix. Visual judgment stays Phase 16's.
+
+Developer observations added to Phase 16: none.
 
 ## Phase 14 - Walkthrough and docs
 

@@ -16,6 +16,9 @@ use crate::sandbox::Sandbox;
 use crate::shot::Shot;
 use crate::terminal::Tty;
 
+/// The workspaces whose daemons a script may set up: alpha's and beta's.
+const WORKSPACES: [&str; 2] = ["alpha", "beta"];
+
 /// The terminal's size when a script names none.
 pub const SIZE: (u16, u16) = (120, 32);
 
@@ -49,6 +52,12 @@ pub struct Setup {
     pub glyphs: Option<String>,
     /// Whether alpha's daemon offers the fixture agent's launch profile.
     pub agent: bool,
+    /// Whether alpha's daemon detects agents and shells, finding Claude
+    /// Code alone on its login `PATH`.
+    pub detect: bool,
+    /// Variables a workspace's daemon is started again with, once the
+    /// sandbox is built: `(workspace, name, value)`.
+    pub daemon_env: Vec<(String, String, String)>,
     /// Whether the run starts from [`Sandbox::empty`]: no connection
     /// profiles, projects or roots.
     pub empty: bool,
@@ -65,6 +74,8 @@ impl Default for Setup {
             env: BTreeMap::new(),
             glyphs: None,
             agent: false,
+            detect: false,
+            daemon_env: Vec::new(),
             empty: false,
             writes: Vec::new(),
         }
@@ -80,6 +91,9 @@ pub enum Write {
     /// `files "FOLDER" COUNT`: COUNT empty files, `entry-0000.md` on, in
     /// FOLDER.
     Entries(String, u16),
+    /// `program "PATH" "TEXT"`: the text at PATH, marked executable on
+    /// Unix.
+    Program(String, String),
 }
 
 impl Write {
@@ -96,6 +110,17 @@ impl Write {
                 let path = under(path);
                 made(path.parent().expect("a file's folder"));
                 write(&path, text);
+            }
+            Self::Program(path, text) => {
+                let path = under(path);
+                made(path.parent().expect("a file's folder"));
+                write(&path, text);
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
+                        .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+                }
             }
             Self::Entries(folder, count) => {
                 let folder = under(folder);
@@ -145,6 +170,12 @@ pub enum Step {
     Setting(String),
     /// Beta's daemon stops, so what `scry tui` shows of it goes stale.
     StopBeta,
+    /// A line appended to a workspace's daemon settings file, which its
+    /// watch reloads: `(workspace, line)`.
+    DaemonSetting(String, String),
+    /// Another client takes control of alpha's newest session at
+    /// `(cols, rows)` and keeps it until the run ends.
+    Hold(u16, u16),
     Capture(String),
 }
 
@@ -212,7 +243,8 @@ fn named(name: &str) -> bool {
 }
 
 /// The steps that may only lead a script, before `scry tui` starts.
-const LEADING: [&str; 8] = ["theme", "themes", "env", "glyphs", "agent", "empty", "file", "files"];
+const LEADING: [&str; 11] =
+    ["theme", "themes", "env", "glyphs", "agent", "detect", "daemon-env", "empty", "file", "files", "program"];
 
 /// Parses the script `name`; an error names the line.
 pub fn parse(name: &str, source: &str) -> Result<Script, String> {
@@ -250,9 +282,13 @@ pub fn parse(name: &str, source: &str) -> Result<Script, String> {
         return Err(format!("{name}: a setting is read at the next restart, and none follows it"));
     }
     if script.setup.empty {
-        let alone = |step: &Step| matches!(step, Step::StopBeta | Step::Restart(_));
-        if script.setup.agent || script.steps.iter().any(alone) {
-            return Err(format!("{name}: empty starts with no alpha to offer an agent, stop beta in or restart"));
+        let alone = |step: &Step| matches!(step, Step::StopBeta | Step::Restart(_) | Step::Hold(..));
+        let set_up = script.setup.agent || script.setup.detect || !script.setup.daemon_env.is_empty();
+        if set_up || script.steps.iter().any(alone) {
+            return Err(format!(
+                "{name}: empty starts with no alpha to offer an agent, detect, hold in, set a daemon's \
+                 variables for, stop beta in or restart"
+            ));
         }
     }
     Ok(script)
@@ -286,12 +322,28 @@ fn lead(word: &str, rest: &str, setup: &mut Setup) -> Result<(), String> {
         "agent" if setup.agent => return Err("a second agent".into()),
         "agent" if !rest.is_empty() => return Err(format!("nothing may follow agent: {rest}")),
         "agent" => setup.agent = true,
+        "detect" if setup.detect => return Err("a second detect".into()),
+        "detect" if !rest.is_empty() => return Err(format!("nothing may follow detect: {rest}")),
+        "detect" => setup.detect = true,
+        "daemon-env" => {
+            let (workspace, rest) = rest.split_once(char::is_whitespace).ok_or("daemon-env WORKSPACE NAME VALUE")?;
+            let workspace = workspace_of(workspace)?;
+            let (name, value) = variable(rest.trim())?;
+            if setup.daemon_env.iter().any(|(at, set, _)| *at == workspace && *set == name) {
+                return Err(format!("a second daemon-env {workspace} {name}"));
+            }
+            setup.daemon_env.push((workspace, name, value));
+        }
         "empty" if setup.empty => return Err("a second empty".into()),
         "empty" if !rest.is_empty() => return Err(format!("nothing may follow empty: {rest}")),
         "empty" => setup.empty = true,
         "file" => {
             let (path, text) = quoted(rest)?;
             setup.writes.push(Write::File(relative(&path)?, only_text(text)?));
+        }
+        "program" => {
+            let (path, text) = quoted(rest)?;
+            setup.writes.push(Write::Program(relative(&path)?, only_text(text)?));
         }
         "files" => {
             let (folder, count) = quoted(rest)?;
@@ -318,6 +370,15 @@ fn relative(path: &str) -> Result<String, String> {
         Ok(path.to_string())
     } else {
         Err(format!("a path inside the work folder is names separated by /: {path:?}"))
+    }
+}
+
+/// A workspace whose daemon a script sets up: `alpha` or `beta`.
+fn workspace_of(word: &str) -> Result<String, String> {
+    if WORKSPACES.contains(&word) {
+        Ok(word.to_string())
+    } else {
+        Err(format!("a daemon's workspace is alpha or beta, not {word:?}"))
     }
 }
 
@@ -365,6 +426,14 @@ fn step(word: &str, rest: &str, held: &mut bool, script: &Script) -> Result<Step
         "stop" if rest != "beta" => Err(format!("stop beta: only beta's daemon stops, not {rest:?}")),
         "stop" if script.steps.contains(&Step::StopBeta) => Err("beta is already stopped".into()),
         "stop" => Ok(Step::StopBeta),
+        "daemon-setting" => {
+            let (workspace, line) = rest.split_once(char::is_whitespace).ok_or("daemon-setting WORKSPACE \"LINE\"")?;
+            Ok(Step::DaemonSetting(workspace_of(workspace)?, only_text(line.trim())?))
+        }
+        "hold" if script.steps.iter().any(|step| matches!(step, Step::Hold(..))) => {
+            Err("alpha's session is already held".into())
+        }
+        "hold" => size(rest).map(|(cols, rows)| Step::Hold(cols, rows)),
         "click" => Ok(Step::Click(only_target(rest)?)),
         "right-click" => Ok(Step::RightClick(only_target(rest)?)),
         "hover" => Ok(Step::Hover(only_target(rest)?)),
@@ -538,13 +607,27 @@ const SETTLE: Duration = Duration::from_secs(5);
 /// run has its own sandbox, since a script may change files, drafts and
 /// sessions a second run would start from.
 pub fn run(script: &Script, variant: &Variant) -> Vec<Taken> {
-    let mut sandbox = match (script.setup.empty, script.setup.agent) {
-        (true, _) => Sandbox::empty(),
-        (false, true) => Sandbox::with_agent(),
-        (false, false) => Sandbox::new(),
+    let mut sandbox = match (script.setup.empty, script.setup.agent, script.setup.detect) {
+        (true, ..) => Sandbox::empty(),
+        (false, true, true) => Sandbox::with_agent_and_detection(),
+        (false, true, false) => Sandbox::with_agent(),
+        (false, false, true) => Sandbox::with_detected_agent(),
+        (false, false, false) => Sandbox::new(),
     };
     for write in &script.setup.writes {
         write.apply(&sandbox.alpha.work);
+    }
+    for workspace in WORKSPACES {
+        let env: Vec<(&str, &str)> = script
+            .setup
+            .daemon_env
+            .iter()
+            .filter(|(at, ..)| at == workspace)
+            .map(|(_, name, value)| (name.as_str(), value.as_str()))
+            .collect();
+        if !env.is_empty() {
+            sandbox.restart_with(workspace, &env);
+        }
     }
     if let Some(theme) = &variant.theme {
         sandbox.write_theme(theme);
@@ -553,16 +636,22 @@ pub fn run(script: &Script, variant: &Variant) -> Vec<Taken> {
     // `scry tui` and before the sandbox's own.
     let _started = script.setup.empty.then(|| Detached::started_by(&sandbox.alpha, None));
     let env: Vec<(&str, &str)> = variant.env.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
+    // A beta started again with variables of its own may not be usable,
+    // so only its band is waited for.
+    let restarted_beta = script.setup.daemon_env.iter().any(|(workspace, ..)| workspace == "beta");
+    let shown: &[&str] = if restarted_beta { &["atlas", "notes", "beta"] } else { &["atlas", "notes", "beacon"] };
     let start = |sandbox: &Sandbox, (cols, rows): (u16, u16)| {
         if script.setup.empty {
             sandbox.started_empty_with(cols, rows, script.glyphs(), &env)
         } else {
-            sandbox.started_with(cols, rows, script.glyphs(), &env)
+            sandbox.started_showing(cols, rows, script.glyphs(), &env, shown)
         }
     };
     let mut size = script.setup.size;
     let mut tty = start(&sandbox, size);
     let mut held = None;
+    // Dropped before the sandbox, so it lets go while alpha's daemon runs.
+    let mut holder = None;
     let mut taken = Vec::new();
     for step in &script.steps {
         match step {
@@ -594,9 +683,18 @@ pub fn run(script: &Script, variant: &Variant) -> Vec<Taken> {
             }
             // Alpha's, beta's and the host's, in that order.
             Step::StopBeta => drop(sandbox.daemons.remove(1)),
+            Step::DaemonSetting(workspace, line) => sandbox.append_daemon_setting(workspace, line),
+            Step::Hold(cols, rows) => {
+                // `scry ls` lists alpha's sessions oldest first.
+                let listed = crate::out(&sandbox.alpha.scry_ok(&["ls"], ""));
+                let newest = listed.lines().last().and_then(|line| line.split('\t').next());
+                let session = newest.expect("alpha has a session to hold").trim().to_string();
+                holder = Some(Tty::hold(&sandbox.alpha, &session, *cols, *rows));
+            }
             Step::Capture(name) => taken.push(Taken { name: name.clone(), shot: settled(&tty) }),
         }
     }
+    drop(holder);
     taken
 }
 
@@ -753,6 +851,8 @@ right-click "atlas" +2,-1
 hover 4,7
 restart "Typed"
 stop beta
+daemon-setting alpha "[limits]"
+hold 60 12
 drag "README.md" to "Agents is empty." +4,6
 capture tab-drag
 drop
@@ -783,6 +883,8 @@ capture after-the-drop
                 Step::Hover(Target::Cell(4, 7)),
                 Step::Restart("Typed".into()),
                 Step::StopBeta,
+                Step::DaemonSetting("alpha".into(), "[limits]".into()),
+                Step::Hold(60, 12),
                 Step::Drag(text("README.md", (0, 0)), text("Agents is empty.", (4, 6))),
                 Step::Capture("tab-drag".into()),
                 Step::Drop,
@@ -802,6 +904,10 @@ env LABEL "two words"
 env EMPTY ""
 glyphs ascii
 agent
+detect
+daemon-env beta SCRYNED_TEST_PROTOCOL_VERSION 0.4
+daemon-env alpha LABEL "two words"
+program "atlas/build.cmd" "echo built"
 file "atlas/.env" "SECRET=1"
 files "notes/many" 2005
 file "first/plan.md" ""
@@ -822,8 +928,14 @@ capture start
                 env: env.map(|(name, value)| (name.to_string(), value.to_string())).into(),
                 glyphs: Some("ascii".into()),
                 agent: true,
+                detect: true,
+                daemon_env: vec![
+                    ("beta".into(), "SCRYNED_TEST_PROTOCOL_VERSION".into(), "0.4".into()),
+                    ("alpha".into(), "LABEL".into(), "two words".into()),
+                ],
                 empty: false,
                 writes: vec![
+                    Write::Program("atlas/build.cmd".into(), "echo built".into()),
                     Write::File("atlas/.env".into(), "SECRET=1".into()),
                     Write::Entries("notes/many".into(), 2005),
                     Write::File("first/plan.md".into(), String::new()),
@@ -897,6 +1009,10 @@ capture start
         assert_eq!(no_color.1, Variant { theme: Some("tokyo-night".into()), env: no_color_env });
     }
 
+    /// What `empty` refuses beside it.
+    const EMPTY_ALONE: &str = "bad: empty starts with no alpha to offer an agent, detect, hold in, set a daemon's \
+                               variables for, stop beta in or restart";
+
     #[test]
     fn leading_steps_are_refused_naming_the_line() {
         let refused = |source: &str| parse("bad", &format!("{source}\ncapture start")).unwrap_err();
@@ -928,11 +1044,21 @@ capture start
             ("empty\nempty", "bad line 2: a second empty"),
             ("empty now", "bad line 1: nothing may follow empty: now"),
             ("key Enter\nempty", "bad line 2: empty comes before every other step"),
-            ("empty\nagent", "bad: empty starts with no alpha to offer an agent, stop beta in or restart"),
-            (
-                "empty\nkey Enter\nstop beta",
-                "bad: empty starts with no alpha to offer an agent, stop beta in or restart",
-            ),
+            ("empty\nagent", EMPTY_ALONE),
+            ("empty\ndetect", EMPTY_ALONE),
+            ("empty\ndaemon-env beta X 1", EMPTY_ALONE),
+            ("empty\nkey Enter\nstop beta", EMPTY_ALONE),
+            ("empty\nkey Enter\nhold 60 12", EMPTY_ALONE),
+            ("detect\ndetect", "bad line 2: a second detect"),
+            ("detect now", "bad line 1: nothing may follow detect: now"),
+            ("key Enter\ndetect", "bad line 2: detect comes before every other step"),
+            ("daemon-env beta", "bad line 1: daemon-env WORKSPACE NAME VALUE"),
+            ("daemon-env gamma X 1", "bad line 1: a daemon's workspace is alpha or beta, not \"gamma\""),
+            ("daemon-env beta X", "bad line 1: env NAME VALUE"),
+            ("daemon-env beta X 1\ndaemon-env beta X 2", "bad line 2: a second daemon-env beta X"),
+            ("key Enter\ndaemon-env beta X 1", "bad line 2: daemon-env comes before every other step"),
+            ("program \"../x\" \"\"", "bad line 1: a path inside the work folder is names separated by /: \"../x\""),
+            ("key Enter\nprogram \"x\" \"\"", "bad line 2: program comes before every other step"),
             ("file atlas \"x\"", "bad line 1: text goes in double quotes: atlas \"x\""),
             ("file \"atlas/x\"", "bad line 1: text goes in double quotes: "),
             ("file \"../x\" \"\"", "bad line 1: a path inside the work folder is names separated by /: \"../x\""),
@@ -969,6 +1095,11 @@ capture start
             ("restart", "bad line 2: text goes in double quotes: "),
             ("stop alpha", "bad line 2: stop beta: only beta's daemon stops, not \"alpha\""),
             ("stop beta\nstop beta", "bad line 3: beta is already stopped"),
+            ("daemon-setting alpha", "bad line 2: daemon-setting WORKSPACE \"LINE\""),
+            ("daemon-setting gamma \"x\"", "bad line 2: a daemon's workspace is alpha or beta, not \"gamma\""),
+            ("daemon-setting beta x", "bad line 2: text goes in double quotes: x"),
+            ("hold 60", "bad line 2: size COLS ROWS, each 1 to 65535"),
+            ("hold 60 12\nhold 60 12", "bad line 3: alpha's session is already held"),
             ("capture Start", "bad line 2: a capture's name is lowercase letters, digits and hyphens: Start"),
             ("capture start", "bad line 2: a second capture named start"),
         ] {

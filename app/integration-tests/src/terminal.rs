@@ -53,6 +53,13 @@ pub struct Launch {
     pub rows: u16,
 }
 
+/// How a driver starts: a new session, or an attachment to one that runs.
+enum Start {
+    Launch(Launch),
+    /// The session's ID, and the size its control is taken and kept at.
+    Hold(Id, Size),
+}
+
 /// A terminal session of a host daemon, driven by a test.
 pub struct Tty {
     asks: Option<mpsc::UnboundedSender<Ask>>,
@@ -84,6 +91,22 @@ impl Tty {
     /// Starts `launch` in a session of `host`'s daemon, which must answer,
     /// and returns once its first screen is in.
     pub fn start(host: &World, launch: Launch) -> Self {
+        Self::begin(host, Start::Launch(launch))
+    }
+
+    /// Attaches to `world`'s session `session_id` as another client would,
+    /// takes control of it at `cols` by `rows`, and keeps control, renewing
+    /// its lease every second by resizing to that size, until dropped:
+    /// every other client's resize is refused meanwhile.
+    pub fn hold(world: &World, session_id: &str, cols: u16, rows: u16) -> Self {
+        let id: Id = serde_json::from_value(json!(session_id)).expect("a session ID");
+        let size = Size { cols: u32::from(cols), rows: u32::from(rows) };
+        let tty = Self::begin(world, Start::Hold(id, size));
+        tty.wait_until(&format!("the held session at {cols}x{rows}"), |shot| shot.size() == (cols, rows));
+        tty
+    }
+
+    fn begin(host: &World, how: Start) -> Self {
         let descriptor = host.descriptor();
         let endpoint = Endpoint::pinned(&descriptor.url, descriptor.spki_sha256);
         let config = config(descriptor.workspace_id, host.mint());
@@ -93,7 +116,7 @@ impl Tty {
         let shared = Arc::clone(&kept);
         let thread = std::thread::spawn(move || {
             let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-            runtime.block_on(run(endpoint, config, launch, shared, &mut asked, started));
+            runtime.block_on(run(endpoint, config, how, shared, &mut asked, started));
         });
         let started = start.recv().expect("the terminal driver ended before the session started");
         let session_id = started.unwrap_or_else(|error| panic!("the terminal session did not start: {error}"));
@@ -351,7 +374,7 @@ async fn mutate(session: &mut Session, method: &str, mut params: Value) -> Resul
 async fn run(
     endpoint: Endpoint,
     config: Config,
-    launch: Launch,
+    start: Start,
     kept: Arc<Mutex<Kept>>,
     asks: &mut mpsc::UnboundedReceiver<Ask>,
     started: std::sync::mpsc::Sender<Result<String, String>>,
@@ -363,16 +386,19 @@ async fn run(
             return;
         }
     };
-    let session_id = match create(&mut session, &launch).await {
-        Ok(session_id) => session_id,
-        Err(error) => {
-            let _ = started.send(Err(error));
-            session.close().await;
-            return;
-        }
+    let (session_id, hold) = match start {
+        Start::Launch(launch) => match create(&mut session, &launch).await {
+            Ok(session_id) => (session_id, None),
+            Err(error) => {
+                let _ = started.send(Err(error));
+                session.close().await;
+                return;
+            }
+        },
+        Start::Hold(session_id, size) => (session_id, Some(size)),
     };
     let _ = started.send(Ok(session_id.as_str().to_string()));
-    let mut driver = Driver { session, session_id, kept, attached: None, generation: 0 };
+    let mut driver = Driver { session, session_id, kept, attached: None, generation: 0, hold, renewed: None };
     if let Err(error) = driver.drive(asks).await {
         driver.kept.lock().unwrap().failed.get_or_insert(error);
     }
@@ -442,6 +468,8 @@ struct Attached {
     consumed: u64,
     credited: u64,
     input: Input,
+    /// The daemon was told the checkpoint is in: the attachment is ready.
+    ready: bool,
 }
 
 struct Driver {
@@ -451,7 +479,15 @@ struct Driver {
     attached: Option<Attached>,
     /// The control generation last seen.
     generation: u64,
+    /// The size a held session's control is kept at.
+    hold: Option<Size>,
+    /// When the held control was last taken or renewed.
+    renewed: Option<Instant>,
 }
+
+/// How often a held session's lease is renewed: well inside its five
+/// seconds.
+const RENEW: Duration = Duration::from_secs(1);
 
 fn widen(n: u32) -> u64 {
     u64::from(n)
@@ -474,6 +510,9 @@ impl Driver {
                 continue;
             }
             self.send_input().await?;
+            if self.attached.as_ref().is_some_and(|attached| attached.ready) {
+                self.keep_holding().await?;
+            }
             match self.session.wait(asks, Duration::from_millis(50)).await {
                 Err(lost) => return Err(format!("the host daemon's connection: {}", describe(&lost))),
                 Ok(Woke::Daemon) => {}
@@ -511,6 +550,7 @@ impl Driver {
                 bound(limits.terminal_input_bytes),
                 widen(limits.terminal_input_queue_bytes),
             ),
+            ready: false,
             attachment,
         });
         Ok(())
@@ -602,6 +642,7 @@ impl Driver {
         }
         let attached = self.attached.as_mut().expect("attached");
         attached.input.ready();
+        attached.ready = true;
         attached.credited = window;
         self.attachment_call("stream.credit", json!({"stream": output, "through": U64(window)})).await
     }
@@ -639,6 +680,28 @@ impl Driver {
             let frame = Frame { stream, offset, last: false, payload: &bytes };
             self.session.send_frame(frame.encode()).await.map_err(|lost| describe(&lost))?;
         }
+        Ok(())
+    }
+
+    /// For a held session: takes control at its size once attached, then
+    /// renews the lease every [`RENEW`] by resizing to that size, which
+    /// changes nothing else.
+    async fn keep_holding(&mut self) -> Result<(), String> {
+        let Some(size) = self.hold else { return Ok(()) };
+        let Some(renewed) = self.renewed else {
+            self.resize(size).await?;
+            self.renewed = Some(Instant::now());
+            return Ok(());
+        };
+        if renewed.elapsed() < RENEW {
+            return Ok(());
+        }
+        let attachment_id = self.attached.as_ref().expect("attached").attachment.attachment_id.clone();
+        let params = json!({"attachmentId": attachment_id, "expectedGeneration": U64(self.generation), "size": size});
+        mutate(&mut self.session, "terminal.resize", params)
+            .await
+            .map_err(|refused| format!("renewing the held control: {}", refused.message()))?;
+        self.renewed = Some(Instant::now());
         Ok(())
     }
 

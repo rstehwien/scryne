@@ -1,0 +1,22 @@
+# Daemon settings edited in scry tui (021 Phase 10): Edit workspace
+# settings… from beta's band opens beta's daemon's settings.toml as a
+# Source document; a broken line saved is refused with its line and
+# column and the draft kept; then New agent here on atlas, whose daemon
+# has no agent profile, names alpha's settings file and offers Edit
+# workspace settings….
+themes tokyo-night catppuccin-latte terminal
+size 140 36
+right-click "▣ beta" +2,0
+click "Edit workspace settings…"
+wait "[profiles.shell]"
+capture document
+type "= broken"
+key Enter
+wait "Editing draft"
+key Ctrl+S
+wait "not saved: line 1, column 1"
+capture invalid-save
+click "atlas"
+key Ctrl+K a n
+wait "Add an agent profile"
+capture no-profile

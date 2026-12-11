@@ -55,6 +55,11 @@ scripts! {
     find_in_files_dialog_and_results => "33-find-in-files",
     scratch_tabs_and_the_scratch_group => "34-scratches",
     save_as_location_browser_and_conflict => "35-save-as",
+    protocol_mismatch_settings_error_and_pending_restart => "36-protocol",
+    detected_profiles_and_copy_settings_entry => "37-profiles",
+    edit_workspace_settings_and_the_no_profile_dialog => "38-settings",
+    host_open_executable_and_no_desktop => "39-host-open",
+    resize_refused_while_another_client_holds_control => "40-resize",
 }
 
 #[test]
@@ -166,7 +171,14 @@ const WIDGETS: &[(&str, &[Shown])] = &[
         ],
     ),
     ("Keycap", &[("normal", "17-panels", "navigator-focused"), ("hover", "08-hover", "keycap-hover")]),
-    ("Session footer", &[("free", "17-panels", "navigator-unfocused"), ("held here", "17-panels", "terminal-focused")]),
+    (
+        "Session footer",
+        &[
+            ("free", "17-panels", "navigator-unfocused"),
+            ("held here", "17-panels", "terminal-focused"),
+            ("held elsewhere", "40-resize", "held-elsewhere"),
+        ],
+    ),
     (
         "Status line",
         &[
@@ -451,12 +463,56 @@ const EDITING: &[(&str, &[Shown])] = &[
     ),
 ];
 
+/// What spec 021 shows in `scry tui`, each with the script and capture
+/// that show it: a band with both protocol versions, with a settings error
+/// and its line and column, and with what waits for the next start; New
+/// agent's settings and detected rows and a profile's menu; the settings
+/// document, its invalid save and the no-profile dialog's offer; an
+/// executable's confirmation and Open and Show disabled for `no-desktop`;
+/// and a resize refused while another client holds control.
+const PROTOCOL: &[(&str, &[Shown])] = &[
+    (
+        "Workspace band",
+        &[
+            ("both protocol versions", "36-protocol", "mismatch"),
+            ("waiting for the next start", "36-protocol", "pending-restart"),
+            ("a settings error with its line and column", "36-protocol", "settings-error"),
+        ],
+    ),
+    (
+        "Launch profiles",
+        &[
+            ("New agent's settings and detected rows with their paths", "37-profiles", "new-agent"),
+            ("a profile's menu with Copy settings entry", "37-profiles", "profile-menu"),
+        ],
+    ),
+    (
+        "Daemon settings",
+        &[
+            ("the settings document", "38-settings", "document"),
+            ("an invalid save's notice", "38-settings", "invalid-save"),
+            ("the no-profile dialog's offer", "38-settings", "no-profile"),
+        ],
+    ),
+    (
+        "Host open",
+        &[
+            ("an executable's confirmation", "39-host-open", "executable"),
+            ("Open and Show disabled for no-desktop", "39-host-open", "no-desktop"),
+        ],
+    ),
+    (
+        "Resize admission",
+        &[
+            ("held by another client", "40-resize", "held-elsewhere"),
+            ("Sized by another client · Take control", "40-resize", "refused-resize"),
+        ],
+    ),
+];
+
 /// States no screen draws today, so no capture can show them, with why;
 /// unit tests cover each.
-const NOT_DRAWN: &[(&str, &str, &str)] = &[
-    ("Button", "disabled", "no dialog has a button that cannot be chosen"),
-    ("Session footer", "held elsewhere", "a capture script drives one client, and only a second one holds control"),
-];
+const NOT_DRAWN: &[(&str, &str, &str)] = &[("Button", "disabled", "no dialog has a button that cannot be chosen")];
 
 /// The first column of the Values table in `spec`, whose header starts
 /// with `header`.
@@ -535,6 +591,16 @@ fn context_menus_the_layout_button_tab_overflow_and_a_maximized_group_have_revie
 #[test]
 fn selections_the_find_bar_line_numbers_find_in_files_scratches_and_save_as_have_review_captures() {
     let missing = uncovered(EDITING);
+    assert!(missing.is_empty(), "{}", missing.join("\n"));
+}
+
+/// Spec 021: review captures show protocol 0.3's bands, detected profiles,
+/// the settings document and dialogs, host open and resize admission, in
+/// three themes; each script's runs check no RGB colour is drawn under 16
+/// colours and `NO_COLOR`.
+#[test]
+fn protocol_settings_profiles_host_open_and_resize_have_review_captures() {
+    let missing = uncovered(PROTOCOL);
     assert!(missing.is_empty(), "{}", missing.join("\n"));
 }
 

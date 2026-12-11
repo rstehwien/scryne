@@ -1,0 +1,17 @@
+# Detected launch profiles in scry tui (021 Phase 09): alpha's settings
+# list Shell and Fixture agent, and it detects Claude Code on its login
+# PATH; New agent here lists the settings profile first, then the
+# detected one with the path it resolved; a profile's menu, opened by a
+# right-click on its row, offers Copy settings entry, hovered.
+themes tokyo-night catppuccin-latte terminal
+size 140 36
+agent
+detect
+click "atlas"
+key Ctrl+K a n
+wait "detected ·"
+capture new-agent
+right-click "Claude Code"
+wait "Copy settings entry"
+hover "Copy settings entry"
+capture profile-menu

@@ -60,6 +60,7 @@ impl World {
             test_trash: Some(root.join("trash")),
             test_version: None,
             test_opener: Some(root.join("opener.jsonl")),
+            test_no_desktop: false,
         };
         std::fs::write(&paths.settings, SETTINGS).unwrap();
         Self { client: root.join("client"), root, paths, work, env: Vec::new() }

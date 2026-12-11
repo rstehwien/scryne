@@ -27,6 +27,11 @@ pub struct Paths {
     /// `SCRYNED_TEST_OPENER`. A daemon a test starts never opens a window
     /// on the developer's desktop.
     pub test_opener: Option<PathBuf>,
+    /// For tests only: with [`Self::test_opener`], the recorder reports no
+    /// desktop session (`no-desktop`), from `SCRYNED_TEST_NO_DESKTOP` set
+    /// to anything but empty, as a daemon started outside a desktop session
+    /// does.
+    pub test_no_desktop: bool,
 }
 
 impl Paths {
@@ -49,7 +54,8 @@ impl Paths {
         let test_trash = overridden(env, "SCRYNED_TEST_TRASH_DIR")?;
         let test_version = claimed(env, "SCRYNED_TEST_PROTOCOL_VERSION")?;
         let test_opener = overridden(env, "SCRYNED_TEST_OPENER")?;
-        Ok(Self { settings, state, runtime, test_trash, test_version, test_opener })
+        let test_no_desktop = env("SCRYNED_TEST_NO_DESKTOP").is_some_and(|value| !value.is_empty());
+        Ok(Self { settings, state, runtime, test_trash, test_version, test_opener, test_no_desktop })
     }
 
     pub fn descriptor(&self) -> PathBuf {
@@ -166,6 +172,9 @@ mod tests {
         let opener = paths(&[("HOME", "/h"), ("SCRYNED_TEST_OPENER", "/o.jsonl")]).unwrap().test_opener;
         assert_eq!(opener, Some(PathBuf::from("/o.jsonl")));
         assert!(paths(&[("HOME", "/h"), ("SCRYNED_TEST_OPENER", "o.jsonl")]).is_err());
+        assert!(!p.test_no_desktop, "the recorder has a desktop unless a test says it has none");
+        assert!(paths(&[("HOME", "/h"), ("SCRYNED_TEST_NO_DESKTOP", "1")]).unwrap().test_no_desktop);
+        assert!(!paths(&[("HOME", "/h"), ("SCRYNED_TEST_NO_DESKTOP", "")]).unwrap().test_no_desktop);
     }
 
     #[cfg(target_os = "linux")]

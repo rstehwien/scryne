@@ -25,6 +25,7 @@ fn paths(name: &str) -> Paths {
         test_trash: None,
         test_version: None,
         test_opener: None,
+        test_no_desktop: false,
     }
 }
 

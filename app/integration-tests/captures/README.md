@@ -34,8 +34,9 @@ makes is not repeated. Only the script's own runs are written to the page.
 One step per line. Blank lines and lines starting with `#` are ignored.
 Text goes in double quotes and cannot hold a double quote. Leading steps
 come before every step that drives `scry tui`, in any order, each once
-(`env` once per name, `file` and `files` any number of times); a theme's name is lowercase letters, digits and
-hyphens.
+(`env` once per name, `daemon-env` once per workspace and name, `file`,
+`files` and `program` any number of times); a theme's name is lowercase
+letters, digits and hyphens.
 
 | Step | What it does |
 | --- | --- |
@@ -45,8 +46,11 @@ hyphens.
 | `env NAME VALUE` | Leading: sets the variable for `scry tui`; a value with spaces, or an empty one, goes in double quotes |
 | `glyphs SET` | Leading: starts `scry tui --glyphs SET`, `nerd`, `unicode` or `ascii` |
 | `agent` | Leading: alpha's daemon also offers the fixture agent's launch profile, Fixture agent (`../fixtures/fixture-agent.sh`, `.ps1` on Windows), so New agent here starts it |
-| `empty` | Leading: starts from a sandbox with no connection profiles, projects or roots, once `scry tui` shows `No workspaces.`; alpha's daemon does not run until Add workspace… starts it, and it is stopped when the run ends. Not with `agent`, `stop beta` or `restart` |
+| `detect` | Leading: alpha's daemon also detects agents and shells, its login `PATH` a folder holding only an empty executable `claude`, so New agent here lists Claude Code, detected there, after alpha's settings profiles. With `agent` its settings list Shell and Fixture agent; without, none |
+| `daemon-env WORKSPACE NAME VALUE` | Leading, `alpha` or `beta`: once the sandbox is built, that workspace's daemon is started again with the variable set (a value as `env` takes it), and alpha's profile for beta follows beta to its new port. `SCRYNED_TEST_PROTOCOL_VERSION 0.4` makes it claim protocol 0.4; `SCRYNED_TEST_NO_DESKTOP 1` makes its test opener report no desktop session. With beta's set, `scry tui` starts once beta's band shows, not beacon |
+| `empty` | Leading: starts from a sandbox with no connection profiles, projects or roots, once `scry tui` shows `No workspaces.`; alpha's daemon does not run until Add workspace… starts it, and it is stopped when the run ends. Not with `agent`, `detect`, `daemon-env`, `hold`, `stop beta` or `restart` |
 | `file "PATH" "TEXT"` | Leading, any number: writes the text to PATH in alpha's work folder (`atlas/.env`; `atlas` and `notes` are its projects' folders), making its folders |
+| `program "PATH" "TEXT"` | Leading, any number: as `file`, and marked executable on Unix; on Windows a name ending in a `PATHEXT` extension (`.cmd`) is a program |
 | `files "FOLDER" COUNT` | Leading, any number: writes COUNT empty files, `entry-0000.md` on, into FOLDER in alpha's work folder |
 | `key KEY ...` | Keys pressed one after another |
 | `type "TEXT"` | Text typed in one write |
@@ -58,6 +62,8 @@ hyphens.
 | `wait "TEXT"` | Waits up to 30 s for the text anywhere on the screen |
 | `restart "TEXT"` | Waits up to 30 s for a draft holding the text in the recovery store, kills `scry tui` as a crash would, and starts it again at its size once both workspaces show |
 | `setting "LINE"` | Appends the line to the sandbox client's `tui.toml` (`[documents]`, then `line-numbers = false`), which `scry tui` reads at its next start; a `restart` must follow |
+| `daemon-setting WORKSPACE "LINE"` | Appends the line to `alpha`'s or `beta`'s daemon `settings.toml`, the file replaced whole, which the daemon's watch reloads within seconds; wait for what it shows |
+| `hold COLS ROWS` | Another client attaches to alpha's newest session, takes control of it at that size and keeps it, renewing its lease, until the run ends: this client's view of it is view only, and its resizes are refused; once per script |
 | `stop beta` | Stops beta's daemon, so what `scry tui` shows of beta goes stale; once per script |
 | `capture NAME` | Waits for the screen to stay the same for 0.3 s (at most 5 s) and captures it as `NAME`: lowercase letters, digits and hyphens, once per script |
 

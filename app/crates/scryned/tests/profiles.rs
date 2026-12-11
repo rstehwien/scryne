@@ -93,6 +93,7 @@ async fn start(programs: &[&str], settings: &Value) -> Daemon {
         test_trash: None,
         test_version: None,
         test_opener: None,
+        test_no_desktop: false,
     };
     std::fs::create_dir_all(paths.settings.parent().unwrap()).unwrap();
     std::fs::write(&paths.settings, settings_text(&bin, settings)).unwrap();

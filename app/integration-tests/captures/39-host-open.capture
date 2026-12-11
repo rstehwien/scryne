@@ -1,0 +1,31 @@
+# Opening on a workspace's host (021 Phase 06). Beta's daemon has no
+# desktop session (its test opener says so): Show in file manager on
+# beacon's README.md fails with that reason, and then the file menu has
+# Open in default app and Show in file manager disabled, hovered for the
+# reason. Alpha's atlas holds a program, build.cmd (marked executable on
+# Unix, a PATHEXT extension on Windows): Open in default app on it asks
+# first.
+themes tokyo-night catppuccin-latte terminal
+size 140 36
+daemon-env beta SCRYNED_TEST_NO_DESKTOP 1
+program "atlas/build.cmd" "echo built"
+click "beacon"
+key Right
+wait "FILES"
+click "README.md"
+key Ctrl+K f m
+wait "no desktop session"
+key Ctrl+K f
+wait "Show in file manager"
+hover "Show in file manager"
+wait "opens nothing on its host"
+capture no-desktop
+key Esc
+click "beacon"
+key Left
+click "atlas"
+key Right
+click "build.cmd"
+key Ctrl+K f a
+wait "opening it may run it"
+capture executable

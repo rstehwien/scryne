@@ -79,22 +79,66 @@ impl Sandbox {
         self.alpha.root.join("bin").join(if cfg!(windows) { "claude.exe" } else { "claude" })
     }
 
+    /// [`Sandbox::with_agent`] whose alpha also detects its agents and
+    /// shells, as [`Sandbox::with_detected_agent`] does: its settings list
+    /// Shell and Fixture agent, and Claude Code is detected at
+    /// [`Sandbox::detected_agent`].
+    pub fn with_agent_and_detection() -> Self {
+        Self::build(Profiles::AgentDetected)
+    }
+
     /// [`Sandbox::new`] whose beta daemon then claims protocol `version`
     /// (`SCRYNED_TEST_PROTOCOL_VERSION`), as a daemon of another release
     /// would: it is started again with the claim, and alpha's connection
     /// profile for beta follows it to its new port.
     pub fn with_beta_speaking(version: &str) -> Self {
         let mut sandbox = Self::new();
-        let before = sandbox.beta.descriptor().url;
-        drop(sandbox.daemons.remove(1));
-        sandbox.beta.env.push(("SCRYNED_TEST_PROTOCOL_VERSION".into(), version.into()));
-        sandbox.daemons.insert(1, ChildDaemon::serve(&sandbox.beta));
-        let after = sandbox.beta.descriptor().url;
-        let path = sandbox.alpha.client.join("profiles.json");
-        let profiles = std::fs::read_to_string(&path).unwrap();
-        assert!(profiles.contains(&before), "beta's profile names its URL: {profiles}");
-        std::fs::write(&path, profiles.replace(&before, &after)).unwrap();
+        sandbox.restart_with("beta", &[("SCRYNED_TEST_PROTOCOL_VERSION", version)]);
         sandbox
+    }
+
+    /// Stops `workspace`'s daemon, `alpha` or `beta`, and starts it again
+    /// with `env` set over its world's variables; alpha's connection
+    /// profile for beta follows beta to its new port. Logins, roots and
+    /// projects made before stay.
+    pub fn restart_with(&mut self, workspace: &str, env: &[(&str, &str)]) {
+        let index = match workspace {
+            "alpha" => 0,
+            "beta" => 1,
+            _ => panic!("only alpha's or beta's daemon restarts, not {workspace:?}"),
+        };
+        let world = if index == 0 { &mut self.alpha } else { &mut self.beta };
+        let before = world.descriptor().url;
+        drop(self.daemons.remove(index));
+        world.env.extend(env.iter().map(|(name, value)| ((*name).to_string(), (*value).into())));
+        self.daemons.insert(index, ChildDaemon::serve(world));
+        if index == 1 {
+            let after = self.beta.descriptor().url;
+            let path = self.alpha.client.join("profiles.json");
+            let profiles = std::fs::read_to_string(&path).unwrap();
+            assert!(profiles.contains(&before), "beta's profile names its URL: {profiles}");
+            std::fs::write(&path, profiles.replace(&before, &after)).unwrap();
+        }
+    }
+
+    /// The settings file of `workspace`'s daemon, `alpha` or `beta`.
+    pub fn daemon_settings(&self, workspace: &str) -> &Path {
+        match workspace {
+            "alpha" => &self.alpha.paths.settings,
+            "beta" => &self.beta.paths.settings,
+            _ => panic!("only alpha and beta have daemon settings, not {workspace:?}"),
+        }
+    }
+
+    /// Appends `line` to `workspace`'s daemon settings file, replacing the
+    /// file whole (written beside it, then renamed over it), so the daemon's
+    /// watch never reads it half written.
+    pub fn append_daemon_setting(&self, workspace: &str, line: &str) {
+        let path = self.daemon_settings(workspace);
+        let text = appended(&std::fs::read_to_string(path).unwrap_or_default(), line);
+        let beside = path.with_extension("toml.new");
+        std::fs::write(&beside, text).unwrap();
+        std::fs::rename(&beside, path).unwrap();
     }
 
     /// A sandbox with no connection profiles, projects or roots, for the
@@ -229,9 +273,16 @@ impl Sandbox {
     /// [`Sandbox::started`] with the glyph set `glyphs` and `env` as
     /// [`Sandbox::tui_with`] takes it.
     pub fn started_with(&self, cols: u16, rows: u16, glyphs: &str, env: &[(&str, &str)]) -> Tty {
+        self.started_showing(cols, rows, glyphs, env, &["atlas", "notes", "beacon"])
+    }
+
+    /// [`Sandbox::started_with`], drawn once every one of `shown` is on
+    /// the screen: a workspace whose daemon cannot be used shows its band
+    /// and no project.
+    pub fn started_showing(&self, cols: u16, rows: u16, glyphs: &str, env: &[(&str, &str)], shown: &[&str]) -> Tty {
         let tty = self.tui_with(cols, rows, &["--glyphs", glyphs], env);
-        tty.wait_until("both workspaces' projects", |shot| {
-            ["atlas", "notes", "beacon"].iter().all(|name| shot.contains(name))
+        tty.wait_until(&format!("{} on the first screen", shown.join(", ")), |shot| {
+            shown.iter().all(|name| shot.contains(name))
         });
         tty
     }
@@ -346,11 +397,19 @@ enum Profiles {
     AgentInBeta,
     /// No settings profile in alpha's settings, and detection on.
     Detected,
+    /// Shell and Fixture agent, and detection on.
+    AgentDetected,
 }
 
 /// Settings with no launch profile and detection on, whose login `PATH` is
 /// the world's `bin` holding an empty executable `claude`.
 fn detecting(world: &World) -> String {
+    to_toml(&serde_json::json!({"env": {"PATH": plain(&detected_bin(world))}}))
+}
+
+/// The world's `bin`, made holding an empty executable `claude`: the only
+/// folder a detecting daemon's login `PATH` names.
+fn detected_bin(world: &World) -> std::path::PathBuf {
     let bin = world.root.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     let program = bin.join(if cfg!(windows) { "claude.exe" } else { "claude" });
@@ -360,13 +419,14 @@ fn detecting(world: &World) -> String {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
-    to_toml(&serde_json::json!({"env": {"PATH": plain(&bin)}}))
+    bin
 }
 
 /// Settings with the Shell profile and the fixture agent's, its script
 /// written into the world's root; with [`Profiles::Twin`], also Fixture
 /// shell, the same program in a profile not marked as an agent; with
-/// [`Profiles::NoShell`], the fixture agent's alone.
+/// [`Profiles::NoShell`], the fixture agent's alone; with
+/// [`Profiles::AgentDetected`], detection on as in [`detecting`].
 fn with_agent(world: &World, profiles: Profiles) -> String {
     let (script, program): (&str, &[&str]) = if cfg!(windows) {
         (
@@ -394,7 +454,10 @@ fn with_agent(world: &World, profiles: Profiles) -> String {
         Profiles::NoShell => {
             listed.as_object_mut().expect("an object").remove("shell");
         }
-        Profiles::Shell | Profiles::Agent | Profiles::AgentInBeta | Profiles::Detected => {}
+        Profiles::Shell | Profiles::Agent | Profiles::AgentInBeta | Profiles::Detected | Profiles::AgentDetected => {}
+    }
+    if profiles == Profiles::AgentDetected {
+        return to_toml(&serde_json::json!({"env": {"PATH": plain(&detected_bin(world))}, "profiles": listed}));
     }
     to_toml(&serde_json::json!({"profileDetection": {"enabled": false}, "profiles": listed}))
 }
