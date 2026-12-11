@@ -1,0 +1,597 @@
+# Plan 022-getting-started
+
+Status: approved for implementation by the developer's run-through instruction (2026-12-10).
+Spec: [022-getting-started-spec.md](022-getting-started-spec.md).
+Open drafts: [022-getting-started-questions-03.md](022-getting-started-questions-03.md).
+
+Findings from earlier specs taken in: 018 Phase 11's startup notice overwritten (Phase 03) and 021 Phase 14's Detect profiles (Phase 09).
+Not this spec (to the follow-up spec after hand testing): Review changes setting the Changed filter, ratatui's `unstable-rendered-line-info`, two agents' tabs named alike, the palette's target line at 100 columns, Focus mode's hidden New shell here tab, and Enter on the End question.
+
+## Run rules
+
+Phases 01–13 run one at a time, each in a fresh subagent, with a commit at
+each phase's end; Phase 14 is the developer's.
+
+- Pass all nine checks in `AGENTS.md` before marking a phase complete,
+  the wasm32 builds, the Windows cross-build and `cargo audit` included.
+- No protocol change: 022 sends only 0.3 messages. Version numbers change
+  in Phase 01 only (questions 03, 7).
+- No new crate and no new `windows-sys` feature: services run `systemctl`,
+  `loginctl`, `launchctl`, `schtasks` and `reg` as programs. Stop and
+  report if anything more seems needed.
+- Tests never touch the developer's daemon, home, `PATH`, services or
+  installed programs. Install tests use a temporary prefix and HOME.
+  Service tests write definitions under a temporary home and record the
+  service commands through the runner seam. The real service runs only
+  with `SCRYNE_TEST_REAL_SERVICE=1`, under a test name, which CI sets.
+- New test seams, each documented where its variable is read:
+  `SCRYNED_TEST_VERSION` (Phase 01), `SCRYNED_TEST_SERVICE` and
+  `SCRYNED_TEST_SERVICE_NAME` (Phase 05), and `SCRY_TEST_KEYBOARD` and
+  `SCRY_TEST_TERMINAL_LOG` (Phase 02).
+- Daemon behaviour is tested in process in `app/crates/scryned/tests/`
+  (new `service.rs`; extend `daemon.rs`). Client and TUI
+  tests go end to end in `app/integration-tests/tests/` (new
+  `install.rs`, `getting_started.rs` and `docs.rs`); model tests sit
+  beside their module. Visible states get review captures in the three
+  themes of `tests/captures.rs`.
+- A daemon terminal answers no keyboard query, so `scry tui` in a `Tty`
+  sees no keyboard protocol. From Phase 03 the harness's client state
+  marks `scryne` as already told, so earlier tests' screens stay as they
+  are; the notice's own tests clear it.
+- Change an existing test's expected text only where the output itself
+  changed; Evidence lists each.
+- Questions 03's recommendations are drafts. Build them, name them in
+  Evidence, and do not fold them into the spec.
+- Each phase ends with an Evidence block: modules changed, tests added,
+  test count, check results, deviations, drafts used, and developer
+  observations added to Phase 14.
+- An agent never marks a developer observation passed, and an observation
+  never stops the run.
+
+## Gaps
+
+- `app/crates/scry/src/tui/mod.rs:611`: ratatui-image owns the graphics query and drops replies it does not know; questions 03, 1.
+- `app/crates/scry/src/tui/mod.rs:399`: Windows never pushes keyboard flags and needs no notice; questions 03, 2.
+- `app/crates/scry/src/tui/link.rs:170`: every local attempt, the retries included, reads the descriptor without starting a daemon; questions 03, 3.
+- `app/crates/scryne-protocol/src/descriptor.rs:10`: no program version without a token; questions 03, 4.
+- `app/crates/scry/src/tui/navigator.rs:738`: Connect to this machine is offered only when a daemon answers; questions 03, 5.
+
+## Phase 01 - Versions
+
+Goal: `scry`, `scryned` and the protocol carry their own numbers, each version command prints the protocol, and `scry version` names `scry daemon retire` when a newer `scryned` is installed.
+
+### Tasks
+- [ ] `scryned/Cargo.toml` 0.3.0 and `scry/Cargo.toml` 0.1.0 (questions
+      03, 7); library crates stay 0.0.0.
+- [ ] `scryned`: the argument parser leaves `main.rs` for a library
+      module `cli.rs` (`parse(&[&str]) -> Result<Command, Usage>`), so
+      Phase 10's test can parse command lines. `scryned version` prints
+      its version, protocol and build.
+- [ ] `scry`: `Cli` moves from `main.rs` to a library module `cli.rs`
+      for the same reason. `scry --version` adds the protocol.
+- [ ] Seam `SCRYNED_TEST_VERSION` (`paths.rs`, beside
+      `SCRYNED_TEST_PROTOCOL_VERSION`): the version `scryned version`
+      prints and `daemonVersion` (`server/dispatch.rs:104`) gives.
+- [ ] `run::version`: through a local-route profile, run the `scryned`
+      beside `scry` (`scryned_exe`). When it is newer than the daemon and
+      speaks the same protocol, a `note` line names `scry daemon retire`.
+      A protocol mismatch names `retire` and `scry daemon stop`
+      (questions 03, 4). Compare `MAJOR.MINOR.PATCH` with a small parser
+      in `scry`.
+- [ ] Update readers of the changed output: `platform/rows.sh:561`,
+      `rows.ps1`, `tests/cli.rs`, `tests/conformance.rs:481`.
+
+### Acceptance criteria
+- A `scryned` unit test: `CARGO_PKG_VERSION`'s `MAJOR.MINOR` equals
+  `scryne_protocol::types::VERSION` (spec Acceptance 1).
+- `scryned/tests/daemon.rs`: `daemonVersion` follows the seam.
+- `tests/cli.rs`: the three version commands print the protocol. Against
+  a 0.3.0 daemon, with `SCRYNED_BIN` the built `scryned` claiming 0.3.9,
+  `scry version` names `scry daemon retire`. Against a daemon speaking
+  0.2 it names `retire` and `stop`. Through a remote route it compares
+  nothing.
+- Unit tests of the version comparison.
+
+### Out of scope
+- The install scripts (Phase 07).
+
+### Risks / blockers
+- The seam reaches only the process that reads it. The test sets it on
+  `scry`'s side, so the daemon keeps 0.3.0.
+
+### Notes
+- 023 bumps `scryned` to 0.4.0 with the protocol.
+
+## Phase 02 - The startup query and keyboard flags
+
+Goal: one deadline covers the graphics and keyboard protocol queries, and with the protocol Scry pushes and pops `DISAMBIGUATE_ESCAPE_CODES` with `REPORT_ALTERNATE_KEYS`.
+
+### Tasks
+- [ ] New `tui/probe.rs` (questions 03, 1). The graphics query runs as
+      today. Then `CSI ? u` and `CSI c` are written together and read
+      in raw mode to the Device Attributes reply, within what is left of
+      the 1 s. With images off, the keyboard query runs alone. Parse the
+      replies in a pure function over bytes.
+- [ ] `App` keeps the result: the picker and `Keyboard::{Present,
+      Missing, NotAsked}`.
+- [ ] `KeyboardFlags::push` writes both flags. Push only when the
+      protocol is present and `[keyboard] disambiguate` is true; pop as
+      before.
+- [ ] Windows: no query and no push; `NotAsked` (questions 03, 2).
+- [ ] `tui/terminal.rs`: Alt+Shift with punctuation, reported with its
+      shifted key, reaches the session shifted (Alt+Shift+/ as `ESC ?`).
+- [ ] Seams: `SCRY_TEST_KEYBOARD=present` stands in for the reply, and
+      `SCRY_TEST_TERMINAL_LOG` names a file each push and pop is also
+      written to.
+
+### Acceptance criteria
+- `probe` unit tests: a reply with `CSI ? 1 u`, one without, a reply
+  split across reads, other replies before DA1, and a deadline that runs
+  out (`Missing`).
+- `KeyboardFlags` unit tests: push is `ESC [ > 5 u`, pop `ESC [ < 1 u`.
+- `tests/getting_started.rs` (spec Acceptance 3): `scry tui` in a `Tty`
+  with both seams logs that push and its pop at quit. With
+  `disambiguate = false`, or with no seam (`Missing`), it logs nothing.
+- A `terminal` unit test for Alt+Shift+/.
+
+### Out of scope
+- The notice and Keyboard shortcuts (Phase 03); the image check (04).
+
+### Risks / blockers
+- Reading standard input before the input thread starts must leave no
+  bytes behind. A key typed during the query is dropped; say so in the
+  module doc.
+
+### Notes
+- Ghostty, kitty, WezTerm and iTerm2 answer `CSI ? u`; Phase 14 watches
+  them.
+
+## Phase 03 - The keyboard notice and Keyboard shortcuts
+
+Goal: a terminal without the keyboard protocol gets one notice per terminal program, About keeps it, and Keyboard shortcuts gives each missing key's alternative.
+
+### Tasks
+- [ ] Client state (`persist.rs`): the terminal programs already told,
+      keyed by `TERM_PROGRAM`, else `TERM`.
+- [ ] On `Missing`, for a program not yet told: a notice naming
+      Ctrl+Shift+P, Ctrl+Shift+Z, Ctrl+Shift+F and Shift+Enter with their
+      alternatives, and the recommended terminals. Record it once shown.
+- [ ] About (`about.rs`): a Keyboard line, with the notice's text on
+      `Missing`.
+- [ ] Keyboard shortcuts (`screen.rs`): without the protocol,
+      Ctrl+Shift+Z undoes as Ctrl+Z does and Ctrl+Y redoes. It names the
+      keys a terminal such as Ghostty keeps (Ctrl+Shift+P, Ctrl+Shift+F,
+      Shift+PageUp and PageDown) with their alternatives, and on Windows
+      says these keys arrive (questions 03, 2).
+- [ ] Finding (018 Phase 11): notices raised before the first frame (a
+      glyph override's fallback, settings ignored, the keyboard notice)
+      show one after another, the next at the next key, instead of the
+      last replacing the rest. About lists them.
+- [ ] Harness: `World` and `Sandbox` mark `scryne` as told.
+
+### Acceptance criteria
+- `tests/getting_started.rs` (spec Acceptance 3): `scry tui` in a `Tty`
+  with a fresh client state shows the notice. A second start with the
+  same state does not. A different `TERM_PROGRAM` shows it again.
+- `about` and `screen` unit tests: the Keyboard line, and Keyboard
+  shortcuts' text on `Missing`, `Present` and `NotAsked`.
+- An `editing` test: Ctrl+Z (Ctrl+Shift+Z without the protocol) undoes
+  and Ctrl+Y redoes.
+- An `app` test for the finding: two startup notices are each shown.
+
+### Out of scope
+- Changing any binding.
+
+### Risks / blockers
+- Earlier tests read the first screen's status line; the harness mark
+  keeps it as it was.
+
+### Notes
+- Alternatives come from `commands.rs`'s bindings, so the text follows
+  them.
+
+## Phase 04 - The image check
+
+Goal: the first-start check shows a small image with the detected graphics protocol, and No turns inline images off until About or the setting turns them on.
+
+### Tasks
+- [ ] The glyph check (`screen.rs` `glyph_check`, `app/keys.rs`): beside
+      the samples, a small built-in image drawn through the graphics
+      layer (`pixels.rs`) and the protocol's name. Ask whether it shows:
+      Shows (default) or Does not show. Show no image row when
+      `inline-graphics` is already false.
+- [ ] Does not show writes `[documents] inline-graphics = false` through
+      `config::save` (a new `save_inline_graphics`, changing that key
+      only) and turns images off now.
+- [ ] About: `Images: <protocol>` or `Images: off`, with Turn on, which
+      writes `true` and detects again at the next start.
+- [ ] Help › Glyph check reopens both questions.
+
+### Acceptance criteria
+- `config` unit test: `save_inline_graphics` changes only that key.
+- `app` tests: the image row's answers; no row when images are off;
+  Turn on in About writes `true`.
+- `tests/getting_started.rs` (spec Acceptance 3): `scry tui` with no
+  `glyphs` set, answering Does not show, leaves `inline-graphics = false`
+  in `tui.toml`. The next start draws no image.
+
+### Out of scope
+- Other graphics settings.
+
+### Risks / blockers
+- Images over an overlay must be cleared when it closes (`pixels.rs`
+  clipping). If the dialog cannot carry one cleanly, stop and report.
+
+### Notes
+- A `Tty` gets half blocks. The protocol line names what was detected.
+
+## Phase 05 - scryned service on Linux and macOS
+
+Goal: `scryned service install`, `uninstall` and `status` manage a systemd user unit or a launchd agent that restarts the daemon on failure, and suggest `loginctl enable-linger` when linger is off.
+
+### Tasks
+- [ ] New `scryned/src/service/` (`mod.rs`, `systemd.rs`, `launchd.rs`)
+      with a `Runner` seam for the service programs and a home to write
+      under. `cli.rs` gains `service install|uninstall|status`.
+- [ ] Linux: `scryned.service` in `$XDG_CONFIG_HOME/systemd/user`
+      running `scryned serve`, `Restart=on-failure`; then `systemctl
+      --user daemon-reload` and `enable`. The linger suggestion uses
+      `launch::linger` and never runs `loginctl enable-linger`.
+- [ ] macOS: `~/Library/LaunchAgents/com.scryne.scryned.plist`,
+      `KeepAlive` on failure; `launchctl bootstrap|bootout|print`.
+- [ ] Definitions carry the `SCRYNED_*` directory variables set at
+      install. `install` starts it now unless a daemon answers, and says
+      so (questions 03, 6).
+- [ ] `SCRYNED_TEST_SERVICE` names a file the binary records service
+      commands in instead of running them. `SCRYNED_TEST_SERVICE_NAME`
+      names the unit or agent.
+- [ ] CI (`.github/workflows/ci.yml`): `SCRYNE_TEST_REAL_SERVICE: "1"`
+      on all three runners.
+
+### Acceptance criteria
+- `scryned/tests/service.rs` (spec Acceptance 2): under a temporary home,
+  `install` writes the unit or plist with its exact text and runs the
+  expected commands; `uninstall` removes both; `status` reports
+  installed, running and neither. The linger suggestion appears with
+  linger off and not with it on.
+- With `SCRYNE_TEST_REAL_SERVICE=1` on Linux and macOS, a test installs
+  under a test name and temporary daemon directories, sees the daemon
+  answer, uninstalls it and finds it gone.
+
+### Out of scope
+- Windows (Phase 06).
+
+### Risks / blockers
+- `serve` fails when another daemon serves (`daemon.rs:82`). Give that
+  exit its own status and keep the unit and agent from restarting on it.
+- A CI runner without a user manager fails the real test. Report it; do
+  not skip.
+
+### Notes
+- `ExecStart` names `current_exe`, the installed path.
+
+## Phase 06 - scryned service on Windows
+
+Goal: on Windows, `scryned service install` registers a logon task running `scryned start`, falls back to the `Run` value when the task needs administrator rights, and `uninstall` and `status` cover both.
+
+### Tasks
+- [ ] `service/windows.rs`: a Task Scheduler XML for the current user,
+      with a logon trigger for that user, `InteractiveToken`,
+      `LeastPrivilege`, no restart and no time limit, running
+      `scryned.exe start`. Register it with `schtasks /Create /XML /F`.
+- [ ] When `schtasks` is refused for want of rights, write
+      `scryned start` to the `Run` key with `reg add`, and say which was
+      done.
+- [ ] `install` runs `scryned start` once (questions 03, 6).
+      `uninstall` removes the task and the value. `status` reports
+      which is installed and whether a daemon answers.
+- [ ] `docs/platform-testing.md`: the Windows rows name the task.
+
+### Acceptance criteria
+- `scryned/tests/service.rs`, on every platform through the seam: the
+  task XML's exact text and the `schtasks` arguments. A refused
+  `schtasks` leads to `reg add` with the quoted path. `uninstall` and
+  `status` cover both.
+- With `SCRYNE_TEST_REAL_SERVICE=1` on Windows (spec Acceptance 2): a
+  test registers the task under a test name and starts it with
+  `schtasks /Run`. It sees the daemon answer, stops it, removes the task
+  and finds it gone.
+
+### Out of scope
+- A Windows service in session 0 (questions 02, 2).
+
+### Risks / blockers
+- A task's action takes no environment, so the real test's daemon uses
+  the runner's default directories. Stop it with `scry daemon stop`.
+- The runner's account is an administrator, so the `Run` fallback is
+  covered by the seam only; Phase 14 checks a standard user.
+
+### Notes
+- The definitions are built as text, so Linux tests check them too.
+
+## Phase 07 - Install scripts
+
+Goal: `scripts/install.sh` and `scripts/install.ps1` build and install both programs into a prefix, print their versions, and say when the prefix is off `PATH` or the running daemon is older or of another protocol.
+
+### Tasks
+- [ ] `install.sh`: `cargo build --release -p scry -p scryned` in
+      `app/`, then copy both into `--prefix` (default `~/.local/bin`),
+      replacing the old ones and keeping no copies. `--bin DIR` takes
+      built programs instead, as `tui-sandbox.sh` does.
+- [ ] `install.ps1`: the same in PowerShell. A running `.exe` is
+      renamed to `*.old`, and old `*.old` files are deleted at the next
+      install (questions 03, 8).
+- [ ] Both print `scry --version` and `scryned version` from the prefix
+      and say when the prefix is not on `PATH`. They repeat the installed
+      `scry version`'s `note` lines (Phase 01).
+- [ ] `integration-tests/bundle/make.sh`: include both scripts.
+
+### Acceptance criteria
+- `tests/install.rs` (spec Acceptance 1), with `install.sh` on Linux and
+  macOS and `install.ps1` on Windows. Each runs with `--bin` and the
+  built programs into a temporary prefix, with a temporary HOME and a
+  `PATH` without the prefix. Then:
+  - the output names both versions, the protocol, and the prefix
+    missing from `PATH`;
+  - the installed `scry version` and `scryned version` run;
+  - a second install leaves only the two programs (and, on Windows, at
+    most the `*.old` of a running one);
+  - with a running daemon and an installed `scryned` claiming 0.3.9,
+    the output names `scry daemon retire`. With a daemon speaking 0.2,
+    it names `retire` and `stop`.
+- On Windows, a reinstall while the installed `scryned` runs succeeds,
+  and the daemon keeps answering.
+
+### Out of scope
+- `curl | sh` and packages (`TODO.md`).
+
+### Risks / blockers
+- A release build takes minutes, so tests use `--bin`. The walkthrough
+  runs a real build.
+
+### Notes
+- Run `install.ps1` with `-NoProfile -ExecutionPolicy Bypass`.
+
+## Phase 08 - Starting Scry
+
+Goal: `scry` alone opens the TUI on a terminal, `scry tui` starts a stopped local daemon and says so, and a new machine's empty state offers Connect to this machine.
+
+### Tasks
+- [ ] `scry::cli`: `command` becomes optional. With none, when standard
+      input and output are terminals (`IsTerminal`), run `scry tui` with
+      its defaults and `--connection`. Otherwise print the help and exit
+      2. `scry help` and `--help` print the help.
+- [ ] `tui/link.rs` `endpoint`: a local route's first attempt and
+      Reconnect start the daemon as `scry login` does (`local_daemon(..,
+      true)`), but no backoff retry does (questions 03, 3). An update
+      tells the model, and the status line says `Started scryned on this
+      machine`. A remote route never starts one. Update the module doc.
+- [ ] `navigator.rs` empty state: Connect to this machine also when
+      `scryned_exe` exists (questions 03, 5).
+- [ ] The `Tui` help text: drop "never starts a daemon" and
+      "prototype".
+
+### Acceptance criteria
+- `tests/getting_started.rs` (spec Acceptance 3):
+  - in the sandbox with both daemons stopped and `SCRYNED_BIN` the
+    built `scryned`, `scry tui` starts alpha, shows the status line and
+    connects; beta's daemon stays stopped;
+  - after `scry daemon stop` with the TUI open, alpha stays stopped
+    until Reconnect;
+  - `scry` in a `Tty` opens the TUI; `scry` with piped streams prints the
+    help and exits 2; `scry help` exits 0.
+- A navigator test: with no profiles and `scryned` beside `scry`, the
+  empty state offers Connect to this machine.
+
+### Out of scope
+- Starting remote daemons.
+
+### Risks / blockers
+- Started daemons outlive the test. Stop them with `scry daemon stop`,
+  which works on every platform; `stop_detached` is Linux-only.
+
+### Notes
+- `World` keeps `SCRYNED_BIN` pointing at no program, so other tests
+  start nothing.
+
+## Phase 09 - Detect profiles
+
+Goal: `scry tui` and `scry profiles --detect` ask the daemon to detect its profiles again, so an agent installed after the daemon started is listed without a restart.
+
+### Tasks
+- [ ] Finding (021 Phase 14): `Cmd::DetectProfiles` (Detect profiles,
+      Agents, needs a workspace) sends `profile.detect` through the
+      link. The status line says what appeared and went, or that nothing
+      changed.
+- [ ] The no-profile dialog (`sessions.rs` `how_to_add_profile`) offers
+      Detect profiles beside Edit workspace settings….
+- [ ] `scry profiles --detect`: detect, print what appeared and went,
+      then list as today.
+
+### Acceptance criteria
+- `tests/arrangement.rs`: with detection on and a fixture agent put on
+  the daemon's `PATH` after it starts, New agent lists it only after
+  Detect profiles.
+- `tests/cli.rs`: `scry profiles --detect` prints the new profile as
+  `added`.
+- A `commands` unit test: Detect profiles is in the palette and the
+  dialog.
+
+### Out of scope
+- Detecting on a timer.
+
+### Risks / blockers
+- None known.
+
+### Notes
+- `profile.detect` exists (`methods.rs:1910`); only the clients are new.
+
+## Phase 10 - README, the guide and help
+
+Goal: the README says `scry` to start and names the recommended setup, `docs/getting-started.md` covers its ten sections in order, and a test parses every command line in both.
+
+### Tasks
+- [ ] `README.md`: `scry` to start; install with `scripts/install.sh`
+      or `install.ps1`; the recommended setup; a link to the guide.
+      Replace the stale protocol 0.2 text.
+- [ ] `scry tui --help` names the same setup. One constant in `scry`
+      holds the text.
+- [ ] `docs/getting-started.md`, with the spec's ten sections in order.
+      It points at the empty states rather than repeating them. Files
+      come from `scry/src/dirs.rs` and `scryned/src/paths.rs`.
+- [ ] `app/README.md`: protocol 0.3, the install scripts and
+      `scryned service`.
+- [ ] `integration-tests/bundle/make.sh`: include `README.md` and the
+      guide.
+
+### Acceptance criteria
+- `tests/docs.rs` (spec Acceptance 4): every `scry` and `scryned`
+  command line in `README.md` and the guide, in fenced blocks and inline
+  code, parses with `scry::cli` or `scryned::cli`. The guide's `##`
+  headings are the ten sections in order. The README and
+  `scry tui --help` each name Ghostty, kitty, WezTerm, iTerm2,
+  `JetBrainsMono Nerd Font Mono`, `extended-keys on`, `set-clipboard on`
+  and `allow-passthrough on`. Neither calls `scry tui` a prototype.
+
+### Out of scope
+- The walkthrough (Phase 12).
+
+### Risks / blockers
+- Placeholders such as `<name>` do not parse. The guide uses real
+  examples, or the test skips lines marked as templates.
+
+### Notes
+- The sandbox walkthrough stays separate (spec Documentation 3).
+
+## Phase 11 - Review captures
+
+Goal: captures show 022's visible states in the three themes.
+
+### Tasks
+- [ ] New scripts, each in `tests/captures.rs`:
+  - `41-first-start`: the glyph check with its image row, the keyboard
+    notice, and a second startup notice after a key;
+  - `42-starting`: `Started scryned on this machine`, and the empty
+    state with Connect to this machine;
+  - `43-help`: About with the Keyboard and Images lines, and Keyboard
+    shortcuts without the protocol;
+  - `44-detect`: the no-profile dialog with Detect profiles, and the
+    status line after a detection.
+- [ ] Fix differences from the mockup in 022's elements.
+
+### Acceptance criteria
+- Each capture renders in tokyo-night, catppuccin-latte and terminal,
+  with RGB checked under 16 colours and `NO_COLOR`.
+
+### Out of scope
+- Visual judgment (Phase 14).
+
+### Risks / blockers
+- The notice needs a client state without the harness mark. Document
+  the capture step in `captures/README.md`.
+
+### Notes
+- `SCRYNE_CAPTURES` per `captures/README.md`.
+
+## Phase 12 - Walkthrough and docs
+
+Goal: `docs/tui-walkthrough.md` covers 022 with scenarios that run against a scratch sandbox, and the docs describe 022 as shipped.
+
+### Tasks
+- [ ] Walkthrough Scenario 17 covers:
+  - `install.sh` into a scratch prefix, once with a real release build;
+  - the versions, and an update over a running daemon;
+  - `scryned service install` and `status` with `SCRYNED_TEST_SERVICE`,
+    never the real service;
+  - bare `scry`, and `scry tui` starting alpha;
+  - the keyboard notice once, the image check's No, and About's Turn
+    on;
+  - Detect profiles;
+  - following `docs/getting-started.md` from Projects on, in the
+    sandbox.
+- [ ] Drop "prototype" from the walkthrough's opening, and update
+      `docs/handoff.md`, `docs/tui-design.md` (keyboard flags, the
+      notice), `docs/platform-testing.md` (By hand rows for 022),
+      `TODO.md` (022's state, item 10) and `tui/mod.rs`'s module table.
+- [ ] Run every scenario against a scratch sandbox and HOME through the
+      terminal driver, never the developer's own, and list findings.
+
+### Acceptance criteria
+- Every scenario runs as written.
+
+### Out of scope
+- Real login services and other machines (Phase 14).
+
+### Risks / blockers
+- None known.
+
+### Notes
+- Run the scenarios the way 021 Phase 14 did.
+
+## Phase 13 - Findings from Phase 12
+
+Runs before Phase 14, which stays deferred. Takes the Phase 12 findings
+that are 022's own; its tasks are filled in when Phase 12 reports.
+
+Goal: install, services, starting, the terminal checks and the guide behave as the walkthrough describes.
+
+### Tasks
+- [ ] (Filled in from Phase 12's findings, one task and test each.)
+
+### Acceptance criteria
+- One test per task, red before the fix.
+
+### Out of scope
+- Findings outside 022, routed to the follow-up spec.
+
+### Risks / blockers
+- None known.
+
+### Notes
+- A finding that needs a protocol change is routed, not fixed here.
+
+## Phase 14 - Developer testing
+
+Deferred by the developer (2026-12-10) until the daily driver (017–022) is
+ready; integration tests stay current meanwhile.
+
+Goal: the developer records the observations no test can make.
+
+### Tasks
+- [ ] Cross-machine run-through: follow `docs/getting-started.md` from a
+      fresh checkout on the Strix Halo (Ubuntu and Windows), the M4 Mac
+      mini and the MacBook Air. Install, start, run agents on your own
+      projects, and reach a remote workspace over SSH between machines.
+      Not automated: real hosts, keys, networks and your own projects.
+- [ ] In Ghostty, kitty, WezTerm and iTerm2: no keyboard notice;
+      Ctrl+Shift+P, Ctrl+Shift+Z, Ctrl+Shift+F and Shift+Enter arrive;
+      Alt+Shift with punctuation reaches an agent shifted. In a terminal
+      without the protocol, the notice once. Not automated: a particular
+      terminal's key delivery.
+- [ ] tmux with `extended-keys on`, `set-clipboard on` and
+      `allow-passthrough on`: the same keys, copying, and images. Not
+      automated: a real tmux inside a real terminal.
+- [ ] The image check's picture shows, or its absence is told right, in
+      each terminal. Not automated: visual judgment.
+- [ ] After a reboot and login: systemd with and without linger, launchd,
+      and the Windows logon task (and the `Run` value as a standard
+      user). The daemon runs and `scry` connects. Not automated: CI
+      never logs in again, and its Windows account is an administrator.
+- [ ] Updating with agents running: `install.sh` and `install.ps1` with a
+      real release build, then `scry daemon retire`. Not automated: a
+      release build and your own sessions.
+- [ ] Compare the 022 captures with the mockup in each theme. Not
+      automated: visual judgment.
+- [ ] Chosen fixes go to the follow-up spec.
+
+### Acceptance criteria
+- The developer marks every observation passed, failed or deferred.
+
+### Out of scope
+- Fixes (routed to the follow-up spec).
+
+### Risks / blockers
+- None.
+
+### Notes
+- Review captures: `SCRYNE_CAPTURES` per `captures/README.md`.
