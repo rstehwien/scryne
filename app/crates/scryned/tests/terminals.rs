@@ -242,7 +242,12 @@ fn daemon_at(dir: PathBuf, settings: &Value, native: bool) -> Daemon {
     let spawner: Arc<dyn Terminals> =
         if native { Arc::new(scryned::platform::NativeTerminals) } else { Arc::clone(&fakes) as Arc<dyn Terminals> };
     let disk = Arc::new(CountingDisk::default());
-    let adapters = Adapters { spawner, disk: Arc::clone(&disk) as Arc<dyn scryned::platform::Disk>, version: VERSION };
+    let adapters = Adapters {
+        spawner,
+        disk: Arc::clone(&disk) as Arc<dyn scryned::platform::Disk>,
+        version: VERSION,
+        own_path: std::env::var_os("PATH"),
+    };
     let shared = Shared::with_adapters(id, limits, Vec::new(), store, ops, opened, adapters);
     let root = std::fs::canonicalize(dir.join("work")).unwrap();
     Daemon { shared, secret, dir, root, fakes, disk }

@@ -263,8 +263,12 @@ fn daemon_at(dir: PathBuf, settings: &Value) -> Daemon {
     let hooks = Arc::new(Hooks::default());
     std::fs::create_dir_all(dir.join("Trash")).unwrap();
     hooks.trash.lock().unwrap().1 = dir.join("Trash");
-    let adapters =
-        Adapters { spawner: Arc::new(NativeTerminals), disk: Arc::new(TestDisk(Arc::clone(&hooks))), version: VERSION };
+    let adapters = Adapters {
+        spawner: Arc::new(NativeTerminals),
+        disk: Arc::new(TestDisk(Arc::clone(&hooks))),
+        version: VERSION,
+        own_path: std::env::var_os("PATH"),
+    };
     let shared = Shared::with_adapters(id, limits, Vec::new(), store, ops, workspace, adapters);
     let work = std::fs::canonicalize(dir.join("work")).unwrap();
     Daemon { shared, secret, dir, work, hooks }

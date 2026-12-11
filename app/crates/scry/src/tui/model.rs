@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use scryne_client::terminal::Replica;
 use scryne_protocol::events::{Action, RowChange};
+use scryne_protocol::methods::GitProgram;
 use scryne_protocol::screen::{RowData, Update as ScreenUpdate};
 use scryne_protocol::types::{Id, Location, Row, Size, Version};
 use serde_json::Value;
@@ -48,6 +49,8 @@ pub struct DaemonInfo {
     /// The token this connection authenticated with, which Forget and
     /// revoke… revokes.
     pub credential_id: Id,
+    /// The Git program the daemon runs; `None` when it found none.
+    pub git: Option<GitProgram>,
 }
 
 /// One changed file of a repository, as `git.status` lists it.
@@ -97,6 +100,8 @@ pub enum Term {
 pub enum Update {
     Link(Link),
     Daemon(DaemonInfo),
+    /// The daemon's Git program, read again after its settings changed.
+    Git(Option<GitProgram>),
     /// A complete view replacing every row.
     Snapshot(Vec<Row>),
     /// One journal event's changes.
@@ -360,6 +365,11 @@ impl Workspace {
                 self.link = link;
             }
             Update::Daemon(info) => self.daemon = Some(info),
+            Update::Git(git) => {
+                if let Some(daemon) = &mut self.daemon {
+                    daemon.git = git;
+                }
+            }
             Update::Snapshot(rows) => {
                 self.rows = rows.into_iter().map(|row| ((row.kind.clone(), row.id.clone()), row)).collect();
                 let repositories: BTreeSet<Id> = self.rows_of("repository").map(|row| row.id.clone()).collect();

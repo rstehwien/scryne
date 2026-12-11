@@ -1552,6 +1552,7 @@ fn the_daemon_connection_names_who_holds_control() {
         workspace_id: id("w1"),
         connection_id: id("c1"),
         credential_id: id("k1"),
+        git: None,
     };
     app.apply(Message { workspace: 0, update: Update::Daemon(info) });
     attached(&mut app, "s2", 20, 5);
@@ -1960,6 +1961,7 @@ fn a_session_footer_sits_under_its_screen_in_each_control_state_and_fit_leaves_i
         workspace_id: id("w1"),
         connection_id: id("c1"),
         credential_id: id("k1"),
+        git: None,
     };
     app.apply(Message { workspace: 0, update: Update::Daemon(info) });
     attached(&mut app, "s2", 20, 5);

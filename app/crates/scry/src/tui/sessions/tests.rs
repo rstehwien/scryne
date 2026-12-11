@@ -54,6 +54,7 @@ fn workspaces() -> Vec<Workspace> {
         workspace_id: id("w1"),
         connection_id: id("c1"),
         credential_id: id("k1"),
+        git: None,
     };
     alpha.apply(Update::Daemon(info), now);
     alpha.apply(Update::Link(Link::Connected), now);

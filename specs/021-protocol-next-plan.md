@@ -643,21 +643,21 @@ Developer observations added to Phase 16: none.
 Goal: Git requests run the Git the daemon resolved, and `scry version` and About show which.
 
 ### Tasks
-- [ ] `settings.rs`: `git = { path }`. A path that is not an executable
+- [x] `settings.rs`: `git = { path }`. A path that is not an executable
       file is a settings error, with its line and column.
-- [ ] `git/command.rs`: a pure `resolve` that tries the setting, then
+- [x] `git/command.rs`: a pure `resolve` that tries the setting, then
       `git` (`git.exe`) on the login `PATH`, then on the daemon's own
       `PATH`. On macOS, `/usr/bin/git` counts only when `xcode-select -p`
       succeeds. Every run uses the resolved absolute path in place of
       `Command::new("git")`.
-- [ ] Git is resolved at start and on reload. With none resolved, every
+- [x] Git is resolved at start and on reload. With none resolved, every
       Git request gets `unsupported` naming the places searched, and
       discovery waits.
-- [ ] `daemon.settings` gains `git: {path, version}|null`; `git
+- [x] `daemon.settings` gains `git: {path, version}|null`; `git
       --version` runs once per resolution.
-- [ ] `scry version` prints the daemon's Git path and version, and About
+- [x] `scry version` prints the daemon's Git path and version, and About
       (`tui/about.rs`) shows them for each workspace.
-- [ ] Docs: Git; `scryned-protocol-next.md` loses Git program.
+- [x] Docs: Git; `scryned-protocol-next.md` loses Git program.
 
 ### Acceptance criteria
 - Unit tests of `resolve`: each source in turn, macOS's rule with the
@@ -681,6 +681,92 @@ Goal: Git requests run the Git the daemon resolved, and `scry version` and About
 
 ### Notes
 - Discovery started before a reload keeps the Git it started with.
+
+### Evidence
+
+Modules changed:
+- `scryne-protocol` `methods.rs`: `Settings` gains `git`
+  (`GitProgram {path, version}`, nullable, required).
+- `scryned`: `settings.rs` (`git = {path}`, an absolute path to an
+  executable file, refused at the key with its line and column; the example
+  shows `[git]`); `git/command.rs` (pure `resolve` over a `Search`: the
+  setting, the login `PATH`, the daemon's own `PATH`, macOS's
+  `/usr/bin/git` only when `xcode-select -p` succeeds, asked only when that
+  program is found; `version_of`; every run takes the program's path);
+  `git/mod.rs` (`Program`, a resolution per start and reload made once on
+  first use in a `OnceLock`; `resolved`, `program` (`unsupported` naming the
+  places), `changed`; `Git::new` takes the daemon's own `PATH`; the service
+  resolves first and discovers every root once there is a Git, looking again
+  after a reload; a discovery keeps the program it began with);
+  `git/calls.rs` (every read takes the program first; `git.refresh` is
+  `unsupported` once a resolution found none); `detect.rs` (`runnable`
+  public, `lookup_where`, `path_of`); `environment.rs` (`output` public);
+  `workspace.rs` (`git.path` in the live settings and the view;
+  `settings(git)` puts it in the revision); `server/mod.rs`
+  (`Adapters.own_path`); `server/dispatch.rs` (`daemon.settings` waits for
+  the current resolution); `server/reload.rs` (each applied reload renews
+  the resolution and announces again when the program changed);
+  `daemon.rs`.
+- `scry`: `run.rs` (`scry version` prints `git<TAB>path<TAB>version`, or
+  `none found`); `tui/model.rs` (`DaemonInfo.git`, `Update::Git`);
+  `tui/link.rs` (`daemon.settings` read at connect and after
+  `event.settingsChanged`); `tui/about.rs` (a Git line under each reached
+  workspace).
+- Docs: `scryned-protocol.md` (the `git` settings key, resolution rules in
+  Git, `daemon.settings`'s `git` and its exchange, the reload paragraph,
+  `event.settingsChanged` after a changed resolution);
+  `scryned-protocol-next.md` loses Git program and its acceptance bullet.
+
+Tests added:
+- `scryned` `git::command::tests::the_setting_then_the_login_path_then_the_daemons_own`,
+  `with_no_git_the_places_searched_are_named`,
+  `the_macos_shim_counts_only_with_the_command_line_tools` (the check
+  stubbed); `settings::tests::git_path_must_name_an_executable_file`.
+- `scryned/tests/git.rs` (fixture `git` wrappers that log each run and
+  forward to the `git` the tests already need; `git.cmd` on Windows):
+  `git_only_on_the_login_path_is_run_and_named`,
+  `the_git_path_setting_comes_before_any_path`,
+  `with_no_git_requests_name_the_places_searched_and_discovery_waits_for_one`,
+  `a_reload_changes_the_program_used`.
+- `tests/cli.rs` `version_prints_the_daemons_git_path_and_version`.
+
+Test count: 1127 before, 1136 after (`cargo test --workspace`, Linux).
+
+Expected text changed, each because the behaviour or an API changed:
+- `scry` `about::tests::about_names_each_workspace_daemon_and_marks_stale_and_unavailable_ones`
+  gains the Git lines; `DaemonInfo` fixtures in `app/tests.rs`,
+  `projects/tests.rs`, `sessions/tests.rs`, `workspaces/manage/tests.rs`
+  gain `git: None`.
+- `settings::tests::the_example_is_the_defaults_and_names_every_key`: the
+  uncommented example's `git.path` is replaced by the test's own
+  executable, since the path must exist.
+- `scryned/tests/git.rs`
+  `an_observation_running_across_root_removal_does_not_bring_its_row_back`
+  passes the resolved program to `observe`; test `Adapters` in
+  `availability.rs`, `files.rs`, `terminals.rs`, `git.rs` gain `own_path`.
+
+Checks: `cargo fmt --check` pass; `cargo clippy` (pedantic, `-D warnings`)
+pass; `cargo test --workspace` pass (1136); wasm32 `scryne-protocol` pass;
+wasm32 `scryne-client` pass; Windows clippy pass; Windows build pass;
+`cargo audit` pass (11 allowed warnings); `cargo deny check licenses` pass.
+
+Drafts used: none.
+
+Deviations:
+- Fixture `git` programs are logging wrappers rather than links, so a test
+  sees which program ran; Windows uses `git.cmd` as the plan says.
+- `daemon.settings` waits for the current resolution (the first may wait
+  for the login environment's capture); `event.settingsChanged` right
+  after a reload carries the last finished resolution, and a second one
+  follows when the reload's resolution finds another program.
+- A `git.path` whose file is gone by resolution time is passed over and
+  named among the places searched; at parse time it is a settings error.
+- `git.refresh` also answers `unsupported` once a resolution found no Git.
+- The daemon's own `PATH` is an `Adapters` field so in-process tests can
+  have no Git; `scry version` prints `git<TAB>none found` with none.
+
+Developer observations added to Phase 16: none (the macOS launchd row
+already covers Homebrew's Git and the tools dialog).
 
 ## Phase 06 - Host open
 

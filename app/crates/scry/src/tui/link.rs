@@ -15,7 +15,7 @@ use scryne_client::backoff::Backoff;
 use scryne_client::connection::{Config, Lost};
 use scryne_client::sync::{Applied, View};
 use scryne_protocol::events::DaemonEvent;
-use scryne_protocol::methods::{GitStatusItem, Ready, RowsPage, Subscribed};
+use scryne_protocol::methods::{GitProgram, GitStatusItem, Ready, RowsPage, Settings, Subscribed};
 use scryne_protocol::rows::KINDS;
 use scryne_protocol::types::{Id, Page, Row, VERSION};
 use scryned::paths::Paths;
@@ -173,6 +173,10 @@ async fn attempt(worker: &mut Worker, view: &mut View, backoff: &mut Backoff, el
         Err(error @ OpenError::Url(_)) => return Ended::Refused(error.to_string()),
         Err(error) => return Ended::Lost(error.to_string()),
     };
+    let git = match git_of(&mut session).await {
+        Ok(git) => git,
+        Err(ended) => return ended,
+    };
     let initialized = session.initialized();
     let platform = serde_json::to_value(initialized.platform).ok().and_then(|value| value.as_str().map(str::to_string));
     let info = DaemonInfo {
@@ -182,6 +186,7 @@ async fn attempt(worker: &mut Worker, view: &mut View, backoff: &mut Backoff, el
         workspace_id: initialized.workspace_id.clone(),
         connection_id: initialized.connection_id.clone(),
         credential_id: initialized.credential_id.clone(),
+        git,
     };
     if !worker.send(Update::Daemon(info)) {
         return Ended::Quit;
@@ -196,6 +201,16 @@ async fn attempt(worker: &mut Worker, view: &mut View, backoff: &mut Backoff, el
         session.close().await;
     }
     ended
+}
+
+/// The Git program the daemon runs, from `daemon.settings`; `None` when it
+/// found none or the reply says nothing readable.
+async fn git_of(session: &mut Session) -> Result<Option<GitProgram>, Ended> {
+    match session.call("daemon.settings", json!({})).await {
+        Ok(Ok(value)) => Ok(serde_json::from_value::<Settings>(value).ok().and_then(|settings| settings.git)),
+        Ok(Err(_)) => Ok(None),
+        Err(lost) => Err(Ended::Lost(describe(&lost))),
+    }
 }
 
 async fn query<T: DeserializeOwned>(session: &mut Session, method: &str, params: Value) -> Result<T, Ended> {
@@ -397,6 +412,7 @@ async fn follow_terminals(
                             }
                         },
                         DaemonEvent::File(event) => files.event(&out, &event)?,
+                        DaemonEvent::SettingsChanged(_) => out.send(Update::Git(git_of(session).await?))?,
                         DaemonEvent::ResyncRequired(resync) if files.owns(&resync.subscription_id) => {
                             files.resync(&out, &resync.subscription_id, resync.reason)?;
                         }

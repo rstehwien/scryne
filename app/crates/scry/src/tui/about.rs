@@ -86,6 +86,14 @@ pub fn lines(workspaces: &[Workspace], glyphs: &Glyphs, stats: &Stats, styles: &
         let route = if workspace.local { "local" } else { "remote" };
         lines.push(Line::from(format!("  {}  {daemon}", workspace.name)));
         lines.push(Line::styled(format!("    {} · {route} route · {state}", workspace.workspace_id.as_str()), dim));
+        if let Some(daemon) = &workspace.daemon {
+            let git = match &daemon.git {
+                Some(git) if git.version.is_empty() => format!("    Git {}", git.path),
+                Some(git) => format!("    Git {} · {}", git.path, git.version),
+                None => "    no Git found".to_string(),
+            };
+            lines.push(Line::styled(git, dim));
+        }
     }
     lines.push(Line::from(""));
     lines.push(Line::from(format!(
@@ -110,6 +118,7 @@ mod tests {
     use std::collections::BTreeMap;
     use std::time::Instant;
 
+    use scryne_protocol::methods::GitProgram;
     use scryne_protocol::types::Version;
 
     use super::super::glyphs::GlyphSet;
@@ -128,6 +137,7 @@ mod tests {
             workspace_id: id("w1"),
             connection_id: id("c1"),
             credential_id: id("k1"),
+            git: Some(GitProgram { path: "/usr/bin/git".into(), version: "git version 2.43.0".into() }),
         };
         let mut alpha = Workspace::new("alpha", id("w1"), true);
         alpha.apply(Update::Daemon(info("0.0.1")), now);
@@ -135,6 +145,7 @@ mod tests {
         let mut beta = Workspace::new("beta", id("w2"), false);
         beta.apply(Update::Daemon(info("0.0.2")), now);
         beta.apply(Update::Link(Link::Disconnected { reason: "gone".into(), retry: None }), now);
+        beta.apply(Update::Git(None), now);
         let gamma = Workspace::new("gamma", id("w3"), false);
         let glyphs = Glyphs::new(GlyphSet::Ascii, &BTreeMap::new()).0;
         let text: Vec<String> = lines(&[alpha, beta, gamma], &glyphs, &Stats::default(), &Styles::terminal(false))
@@ -147,5 +158,8 @@ mod tests {
         assert!(text.contains(&"  beta  scryned 0.0.2 · protocol 0.2 · linux (stale)".to_string()), "{text:?}");
         assert!(text.contains(&"  gamma  scryned version unavailable".to_string()), "{text:?}");
         assert!(text.contains(&"    w2 · remote route · disconnected".to_string()), "{text:?}");
+        assert!(text.contains(&"    Git /usr/bin/git · git version 2.43.0".to_string()), "{text:?}");
+        assert!(text.contains(&"    no Git found".to_string()), "a reread found none: {text:?}");
+        assert_eq!(text.iter().filter(|line| line.contains("Git")).count(), 2, "none for gamma: {text:?}");
     }
 }

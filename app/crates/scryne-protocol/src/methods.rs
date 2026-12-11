@@ -1060,7 +1060,8 @@ pub struct TextHit {
 // ----- daemon ----------------------------------------------------------
 
 /// `daemon.settings`: the effective settings, secrets omitted, the last
-/// reload's refusal, and the keys whose file value waits for a restart.
+/// reload's refusal, the keys whose file value waits for a restart, and
+/// the Git program the daemon resolved.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
@@ -1069,6 +1070,18 @@ pub struct Settings {
     #[serde(deserialize_with = "nullable")]
     pub error: Option<SettingsError>,
     pub pending_restart: Vec<String>,
+    /// Null when the daemon found no Git.
+    #[serde(deserialize_with = "nullable")]
+    pub git: Option<GitProgram>,
+}
+
+/// The Git program a daemon runs: its absolute path on the daemon's host,
+/// and the first line `git --version` printed (empty when it printed none).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GitProgram {
+    pub path: String,
+    pub version: String,
 }
 
 /// `daemon.settingsFile`: the file's native path on the daemon's host, its

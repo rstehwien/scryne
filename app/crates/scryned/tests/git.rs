@@ -13,11 +13,12 @@ use std::time::Duration;
 use futures_util::{SinkExt, StreamExt};
 use scryne_protocol::frame::Frame;
 use scryne_protocol::methods::CredentialSource;
-use scryne_protocol::types::{Digest, Id, Time};
+use scryne_protocol::types::{Digest, Id, Time, VERSION};
 use scryned::credentials::Store;
 use scryned::journal::{Bounds, Journal};
 use scryned::ops::Operations;
-use scryned::server::{self, Shared, new_id};
+use scryned::platform::{NativeDisk, NativeTerminals};
+use scryned::server::{self, Adapters, Shared, new_id};
 use scryned::settings::{Settings, to_toml};
 use scryned::workspace::Workspace;
 use serde_json::{Value, json};
@@ -97,6 +98,11 @@ impl Drop for Daemon {
 }
 
 fn daemon(settings: &Value) -> Daemon {
+    daemon_with(settings, std::env::var_os("PATH"))
+}
+
+/// A daemon whose own `PATH`, where it looks for Git last, is `own_path`.
+fn daemon_with(settings: &Value, own_path: Option<std::ffi::OsString>) -> Daemon {
     let n = DIRS.fetch_add(1, Ordering::SeqCst);
     let dir = std::env::temp_dir().join(format!("scryned-git-{}-{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -116,7 +122,9 @@ fn daemon(settings: &Value) -> Daemon {
     let ops = Operations::new(journal, Arc::new(|| T0));
     let id = Id::new("w1").unwrap();
     let workspace = Workspace::open(id.clone(), &dir, &settings).unwrap();
-    let shared = Shared::new(id, limits, Vec::new(), store, ops, workspace);
+    let adapters =
+        Adapters { spawner: Arc::new(NativeTerminals), disk: Arc::new(NativeDisk), version: VERSION, own_path };
+    let shared = Shared::with_adapters(id, limits, Vec::new(), store, ops, workspace, adapters);
     let task = scryned::git::start(&shared);
     let work = std::fs::canonicalize(dir.join("work")).unwrap();
     Daemon { shared, secret, dir, work, git: task }
@@ -479,7 +487,8 @@ async fn an_observation_running_across_root_removal_does_not_bring_its_row_back(
     assert_eq!(client.repositories().await, Vec::<Value>::new());
     let id = Id::new(id.as_str().unwrap()).unwrap();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-    let observed = scryned::git::observe(shared, &id, deadline).await;
+    let program = scryned::git::program(shared).await.unwrap();
+    let observed = scryned::git::observe(shared, &id, &program.path, deadline).await;
     assert_eq!(observed.unwrap_err().kind(), Some(scryne_protocol::rpc::ErrorKind::NotFound));
     assert_eq!(client.repositories().await, Vec::<Value>::new(), "the row stays removed");
     assert!(shared.git.place(&id).is_err(), "and the repository is forgotten, so polling never brings it back");
@@ -966,6 +975,188 @@ async fn text_search_stops_on_cancel_stream_cancel_and_disconnect() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     assert_eq!(state["state"], "cancelled", "{state}");
+}
+
+// ----- the Git program --------------------------------------------------------------
+
+/// Folders of programs for one test: `git` wrappers that note each run in
+/// a log and run the `git` this test process runs, which every test here
+/// already needs.
+struct Programs {
+    dir: PathBuf,
+}
+
+impl Drop for Programs {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+impl Programs {
+    fn new() -> Self {
+        let n = DIRS.fetch_add(1, Ordering::SeqCst);
+        let dir = std::env::temp_dir().join(format!("scryned-git-programs-{}-{n}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Self { dir: std::fs::canonicalize(dir).unwrap() }
+    }
+
+    /// The folder `name`, empty unless [`Self::git`] put a program in it.
+    fn folder(&self, name: &str) -> PathBuf {
+        let dir = self.dir.join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// A `git` in the folder `name`: a script on Unix, `git.cmd` on Windows,
+    /// since a link there needs privileges.
+    fn git(&self, name: &str) -> PathBuf {
+        let real = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+            .map(|dir| dir.join(if cfg!(windows) { "git.exe" } else { "git" }))
+            .find(|candidate| candidate.is_file())
+            .expect("git on this process's PATH");
+        let dir = self.folder(name);
+        let log = dir.join("runs.log");
+        if cfg!(windows) {
+            let path = dir.join("git.cmd");
+            std::fs::write(&path, format!("@echo run>>\"{}\"\r\n@\"{}\" %*\r\n", log.display(), real.display()))
+                .unwrap();
+            path
+        } else {
+            let path = dir.join("git");
+            std::fs::write(
+                &path,
+                format!("#!/bin/sh\necho run >> '{}'\nexec '{}' \"$@\"\n", log.display(), real.display()),
+            )
+            .unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+            path
+        }
+    }
+
+    /// How many times the `git` in folder `name` ran.
+    fn runs(&self, name: &str) -> usize {
+        std::fs::read_to_string(self.dir.join(name).join("runs.log")).map_or(0, |log| log.lines().count())
+    }
+}
+
+fn shown(path: &Path) -> Value {
+    json!(path.display().to_string())
+}
+
+/// Gives `daemon` a settings file, as a started daemon has, and reloads it
+/// from `settings`, detection off.
+fn reload(daemon: &Daemon, settings: &Value) {
+    let path = daemon.dir.join("settings.toml");
+    let _ = daemon.shared.settings_file.set(scryned::server::reload::SettingsFile::new(path.clone(), Vec::new()));
+    let mut settings = settings.clone();
+    settings["profileDetection"] = json!({"enabled": false});
+    std::fs::write(&path, to_toml(&settings)).unwrap();
+    scryned::server::reload::check(&daemon.shared);
+}
+
+/// A discovered repository `a` under the root, and its row's ID.
+async fn discovered(client: &mut Client, daemon: &Daemon) -> Value {
+    let root = client.root(&daemon.work).await;
+    let found = client.mutate("git.discover", json!({"rootId": root["rootId"]})).await;
+    assert_eq!(found["found"], 1, "{found}");
+    client.repository(&daemon.work.join("a")).await["id"].clone()
+}
+
+#[tokio::test]
+async fn git_only_on_the_login_path_is_run_and_named() {
+    let programs = Programs::new();
+    let git = programs.git("login");
+    let own = programs.folder("own");
+    let daemon = daemon_with(&json!({"env": {"PATH": shown(git.parent().unwrap())}}), Some(own.into_os_string()));
+    repository(&daemon.work.join("a"), &[("f", "f\n")]);
+    let mut client = connect(&daemon).await;
+    let view = client.result("daemon.settings", json!({})).await;
+    assert_eq!(view["git"]["path"], shown(&git), "{view}");
+    assert!(view["git"]["version"].as_str().unwrap().starts_with("git version"), "{view}");
+    assert_eq!(view["settings"]["git"], json!({}), "git.path is unset");
+
+    let id = discovered(&mut client, &daemon).await;
+    let before = programs.runs("login");
+    let status = client.result("git.status", json!({"repositoryId": id})).await;
+    assert_eq!(status["items"], json!([]), "{status}");
+    assert!(programs.runs("login") > before, "reads run the login PATH's git");
+}
+
+#[tokio::test]
+async fn the_git_path_setting_comes_before_any_path() {
+    let programs = Programs::new();
+    let (login, set) = (programs.git("login"), programs.git("set"));
+    let settings = json!({"env": {"PATH": shown(login.parent().unwrap())}, "git": {"path": shown(&set)}});
+    let daemon = daemon_with(&settings, std::env::var_os("PATH"));
+    repository(&daemon.work.join("a"), &[("f", "f\n")]);
+    let mut client = connect(&daemon).await;
+    let view = client.result("daemon.settings", json!({})).await;
+    assert_eq!(view["git"]["path"], shown(&set), "{view}");
+    assert_eq!(view["settings"]["git"], json!({"path": shown(&set)}));
+    let id = discovered(&mut client, &daemon).await;
+    client.result("git.status", json!({"repositoryId": id})).await;
+    assert!(programs.runs("set") > 1, "the version, discovery and the status ran the setting's git");
+    assert_eq!(programs.runs("login"), 0, "the login PATH's git never ran");
+}
+
+#[tokio::test]
+async fn with_no_git_requests_name_the_places_searched_and_discovery_waits_for_one() {
+    let programs = Programs::new();
+    let (login, own) = (programs.folder("login"), programs.folder("own"));
+    let settings = json!({"env": {"PATH": shown(&login)}});
+    let daemon = daemon_with(&settings, Some(own.clone().into_os_string()));
+    repository(&daemon.work.join("a"), &[("f", "f\n")]);
+    let mut client = connect(&daemon).await;
+    assert_eq!(client.result("daemon.settings", json!({})).await["git"], Value::Null);
+
+    let refused = client.error("git.status", json!({"repositoryId": "gnone"})).await;
+    assert_eq!(refused["data"]["kind"], "unsupported", "{refused}");
+    let message = refused["message"].as_str().unwrap();
+    for place in [login.display().to_string(), own.display().to_string()] {
+        assert!(message.contains(&place), "{message} names {place}");
+    }
+    assert!(message.contains("login PATH") && message.contains("daemon's PATH"), "{message}");
+    assert_eq!(client.error("git.refresh", json!({})).await["data"]["kind"], "unsupported");
+    let root = client.root(&daemon.work).await;
+    let mut operation = client.start("git.discover", json!({"rootId": root["rootId"]})).await;
+    if operation["state"] == "running" {
+        operation = client.outcome(&operation).await;
+    }
+    assert_eq!(operation["state"], "failed", "{operation}");
+    assert_eq!(operation["error"]["data"]["kind"], "unsupported", "{operation}");
+    client.idle(Duration::from_millis(500)).await;
+    assert_eq!(client.repositories().await, Vec::<Value>::new(), "nothing is discovered without Git");
+
+    // A reload that names a Git: the discovery that waited runs.
+    let git = programs.git("set");
+    reload(&daemon, &json!({"env": {"PATH": shown(&login)}, "git": {"path": shown(&git)}}));
+    let row = client.repository(&daemon.work.join("a")).await;
+    assert_eq!(client.result("daemon.settings", json!({})).await["git"]["path"], shown(&git));
+    client.result("git.status", json!({"repositoryId": row["id"]})).await;
+}
+
+#[tokio::test]
+async fn a_reload_changes_the_program_used() {
+    let programs = Programs::new();
+    let (first, second, own) = (programs.git("first"), programs.git("second"), programs.folder("own"));
+    let settings = |git: &Path| json!({"env": {"PATH": shown(&own)}, "git": {"path": shown(git)}});
+    let daemon = daemon_with(&settings(&first), Some(own.clone().into_os_string()));
+    repository(&daemon.work.join("a"), &[("f", "f\n")]);
+    let mut client = connect(&daemon).await;
+    let id = discovered(&mut client, &daemon).await;
+    assert!(programs.runs("first") > 0);
+    assert_eq!(programs.runs("second"), 0);
+
+    reload(&daemon, &settings(&second));
+    assert_eq!(client.result("daemon.settings", json!({})).await["git"]["path"], shown(&second));
+    let before = programs.runs("second");
+    client.result("git.status", json!({"repositoryId": id})).await;
+    assert!(programs.runs("second") > before, "reads run the reloaded program");
 }
 
 /// Records the download streams a text message introduces: the daemon

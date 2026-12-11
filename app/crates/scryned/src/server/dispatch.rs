@@ -205,6 +205,11 @@ async fn answer(
                     .map_err(|_| RpcError::app(ErrorKind::Io, "The name search stopped"))??;
                 Ok(to_value(&hits))
             }
+            Call::DaemonSettings(_) => {
+                // The first resolution of Git may still be under way.
+                let git = crate::git::resolved(shared).await.ok().map(|program| program.info());
+                Ok(to_value(&shared.workspace.settings(git)))
+            }
             Call::ProfileDetect(_) => {
                 // Detection waits for the environment's capture.
                 let shared = Arc::clone(shared);
@@ -252,7 +257,6 @@ fn query(shared: &Arc<Shared>, context: &Context, call: Call, request: &Id) -> R
             Ok(to_value(&Closed { closed: shared.state.close(me, &reference.subscription_id) }))
         }
         Call::ProfileList(page) => page_of(shared, &shared.workspace.profiles(), &page),
-        Call::DaemonSettings(_) => Ok(to_value(&shared.workspace.settings())),
         Call::DaemonSettingsFile(_) => super::reload::contents(shared),
         Call::DaemonInspect(_) => Ok(to_value(&inspect(shared))),
         Call::OperationGet(reference) => {

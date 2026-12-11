@@ -76,6 +76,26 @@ fn login_tokens_and_operations() {
     assert_eq!(code(&world.scry(&["login", "bad/name"], "")), 2);
 }
 
+/// `scry version` names the Git program the daemon runs, here the one its
+/// `git.path` setting gives.
+#[test]
+fn version_prints_the_daemons_git_path_and_version() {
+    let world = World::new();
+    let git = scryne_integration_tests::find("git", &[]).expect("git on PATH, as the Git tests need");
+    let path = Value::String(git.display().to_string());
+    let text = format!("{}\n[git]\npath = {path}\n", scryne_integration_tests::world::SETTINGS);
+    let _daemon = serve(&world, scryned::settings::Settings::parse(&text).unwrap());
+    let secret = world.mint();
+    assert_eq!(code(&world.scry(&["login"], &format!("{secret}\n"))), 0);
+    let version = world.scry(&["version"], "");
+    assert_eq!(code(&version), 0, "{}", err(&version));
+    let line = out(&version).lines().find(|line| line.starts_with("git\t")).map(str::to_string);
+    let line = line.unwrap_or_else(|| panic!("no git line: {}", out(&version)));
+    let fields: Vec<&str> = line.split('\t').collect();
+    assert_eq!(fields[1], git.display().to_string(), "{line}");
+    assert!(fields[2].starts_with("git version"), "{line}");
+}
+
 #[test]
 fn roots_projects_and_inspect() {
     let world = World::new();

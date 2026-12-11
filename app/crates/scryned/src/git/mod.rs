@@ -1,5 +1,7 @@
-//! Git (protocol "Git"): read-only. Repositories are found under roots by a
-//! bounded walk and observed with `git status --porcelain=v2`; each has a
+//! Git (protocol "Git"): read-only. The daemon resolves its Git program at
+//! start and on every settings reload; with none, Git requests are
+//! `unsupported` and discovery waits. Repositories are found under roots by
+//! a bounded walk and observed with `git status --porcelain=v2`; each has a
 //! `repository` row the daemon keeps current by polling its Git directory
 //! and sweeping. Reads (`git.status/diff/log/worktrees`) run `git` itself,
 //! at most `gitConcurrency` at once.
@@ -9,14 +11,14 @@ mod command;
 pub mod parse;
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use scryne_protocol::Limits;
-use scryne_protocol::methods::{Discovered, GitStatusItem};
+use scryne_protocol::methods::{Discovered, GitProgram, GitStatusItem};
 use scryne_protocol::rows::{GitCounts, GitOperation, RepositoryValue};
 use scryne_protocol::rpc::{ErrorKind, RpcError};
 use scryne_protocol::types::{Digest, Id, Location, Row};
@@ -24,9 +26,10 @@ use serde_json::{Value, json};
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
-pub use command::Runner;
+pub use command::{Runner, Search, resolve};
 use parse::{Fields, StatusParser};
 
+use crate::environment::Variables;
 use crate::files::{Files, within};
 use crate::names;
 use crate::ops::{Control, Failure, Stop};
@@ -122,11 +125,39 @@ struct Repo {
     due: bool,
 }
 
+/// The Git program the daemon runs: its absolute path, and the first line
+/// `git --version` printed.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Program {
+    pub path: PathBuf,
+    pub version: String,
+}
+
+impl Program {
+    pub fn info(&self) -> GitProgram {
+        GitProgram { path: self.path.display().to_string(), version: self.version.clone() }
+    }
+}
+
+/// A resolution's outcome: the program, or the places searched.
+pub type Resolved = Result<Arc<Program>, String>;
+
+/// One resolution of the Git program, made on first use.
+struct Resolving {
+    done: OnceLock<Resolved>,
+    /// The outcome of the resolution this one replaced, reported until
+    /// this one is done.
+    before: Option<Resolved>,
+}
+
 pub struct Git {
     pub runner: Runner,
     repos: Mutex<HashMap<Id, Repo>>,
     wake: Arc<Notify>,
     limits: Limits,
+    /// The daemon's own environment, where Git is looked for last.
+    own: Variables,
+    resolving: Mutex<Arc<Resolving>>,
 }
 
 /// A repository's ID: the same directory under the same root is the same
@@ -221,13 +252,51 @@ fn walk(root: &Path, bounds: &Discovery, stop: &dyn Fn() -> Option<Stop>) -> Res
 }
 
 impl Git {
-    pub fn new(limits: &Limits) -> Self {
+    /// The Git service, looking for Git last on `own_path`: the daemon's
+    /// own `PATH`, or a test's.
+    pub fn new(limits: &Limits, own_path: Option<OsString>) -> Self {
+        let is_path =
+            |name: &OsStr| if cfg!(windows) { name.eq_ignore_ascii_case("PATH") } else { name == OsStr::new("PATH") };
+        let mut own: Variables = std::env::vars_os().filter(|(name, _)| !is_path(name)).collect();
+        own.extend(own_path.map(|path| (OsString::from("PATH"), path)));
         Self {
             runner: Runner::new(limits.git_concurrency),
             repos: Mutex::new(HashMap::new()),
             wake: Arc::new(Notify::new()),
             limits: limits.clone(),
+            own,
+            resolving: Mutex::new(Arc::new(Resolving { done: OnceLock::new(), before: None })),
         }
+    }
+
+    fn resolving(&self) -> Arc<Resolving> {
+        Arc::clone(&self.resolving.lock().expect("resolution lock"))
+    }
+
+    /// The program the last finished resolution found, without waiting
+    /// for one under way.
+    pub fn known(&self) -> Option<GitProgram> {
+        let resolving = self.resolving();
+        let outcome = resolving.done.get().or(resolving.before.as_ref());
+        outcome.and_then(|outcome| outcome.as_ref().ok()).map(|program| program.info())
+    }
+
+    /// Why Git requests fail now: the places searched, once a resolution
+    /// found nothing.
+    pub fn missing(&self) -> Option<String> {
+        self.resolving().done.get().and_then(|outcome| outcome.as_ref().err().cloned())
+    }
+
+    /// Starts a new resolution, as a settings reload does: the next Git
+    /// request, or the service's next round, makes it. Returns the
+    /// resolution it replaced, for [`changed`].
+    pub fn renew(&self) -> Replaced {
+        let mut slot = self.resolving.lock().expect("resolution lock");
+        let before = slot.done.get().cloned().or_else(|| slot.before.clone());
+        let replaced = std::mem::replace(&mut *slot, Arc::new(Resolving { done: OnceLock::new(), before }));
+        drop(slot);
+        self.wake.notify_one();
+        Replaced(replaced)
     }
 
     fn repos(&self) -> std::sync::MutexGuard<'_, HashMap<Id, Repo>> {
@@ -293,9 +362,69 @@ impl Git {
     }
 }
 
-/// Observes a repository with one `status` run and publishes its row when
-/// it changed. The entries are kept for `git.status` pages.
-pub async fn observe(shared: &Arc<Shared>, id: &Id, deadline: Instant) -> Result<Arc<Vec<GitStatusItem>>, RpcError> {
+/// Resolves the Git program for `shared`: blocking, as the login
+/// environment may still be being captured.
+fn resolve_for(shared: &Shared) -> Resolved {
+    let setting = shared.workspace.git_setting();
+    let login = || shared.workspace.environment();
+    let tools: &dyn Fn() -> bool = &command::tools_installed;
+    let shim = cfg!(target_os = "macos").then_some((Path::new("/usr/bin/git"), tools));
+    let search = Search { setting: setting.as_deref(), login: &login, own: &shared.git.own, shim };
+    match resolve(&search) {
+        Ok(path) => {
+            let version = command::version_of(&path);
+            crate::log!("Git: {} ({version})", path.display());
+            Ok(Arc::new(Program { path, version }))
+        }
+        Err(searched) => {
+            crate::log!("{searched}");
+            Err(searched)
+        }
+    }
+}
+
+/// A resolution a reload replaced.
+pub struct Replaced(Arc<Resolving>);
+
+/// `resolving`'s outcome, made now if no one has made it, off the async
+/// threads; one under way is waited for.
+async fn finish(shared: &Arc<Shared>, resolving: Arc<Resolving>) -> Resolved {
+    if let Some(done) = resolving.done.get() {
+        return done.clone();
+    }
+    let shared = Arc::clone(shared);
+    tokio::task::spawn_blocking(move || resolving.done.get_or_init(|| resolve_for(&shared)).clone())
+        .await
+        .unwrap_or_else(|_| Err("Resolving Git stopped".into()))
+}
+
+/// The current resolution's outcome, made now if no one has made it.
+pub async fn resolved(shared: &Arc<Shared>) -> Resolved {
+    finish(shared, shared.git.resolving()).await
+}
+
+/// Whether the current resolution found another program than `replaced`
+/// did, once both are done.
+pub async fn changed(shared: &Arc<Shared>, replaced: Replaced) -> bool {
+    let info = |outcome: Resolved| outcome.ok().map(|program| program.info());
+    let before = info(finish(shared, replaced.0).await);
+    before != info(resolved(shared).await)
+}
+
+/// The program Git requests run, or `unsupported` naming the places
+/// searched.
+pub async fn program(shared: &Arc<Shared>) -> Result<Arc<Program>, RpcError> {
+    resolved(shared).await.map_err(|searched| RpcError::app(ErrorKind::Unsupported, searched))
+}
+
+/// Observes a repository with one `status` run of `git` and publishes its
+/// row when it changed. The entries are kept for `git.status` pages.
+pub async fn observe(
+    shared: &Arc<Shared>,
+    id: &Id,
+    program: &Path,
+    deadline: Instant,
+) -> Result<Arc<Vec<GitStatusItem>>, RpcError> {
     let git = &shared.git;
     let repo = git.repos().get(id).cloned().ok_or_else(not_found)?;
     let stamp = stamp_of(&repo.git_dir, &repo.common_dir);
@@ -307,7 +436,7 @@ pub async fn observe(shared: &Arc<Shared>, id: &Id, deadline: Instant) -> Result
         .map(Into::into);
     let ran = git
         .runner
-        .run(&repo.top, &args, deadline, |chunk| {
+        .run(program, &repo.top, &args, deadline, |chunk| {
             fields.feed(chunk, &mut |field| parser.field(field)).map_err(|error| RpcError::app(ErrorKind::Io, error))
         })
         .await;
@@ -326,7 +455,8 @@ pub async fn observe(shared: &Arc<Shared>, id: &Id, deadline: Instant) -> Result
     ran.check("git status")?;
     fields.finish(&mut |field| parser.field(field));
     let status = parser.finish();
-    let remotes = git.runner.text(&repo.top, &[OsStr::new("remote")], deadline, 65_536).await.unwrap_or_default();
+    let remotes =
+        git.runner.text(program, &repo.top, &[OsStr::new("remote")], deadline, 65_536).await.unwrap_or_default();
     let mut items = Vec::with_capacity(status.changes.len());
     let location = |path: &[u8]| {
         let mut location = repo.location.clone();
@@ -438,10 +568,10 @@ fn forget(shared: &Shared, id: &Id) {
 
 /// `git rev-parse` of a directory: its work tree's top, Git directory and
 /// common directory, or `None` outside a repository.
-async fn locate(shared: &Shared, dir: &Path, deadline: Instant) -> Option<(PathBuf, PathBuf, PathBuf)> {
+async fn locate(shared: &Shared, git: &Path, dir: &Path, deadline: Instant) -> Option<(PathBuf, PathBuf, PathBuf)> {
     let args = ["rev-parse", "--path-format=absolute", "--show-toplevel", "--absolute-git-dir", "--git-common-dir"]
         .map(OsStr::new);
-    let output = shared.git.runner.text(dir, &args, deadline, 3 * 65_536).await.ok()?;
+    let output = shared.git.runner.text(git, dir, &args, deadline, 3 * 65_536).await.ok()?;
     let text = String::from_utf8_lossy(&output).into_owned();
     let mut lines = text.lines();
     let mut next = || lines.next().and_then(|line| crate::platform::resolve(Path::new(line)).ok());
@@ -451,7 +581,8 @@ async fn locate(shared: &Shared, dir: &Path, deadline: Instant) -> Option<(PathB
 /// Walks a root for repositories, registers and observes each, sets the
 /// root's own repository, and drops rows of repositories no longer found
 /// when the walk was complete. Without `control` it runs for the daemon,
-/// as `root.add` and a start do.
+/// as `root.add` and a start do. It runs the Git resolved when it began,
+/// whatever a reload resolves meanwhile.
 pub async fn discover(
     shared: &Arc<Shared>,
     root_id: &Id,
@@ -459,6 +590,7 @@ pub async fn discover(
     deadline: Instant,
 ) -> Result<Discovered, Failure> {
     let root = shared.workspace.root_path(root_id).ok_or_else(|| RpcError::app(ErrorKind::NotFound, "No such root"))?;
+    let program = program(shared).await?;
     let stop = {
         let control = control.clone();
         move || control.as_ref().and_then(|control| control.stop())
@@ -481,7 +613,7 @@ pub async fn discover(
         if let Some(stop) = stop() {
             return Err(Failure::Stopped(stop));
         }
-        let Some((top, git_dir, common_dir)) = locate(shared, &dir, deadline).await else { continue };
+        let Some((top, git_dir, common_dir)) = locate(shared, &program.path, &dir, deadline).await else { continue };
         if top != dir && dir != root {
             continue;
         }
@@ -503,7 +635,7 @@ pub async fn discover(
                 digest: None,
                 due: true,
             });
-            if observe(shared, &id, deadline).await.is_ok()
+            if observe(shared, &id, &program.path, deadline).await.is_ok()
                 && let Some(control) = &control
             {
                 control.effects(scryne_protocol::types::Disposition::Partial);
@@ -549,23 +681,33 @@ pub fn discover_soon(shared: &Arc<Shared>, root_id: Id) {
     });
 }
 
-/// Starts the Git service: discovers every root, then observes changed
-/// repositories every two seconds and sweeps all of them every minute
-/// while a subscription includes `repository`, every five otherwise.
+/// Starts the Git service: resolves Git, discovers every root once there
+/// is a Git, then observes changed repositories every two seconds and
+/// sweeps all of them every minute while a subscription includes
+/// `repository`, every five otherwise. Without a Git it waits, looking
+/// again after each reload.
 pub fn start(shared: &Arc<Shared>) -> tokio::task::JoinHandle<()> {
     let weak: Weak<Shared> = Arc::downgrade(shared);
     let wake = Arc::clone(&shared.git.wake);
     tokio::spawn(async move {
-        if let Some(shared) = weak.upgrade() {
-            let deadline = Instant::now() + Duration::from_millis(u64::from(shared.limits.job_deadline_max_ms));
-            for root in shared.state.rows("root") {
-                let _ = discover(&shared, &root.id, None, deadline).await;
-            }
-        }
+        let mut discovered = false;
         let mut swept = Instant::now();
         loop {
             {
                 let Some(shared) = weak.upgrade() else { return };
+                let Ok(program) = resolved(&shared).await else {
+                    drop(shared);
+                    let _ = tokio::time::timeout(POLL, wake.notified()).await;
+                    continue;
+                };
+                if !discovered {
+                    discovered = true;
+                    let deadline = Instant::now() + Duration::from_millis(u64::from(shared.limits.job_deadline_max_ms));
+                    for root in shared.state.rows("root") {
+                        let _ = discover(&shared, &root.id, None, deadline).await;
+                    }
+                    swept = Instant::now();
+                }
                 let every = if shared.state.watching("repository") { SWEEP_WATCHED } else { SWEEP_IDLE };
                 let sweep = swept.elapsed() >= every;
                 if sweep {
@@ -573,7 +715,7 @@ pub fn start(shared: &Arc<Shared>) -> tokio::task::JoinHandle<()> {
                 }
                 let deadline = Instant::now() + Duration::from_millis(u64::from(shared.limits.deadline_max_ms));
                 let due = shared.git.due(sweep);
-                let runs = due.iter().map(|id| observe(&shared, id, deadline));
+                let runs = due.iter().map(|id| observe(&shared, id, &program.path, deadline));
                 for result in futures_util::future::join_all(runs).await {
                     if let Err(error) = result
                         && error.kind() != Some(ErrorKind::NotFound)

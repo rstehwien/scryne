@@ -15,7 +15,7 @@ pub type Variables = Vec<(OsString, OsString)>;
 
 /// Runs `command` and returns its stdout, or `None` when it fails or takes
 /// longer than [`CAPTURE`].
-fn output(mut command: Command) -> Option<Vec<u8>> {
+pub fn output(mut command: Command) -> Option<Vec<u8>> {
     let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
     let mut stdout = child.stdout.take()?;
     let reader = std::thread::spawn(move || {

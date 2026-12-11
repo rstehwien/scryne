@@ -41,8 +41,11 @@ pub async fn discover_job(shared: &Arc<Shared>, operation: Operation, params: Gi
         .await
 }
 
-/// `git.refresh`.
+/// `git.refresh`: `unsupported` once a resolution found no Git.
 pub fn refresh(shared: &Shared, repository: Option<&Id>) -> Result<Value, RpcError> {
+    if let Some(searched) = shared.git.missing() {
+        return Err(RpcError::app(ErrorKind::Unsupported, searched));
+    }
     Ok(to_value(&Queued { queued: shared.git.refresh(repository)? }))
 }
 
@@ -62,8 +65,9 @@ fn wanted(filter: Option<StatusFilter>, item: &GitStatusItem) -> bool {
 /// come from the same observation, or `historyLost` once a newer one
 /// replaced it.
 pub async fn status(shared: &Arc<Shared>, params: GitStatus, deadline: Instant) -> Result<Value, RpcError> {
+    let program = super::program(shared).await?;
     let items = match params.cursor {
-        None => super::observe(shared, &params.repository_id, deadline).await?,
+        None => super::observe(shared, &params.repository_id, &program.path, deadline).await?,
         Some(_) => shared.git.items(&params.repository_id)?,
     };
     let filtered: Vec<GitStatusItem> = items.iter().filter(|item| wanted(params.filter, item)).cloned().collect();
@@ -121,16 +125,22 @@ fn range(text: Option<&str>) -> Result<Vec<OsString>, RpcError> {
 }
 
 /// Whether the index tracks `path`, and whether it is ignored.
-async fn tracking(shared: &Shared, top: &Path, path: &OsStr, deadline: Instant) -> Result<(bool, bool), RpcError> {
+async fn tracking(
+    shared: &Shared,
+    git: &Path,
+    top: &Path,
+    path: &OsStr,
+    deadline: Instant,
+) -> Result<(bool, bool), RpcError> {
     let runner = &shared.git.runner;
     let listing = [OsStr::new("--literal-pathspecs"), OsStr::new("ls-files"), OsStr::new("-z"), OsStr::new("--"), path];
-    let tracked = !runner.text(top, &listing, deadline, 1 << 20).await?.is_empty();
+    let tracked = !runner.text(git, top, &listing, deadline, 1 << 20).await?.is_empty();
     if tracked {
         return Ok((true, false));
     }
     let args: Vec<OsString> =
         ["check-ignore", "-q", "--"].into_iter().map(OsString::from).chain([path.into()]).collect();
-    let ran = runner.run(top, &args, deadline, |_| Ok(ControlFlow::Continue(()))).await?;
+    let ran = runner.run(git, top, &args, deadline, |_| Ok(ControlFlow::Continue(()))).await?;
     Ok((false, ran.code == Some(0)))
 }
 
@@ -149,6 +159,7 @@ impl Drop for Spool {
 
 async fn spool(
     shared: &Shared,
+    git: &Path,
     top: &Path,
     args: &[OsString],
     deadline: Instant,
@@ -168,7 +179,7 @@ async fn spool(
     let ran = shared
         .git
         .runner
-        .run(top, args, deadline, |chunk| {
+        .run(git, top, args, deadline, |chunk| {
             length += u64::try_from(chunk.len()).expect("usize fits u64");
             if length > max {
                 return Err(limit("fileObservationBytes", shared.limits.file_observation_bytes));
@@ -207,6 +218,7 @@ pub async fn diff(
     if credit > u64::from(shared.limits.stream_window_bytes) {
         return Err(RpcError::invalid_params("credit is beyond the stream window"));
     }
+    let program = super::program(shared).await?;
     let (top, _, case_sensitive) = shared.git.place(&params.repository_id)?;
     let path = relative(shared, &top, case_sensitive, &params.path)?
         .ok_or_else(|| RpcError::invalid_params("A diff names a file, not the repository"))?;
@@ -225,7 +237,7 @@ pub async fn diff(
     .map(OsString::from)
     .to_vec();
     let worktree_side = matches!(params.target, DiffTarget::Named(DiffBase::Head | DiffBase::Worktree));
-    let (tracked, ignored) = tracking(shared, &top, &path, deadline).await?;
+    let (tracked, ignored) = tracking(shared, &program.path, &top, &path, deadline).await?;
     let on_disk = shared.files.place(shared, &params.path).is_ok_and(|place| place.entry.is_file());
     let untracked = !tracked && on_disk;
     let no_index = untracked && worktree_side;
@@ -255,7 +267,7 @@ pub async fn diff(
             args.push(from);
         }
     }
-    let spooled = spool(shared, &top, &args, deadline, no_index).await?;
+    let spooled = spool(shared, &program.path, &top, &args, deadline, no_index).await?;
     let is_binary = binary(&spooled.path);
     let owner = Id::new(format!("df{}", new_id().as_str())).expect("an Id");
     let stream = {
@@ -300,6 +312,7 @@ pub async fn diff(
 /// `git.log`: commits of `range` (HEAD by default), newest first. Pages
 /// bind the newest commit the first page saw.
 pub async fn log(shared: &Arc<Shared>, params: GitLog, deadline: Instant) -> Result<Value, RpcError> {
+    let program = super::program(shared).await?;
     let (top, _, case_sensitive) = shared.git.place(&params.repository_id)?;
     let revisions = range(params.range.as_deref())?;
     let path = match &params.path {
@@ -325,7 +338,7 @@ pub async fn log(shared: &Arc<Shared>, params: GitLog, deadline: Instant) -> Res
     let ran = shared
         .git
         .runner
-        .run(&top, &args, deadline, |chunk| {
+        .run(&program.path, &top, &args, deadline, |chunk| {
             fields
                 .feed(chunk, &mut |record| {
                     entries.extend(parse::log_entry(record));
@@ -368,6 +381,7 @@ fn lost() -> RpcError {
 
 /// `git.worktrees`: every worktree of the repository a root contains.
 pub async fn worktrees(shared: &Arc<Shared>, params: &RepositoryRef, deadline: Instant) -> Result<Value, RpcError> {
+    let program = super::program(shared).await?;
     let (top, ..) = shared.git.place(&params.repository_id)?;
     let args = ["worktree", "list", "--porcelain", "-z"].map(OsString::from);
     let mut parser = WorktreeParser::default();
@@ -375,7 +389,7 @@ pub async fn worktrees(shared: &Arc<Shared>, params: &RepositoryRef, deadline: I
     let ran = shared
         .git
         .runner
-        .run(&top, &args, deadline, |chunk| {
+        .run(&program.path, &top, &args, deadline, |chunk| {
             fields
                 .feed(chunk, &mut |field| {
                     parser.field(field);

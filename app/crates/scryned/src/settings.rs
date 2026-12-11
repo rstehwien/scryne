@@ -48,6 +48,8 @@ pub struct Settings {
     pub env: Vec<(String, String)>,
     /// Variables removed from it.
     pub scrub_env: Vec<String>,
+    /// `git.path`: the Git program to run, ahead of any on a `PATH`.
+    pub git: Option<PathBuf>,
     /// The whole file as JSON, for the services that read their own keys.
     pub raw: Object,
 }
@@ -59,7 +61,7 @@ impl Default for Settings {
 }
 
 const KEYS: &[&str] =
-    &["listeners", "allowedOrigins", "limits", "discovery", "profiles", "profileDetection", "env", "scrubEnv"];
+    &["listeners", "allowedOrigins", "limits", "discovery", "profiles", "profileDetection", "env", "scrubEnv", "git"];
 
 impl Settings {
     /// Reads `path`; a missing file is the defaults. A refused file's error
@@ -184,7 +186,11 @@ impl Settings {
                 .collect::<Result<_, _>>()?,
             Some(_) => return Err(Refused::new("scrubEnv must be an array").under("scrubEnv")),
         };
-        Ok(Self { listeners, allowed_origins, limits, profiles, detection, env, scrub_env, raw })
+        let git = match raw.get("git") {
+            None => None,
+            Some(value) => git(value).map_err(|refused| refused.under("git"))?,
+        };
+        Ok(Self { listeners, allowed_origins, limits, profiles, detection, env, scrub_env, git, raw })
     }
 }
 
@@ -242,6 +248,11 @@ pub const EXAMPLE: &str = r##"# The settings of this workspace's daemon, scryned
 # Variables set in the environment sessions start with.
 # [env]
 # EDITOR = "vi"
+
+# The Git program to run; without it, git on the login PATH, then on the
+# daemon's own PATH.
+# [git]
+# path = "/usr/local/bin/git"
 "##;
 
 /// A step from a table to one of its keys, or from an array to an item.
@@ -464,6 +475,26 @@ fn detection(value: &Value) -> Result<Detection, Refused> {
     Ok(Detection { enabled, exclude })
 }
 
+/// `git`: `path`, an absolute path to an executable file, optional.
+fn git(value: &Value) -> Result<Option<PathBuf>, Refused> {
+    let Value::Object(fields) = value else { return Err(Refused::new("git must be a table")) };
+    if let Some(key) = fields.keys().find(|key| key.as_str() != "path") {
+        return Err(Refused::new(format!("unknown git field {key:?}")).under(key.as_str()));
+    }
+    match fields.get("path") {
+        None => Ok(None),
+        Some(Value::String(text)) => {
+            let path = PathBuf::from(text);
+            if path.is_absolute() && crate::detect::runnable(&path) {
+                Ok(Some(path))
+            } else {
+                Err(Refused::new(format!("git path {text:?} is not an executable file")).under("path"))
+            }
+        }
+        Some(_) => Err(Refused::new("git path must be a string").under("path")),
+    }
+}
+
 /// The settings error of a `settings.jsonc` left beside a missing
 /// `settings.toml`: the daemon reads no other format, so its profiles would
 /// otherwise vanish without a word.
@@ -672,6 +703,46 @@ mod tests {
         assert_eq!((value.origin, value.path.as_deref()), (scryne_protocol::rows::ProfileOrigin::Settings, None));
     }
 
+    /// `git.path` names an executable file by its absolute path; anything
+    /// else is refused at the key, with its line and column.
+    #[test]
+    fn git_path_must_name_an_executable_file() {
+        let dir = std::env::temp_dir().join(format!("scryned-settings-git-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let program = dir.join(if cfg!(windows) { "git.exe" } else { "git" });
+        std::fs::write(&program, "").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let quoted = |path: &Path| Value::String(path.display().to_string()).to_string();
+        let given = Settings::parse(&format!("[git]\npath = {}\n", quoted(&program))).unwrap();
+        assert_eq!(given.git.as_deref(), Some(program.as_path()));
+        assert_eq!(Settings::default().git, None, "unset by default");
+        let missing = dir.join("missing");
+        let mut refusals = vec![
+            (format!("\n[git]\npath = {}", quoted(&missing)), 3, 1, "is not an executable file".to_string()),
+            (format!("[git]\npath = {}", quoted(&dir)), 2, 1, "is not an executable file".to_string()),
+            ("[git]\npath = \"git\"".to_string(), 2, 1, "\"git\" is not an executable file".to_string()),
+            ("[git]\npath = 1".to_string(), 2, 1, "git path must be a string".to_string()),
+            ("[git]\nprogram = \"x\"".to_string(), 2, 1, "unknown git field \"program\"".to_string()),
+            ("git = \"x\"".to_string(), 1, 1, "git must be a table".to_string()),
+        ];
+        // A file without an execute bit; Windows runs any file by its name.
+        if cfg!(unix) {
+            let plain = dir.join("plain");
+            std::fs::write(&plain, "").unwrap();
+            refusals.push((format!("[git]\npath = {}", quoted(&plain)), 2, 1, "is not an executable file".into()));
+        }
+        for (text, line, column, says) in refusals {
+            let (at_line, at_column, message) = refused_at(&text);
+            assert_eq!((at_line, at_column), (line, column), "{text:?}: {message}");
+            assert!(message.contains(&says), "{text:?}: {message}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A `settings.jsonc` beside a missing `settings.toml` is named, never
     /// read; once `settings.toml` exists it no longer matters.
     #[test]
@@ -734,6 +805,10 @@ mod tests {
                 _ => line,
             })
             .fold(String::new(), |text, line| text + line + "\n");
+        // `git.path` must name an executable file here: this test's own.
+        let program = Value::String(std::env::current_exe().unwrap().display().to_string()).to_string();
+        assert!(uncommented.contains("path = \"/usr/local/bin/git\""), "the example shows git.path");
+        let uncommented = uncommented.replace("\"/usr/local/bin/git\"", &program);
         let settings = Settings::parse(&uncommented).unwrap_or_else(|error| panic!("{error}\n{uncommented}"));
         let keys: Vec<&str> = settings.raw.keys().map(String::as_str).collect();
         for key in KEYS {

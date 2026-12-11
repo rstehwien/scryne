@@ -54,24 +54,6 @@ The current operation deadline and deduplication rules apply to resize. Resize
 responses return the newly observed control alongside size. Passive viewers use
 the canonical dimensions, background padding and viewport scrolling.
 
-## Git program
-
-| Settings key | Value |
-| --- | --- |
-| `git` | `{path?: string}`; an absolute path to the Git program; default unset |
-
-At start and on settings reload the daemon resolves Git once: the `git.path`
-setting; otherwise `git` (`git.exe` on Windows) on the captured login
-environment's `PATH`; otherwise on the daemon's own `PATH`. On macOS
-`/usr/bin/git` counts only when `xcode-select -p` succeeds, so a daemon never
-raises the command-line tools installation dialog. A configured path that is not
-an executable file is a settings error. Every Git run uses the resolved absolute
-path. With none resolved, Git requests return `unsupported` naming the places
-searched.
-
-`daemon.settings` gains `git: {path: string, version: string}|null`, the
-resolved program and its `git --version` output, for About and diagnostics.
-
 ## Host open
 
 | Method | Parameters | Result and semantics |
@@ -96,8 +78,6 @@ the request with `allowExecutable: true`. `show` never executes the item.
 - Old-generation requests after takeover cannot resize the terminal.
 - A duplicate resize operation returns its stored outcome without renewing a lease.
 - An idle client receiving a server-size update never resizes it back.
-- With `git.path` unset and Git only on the login `PATH`, Git reads succeed and
-  `daemon.settings` reports that path and version.
 - `host.open` on an executable without `allowExecutable` opens nothing; without
   a desktop session it returns `no-desktop`.
 - The production implementation updates types, descriptors, daemon handlers,

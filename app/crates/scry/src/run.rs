@@ -12,6 +12,7 @@ use scryne_client::pending::{Pending, PendingStore, Verdict, may_have_run, recon
 use scryne_protocol::descriptor::Descriptor;
 use scryne_protocol::methods::{
     Accepted, Acknowledged, CancelResult, ClientInfo, ClientKind, ClientProfile, CredentialRow, OperationResult,
+    Settings,
 };
 use scryne_protocol::types::{Disposition, Id, Operation, OperationState, Page, VERSION, Version};
 use scryned::paths::Paths;
@@ -788,12 +789,12 @@ pub fn use_profile(context: &Context, name: &str) -> Result<()> {
     Ok(())
 }
 
-/// `scry version`: this program, then the daemon when one answers. It never
-/// starts a daemon.
+/// `scry version`: this program, then the daemon when one answers, and
+/// the Git program it runs. It never starts a daemon.
 pub async fn version(context: &Context) -> Result<()> {
     println!("scry\t{}", env!("CARGO_PKG_VERSION"));
     match connect(context, false).await {
-        Ok(connected) => {
+        Ok(mut connected) => {
             let result = connected.session.initialized();
             println!(
                 "scryned\t{}\tprotocol {}.{}\tworkspace {}",
@@ -802,6 +803,13 @@ pub async fn version(context: &Context) -> Result<()> {
                 result.version.minor,
                 result.workspace_id.as_str()
             );
+            match connected.query::<Settings>("daemon.settings", json!({})).await {
+                Ok(Settings { git: Some(git), .. }) => println!("git\t{}\t{}", git.path, git.version),
+                Ok(Settings { git: None, .. }) => println!("git\tnone found"),
+                Err(Error::Failed(why) | Error::Usage(why) | Error::Unknown { message: why, .. }) => {
+                    println!("git\tunknown: {why}");
+                }
+            }
             connected.session.close().await;
         }
         Err(Error::Failed(why) | Error::Usage(why)) => println!("scryned\tunreachable: {why}"),

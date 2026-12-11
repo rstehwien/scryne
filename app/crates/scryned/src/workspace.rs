@@ -14,8 +14,8 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use scryne_protocol::Limits;
 use scryne_protocol::events::RowChange;
 use scryne_protocol::methods::{
-    Detected, ProjectPut, ProjectRemove, ProjectSessions, RootAdd, RootRemove, SessionAt, SessionMetadata, SessionMove,
-    SettingsError, TerminalRename,
+    Detected, GitProgram, ProjectPut, ProjectRemove, ProjectSessions, RootAdd, RootRemove, SessionAt, SessionMetadata,
+    SessionMove, SettingsError, TerminalRename,
 };
 use scryne_protocol::rows::{AttentionValue, NAME_BYTES, ProfileValue, ProjectItem, RootPlatform, RootValue};
 use scryne_protocol::rpc::{ErrorKind, RpcError};
@@ -96,6 +96,8 @@ struct Live {
     view: Object,
     discovery: Discovery,
     environment: Arc<Capture>,
+    /// `git.path`, as the settings last applied give it.
+    git: Option<PathBuf>,
     /// The last reload's refusal, cleared by a valid file.
     error: Option<SettingsError>,
     /// Keys whose file value waits for the next start.
@@ -258,6 +260,7 @@ impl Workspace {
             view: Self::view(settings, settings),
             discovery: Self::discovery_of(settings, &settings.limits)?,
             environment: Capture::new(settings),
+            git: settings.git.clone(),
             error: None,
             pending_restart: Vec::new(),
         };
@@ -334,22 +337,29 @@ impl Workspace {
         );
         view.insert("env".into(), json!(env));
         view.insert("scrubEnv".into(), json!(file.scrub_env));
+        view.insert("git".into(), file.raw.get("git").cloned().unwrap_or_else(|| json!({})));
         view
     }
 
     /// `daemon.settings`: the effective settings, the last reload's
-    /// refusal and the keys waiting for a restart, with a revision that
-    /// changes with any of them.
-    pub fn settings(&self) -> scryne_protocol::methods::Settings {
+    /// refusal, the keys waiting for a restart and `git`, the program the
+    /// daemon resolved, with a revision that changes with any of them.
+    pub fn settings(&self, git: Option<GitProgram>) -> scryne_protocol::methods::Settings {
         let live = self.live();
-        let revision =
-            revision_of(&json!({"settings": live.view, "error": live.error, "pendingRestart": live.pending_restart}));
+        let revision = revision_of(&json!({"settings": live.view, "error": live.error,
+            "pendingRestart": live.pending_restart, "git": git}));
         scryne_protocol::methods::Settings {
             settings: live.view.clone(),
             revision,
             error: live.error.clone(),
             pending_restart: live.pending_restart.clone(),
+            git,
         }
+    }
+
+    /// `git.path`, as the settings last applied give it.
+    pub fn git_setting(&self) -> Option<PathBuf> {
+        self.live().git.clone()
     }
 
     /// The repository walk's bounds, as the settings last applied give them.
@@ -445,6 +455,7 @@ impl Workspace {
             live.detection = file.detection.clone();
             live.view = view;
             live.discovery = discovery;
+            live.git.clone_from(&file.git);
             live.error = None;
             live.pending_restart = pending_restart;
             Ok((changes, recapture))

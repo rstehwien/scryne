@@ -145,13 +145,28 @@ pub fn detect(shared: &Arc<Shared>) {
     });
 }
 
+/// Resolves Git again, off the async threads. Another program than the
+/// replaced resolution found is announced once it is known.
+fn resolve_git(shared: &Arc<Shared>) {
+    let replaced = shared.git.renew();
+    let shared = Arc::clone(shared);
+    tokio::spawn(async move {
+        if crate::git::changed(&shared, replaced).await {
+            announce(&shared);
+        }
+    });
+}
+
 /// Applies valid settings: the workspace's settings, a new capture of the
-/// launch environment when it changed, detection again, and listener
-/// certificates.
+/// launch environment when it changed, detection and Git's resolution
+/// again, and listener certificates.
 fn apply(shared: &Arc<Shared>, file: &SettingsFile, settings: &Settings) {
     match shared.workspace.apply(&shared.state, settings, shared.ops.now_ms()) {
         // A changed environment is captured as detection asks for it.
-        Ok(_) => detect(shared),
+        Ok(_) => {
+            detect(shared);
+            resolve_git(shared);
+        }
         Err(error) => {
             crate::log!("applying settings: {error}");
             shared.workspace.refuse(SettingsError { message: error.message, line: 1, column: 1 });
@@ -163,7 +178,7 @@ fn apply(shared: &Arc<Shared>, file: &SettingsFile, settings: &Settings) {
 
 /// Tells every connection the settings changed.
 fn announce(shared: &Shared) {
-    let revision = shared.workspace.settings().revision;
+    let revision = shared.workspace.settings(shared.git.known()).revision;
     shared.announce("event.settingsChanged", &SettingsChanged { revision });
 }
 

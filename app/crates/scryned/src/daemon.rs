@@ -176,7 +176,12 @@ pub async fn start(paths: &Paths, settings: Settings, clock: Clock) -> io::Resul
         credentials,
         Operations::new(journal, clock),
         crate::workspace::Workspace::open(workspace_id.clone(), &paths.state, &settings)?,
-        server::Adapters { spawner: Arc::new(platform::NativeTerminals), disk, version },
+        server::Adapters {
+            spawner: Arc::new(platform::NativeTerminals),
+            disk,
+            version,
+            own_path: std::env::var_os("PATH"),
+        },
     );
     // A settings.jsonc left beside a missing settings.toml is named.
     if let Some(error) = crate::settings::leftover(&paths.settings) {

@@ -48,6 +48,9 @@ pub struct Adapters {
     /// The protocol version the daemon speaks: [`VERSION`], or another a
     /// test daemon claims (`SCRYNED_TEST_PROTOCOL_VERSION`).
     pub version: Version,
+    /// The daemon's own `PATH`, where Git is looked for last: this
+    /// process's, or another a test gives.
+    pub own_path: Option<std::ffi::OsString>,
 }
 
 /// What a connection task is told from outside.
@@ -184,7 +187,8 @@ impl Shared {
         workspace: Workspace,
         spawner: Arc<dyn Spawner>,
     ) -> Arc<Self> {
-        let adapters = Adapters { spawner, disk: Arc::new(NativeDisk), version: VERSION };
+        let adapters =
+            Adapters { spawner, disk: Arc::new(NativeDisk), version: VERSION, own_path: std::env::var_os("PATH") };
         Self::with_adapters(workspace_id, limits, allowed_origins, credentials, ops, workspace, adapters)
     }
 
@@ -199,13 +203,13 @@ impl Shared {
         workspace: Workspace,
         adapters: Adapters,
     ) -> Arc<Self> {
-        let Adapters { spawner, disk, version } = adapters;
+        let Adapters { spawner, disk, version, own_path } = adapters;
         let incarnation = new_id();
         let files = Files::new(disk, incarnation.clone(), limits.clone(), &workspace.state_dir(), &ops);
         let memory = Memory::daemon(&limits);
         let state = Hub::new(incarnation.clone(), limits.clone(), workspace.initial_rows(), Arc::clone(&memory));
         let terminals = Terminals::new(spawner, workspace.state_dir().join("terminals"));
-        let git = crate::git::Git::new(&limits);
+        let git = crate::git::Git::new(&limits, own_path);
         let shared = Arc::new(Self {
             workspace_id,
             version,

@@ -27,14 +27,14 @@ fn variable<'a>(variables: &'a Variables, name: &str) -> Option<&'a OsString> {
 
 /// Whether `path` is a file this user may run: an execute bit on Unix.
 #[cfg(unix)]
-fn runnable(path: &Path) -> bool {
+pub fn runnable(path: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
     std::fs::metadata(path).is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
 }
 
 /// Whether `path` is a file; on Windows its name's extension decides.
 #[cfg(not(unix))]
-fn runnable(path: &Path) -> bool {
+pub fn runnable(path: &Path) -> bool {
     std::fs::metadata(path).is_ok_and(|metadata| metadata.is_file())
 }
 
@@ -56,11 +56,21 @@ fn candidates(name: &str, variables: &Variables) -> Vec<OsString> {
 /// not absolute are skipped: the daemon's working directory is no one's
 /// choice.
 pub fn lookup(name: &str, variables: &Variables) -> Option<PathBuf> {
+    lookup_where(name, variables, |_| true)
+}
+
+/// As [`lookup`], skipping programs `accept` refuses.
+pub fn lookup_where(name: &str, variables: &Variables, mut accept: impl FnMut(&Path) -> bool) -> Option<PathBuf> {
     let path = variable(variables, "PATH")?;
     let names = candidates(name, variables);
-    std::env::split_paths(path)
-        .filter(|dir| dir.is_absolute())
-        .find_map(|dir| names.iter().map(|name| dir.join(name)).find(|candidate| runnable(candidate)))
+    std::env::split_paths(path).filter(|dir| dir.is_absolute()).find_map(|dir| {
+        names.iter().map(|name| dir.join(name)).find(|candidate| runnable(candidate) && accept(candidate))
+    })
+}
+
+/// The `PATH` of `variables`, as it was given; empty when unset.
+pub fn path_of(variables: &Variables) -> String {
+    variable(variables, "PATH").map(|path| path.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
 /// The login shell: the environment's `$SHELL`, else `fallback`, absolute

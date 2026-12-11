@@ -236,6 +236,7 @@ fn daemon_with(settings: &Value) -> Daemon {
         spawner: Arc::clone(&fakes) as Arc<dyn Terminals>,
         disk: Arc::new(GatedDisk(Arc::clone(&gate))),
         version: VERSION,
+        own_path: std::env::var_os("PATH"),
     };
     let shared = Shared::with_adapters(id, limits, Vec::new(), store, ops, opened, adapters);
     let root = std::fs::canonicalize(dir.join("work")).unwrap();

@@ -32,6 +32,7 @@ fn connected(workspace: &mut Workspace, rows: Vec<Row>, platform: &str) {
         workspace_id: workspace.workspace_id.clone(),
         connection_id: id("c1"),
         credential_id: id("k1"),
+        git: None,
     };
     workspace.apply(Update::Daemon(info), now);
     workspace.apply(Update::Link(Link::Connected), now);

@@ -199,6 +199,7 @@ list of objects an array of tables, so each launch profile is a
 | `profileDetection` | `{enabled?: boolean, exclude?: [Id]}`; default enabled with no exclusions; an excluded ID produces no detected profile |
 | `env` | Table of variable name to value, applied to the captured login environment, in the file's order |
 | `scrubEnv` | `[string]`, variables removed from it; default `["CLAUDECODE"]` |
+| `git` | `{path?: string}`; an absolute path to the [Git program](#git) to run; default unset. A path that is not an executable file is refused |
 
 ```toml
 # One loopback listener and one for the tailnet, with its own certificate.
@@ -835,6 +836,18 @@ exit-history rule and are removed with `terminal.remove`.
 
 ### Git
 
+The daemon resolves its Git program once at start and again on every settings
+reload: the `git.path` setting; otherwise `git` (`git.exe`, or another
+`PATHEXT` extension, on Windows) on the captured login environment's `PATH`;
+otherwise on the daemon's own `PATH`. On macOS `/usr/bin/git` counts only when
+`xcode-select -p` succeeds, so a daemon never raises the command-line tools'
+installation dialog. Every Git run uses the resolved absolute path, and
+`daemon.settings` reports it with the first line of its `git --version` output,
+which runs once per resolution. With none resolved, every Git request returns
+`unsupported` naming the places searched, and repository discovery waits until
+a reload resolves one. A discovery or a run already under way keeps the program
+it started with.
+
 0.3 Git is read-only. Writes (stage, unstage, revert, commit, worktree add and
 remove, fetch and push behind an allowlist) are the `git.write-v1` extension:
 each method defined later follows the operation contract with `expectedRevision`
@@ -896,22 +909,22 @@ The daemon watches its settings file and reloads it within five seconds of a
 change, as it does for its credential store. A reload parses and validates the
 whole file before applying any of it. A valid file is applied: profiles,
 discovery, the launch environment (captured again when `env` or `scrubEnv`
-changed) and listener certificate files. A change to `listeners`,
-`allowedOrigins` or `limits` takes effect at the next start; until then the
-effective settings keep the running values and `pendingRestart` names the key.
-An invalid file leaves every running setting in place and is reported as
-`error`. Either way `event.settingsChanged` follows, so clients read the new
-state. A missing file is the defaults; a `settings.jsonc` left beside a
+changed), the [Git program](#git), resolved again, and listener certificate
+files. A change to `listeners`, `allowedOrigins` or `limits` takes effect at
+the next start; until then the effective settings keep the running values
+and `pendingRestart` names the key. An invalid file leaves every running
+setting in place and is reported as `error`. Either way
+`event.settingsChanged` follows, so clients read the new state. A missing file is the defaults; a `settings.jsonc` left beside a
 missing `settings.toml` is never read, and `error` names it at line 1,
 column 1 until a `settings.toml` is written.
 
 | Method | Params | Result / effect |
 | --- | --- | --- |
-| `daemon.settings` (V) | `{}` | `{settings: object, revision: Revision, error: SettingsError\|null, pendingRestart: [string]}`; effective daemon settings (listeners, origins, limits, discovery, profiles, profile detection, launch environment names) with secrets omitted; `error` is the last reload's refusal, cleared by a valid file; `pendingRestart` lists the settings keys whose file value waits for the next start; the revision changes with any of them |
+| `daemon.settings` (V) | `{}` | `{settings: object, revision: Revision, error: SettingsError\|null, pendingRestart: [string], git: {path: string, version: string}\|null}`; effective daemon settings (listeners, origins, limits, discovery, profiles, profile detection, launch environment names, `git`) with secrets omitted; `error` is the last reload's refusal, cleared by a valid file; `pendingRestart` lists the settings keys whose file value waits for the next start; `git` is the [Git program](#git) the daemon resolved, its path and the first line of `git --version` (empty when it printed none), null when it found none; the reply waits for the daemon's first resolution; the revision changes with any of them |
 | `daemon.settingsFile` (V) | `{}` | `{path: string, text: string, revision: Revision\|null}`; the file's native path on the daemon's host, its text and a revision that is the digest of its bytes; when the file is missing, `text` is a commented example of every key, which as given means the defaults, and `revision` is null |
 | `daemon.saveSettings` (V) | Mutation fields; `text: string, expectedRevision: Revision\|null` | `{revision: Revision}`; null writes only if the file is absent; a stale revision returns `conflict` with the current revision (null when the file is missing); the text is parsed and validated before admission, and invalid text returns -32602 with `data.details` a `SettingsError`; neither failure changes the file or the running settings; valid text is written atomically (a staged file renamed over the file, or over the file a link names), applied as a reload is, and followed by `event.settingsChanged`; deduplicates by operation ID |
 | `daemon.environment` | `{}` | `{variables: [string]}`; names only, so a client can show what agents inherit without revealing values |
-| `event.settingsChanged` | `{revision: Revision}` | To every ready connection after a reload, valid or not, and after a save; `profile` rows update through the journal first |
+| `event.settingsChanged` | `{revision: Revision}` | To every ready connection after a reload, valid or not, and after a save; `profile` rows update through the journal first; again when a reload's Git resolution finds another program |
 
 `SettingsError` is `{message: string, line: Count, column: Count}`, one-based,
 the column counted in characters. An invalid `daemon.saveSettings` is the one
@@ -928,7 +941,7 @@ through these methods.
 {"jsonrpc":"2.0","id":"d3","result":{"operation":{"operationId":"opS2","method":"daemon.saveSettings","state":"succeeded","disposition":"committed","acceptedAt":"2026-12-11T10:00:00.000Z","retainUntil":"2026-12-12T10:00:00.000Z","value":{"revision":"sf9e02"}}}}
 {"jsonrpc":"2.0","method":"event.settingsChanged","params":{"revision":"rv41d7"}}
 {"jsonrpc":"2.0","id":"d4","method":"daemon.settings","params":{}}
-{"jsonrpc":"2.0","id":"d4","result":{"settings":{"listeners":[{"address":"127.0.0.1:0"}],"allowedOrigins":[],"limits":{"sessions":64},"discovery":{},"profiles":{},"profileDetection":{"enabled":true,"exclude":[]},"env":[],"scrubEnv":["CLAUDECODE"]},"revision":"rv41d7","error":null,"pendingRestart":["limits"]}}
+{"jsonrpc":"2.0","id":"d4","result":{"settings":{"listeners":[{"address":"127.0.0.1:0"}],"allowedOrigins":[],"limits":{"sessions":64},"discovery":{},"profiles":{},"profileDetection":{"enabled":true,"exclude":[]},"env":[],"scrubEnv":["CLAUDECODE"],"git":{}},"revision":"rv41d7","error":null,"pendingRestart":["limits"],"git":{"path":"/usr/bin/git","version":"git version 2.43.0"}}}
 ```
 
 The daemon applied the save, but a changed limit waits for the next start: the
