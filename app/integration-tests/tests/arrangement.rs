@@ -5,7 +5,7 @@
 //! tab, a middle click closing a tab, and Go to attention; menu and palette
 //! rows that show their label and key, the status line saying the rest;
 //! the mouse alone opening, wheeling and clicking the Ctrl+K menu, the
-//! palette and a context menu.
+//! palette and a context menu; a right-click focusing the panel it lands in.
 
 use scryne_integration_tests::{Button, Key, Pointer, Sandbox, Shot, Tty};
 
@@ -353,11 +353,44 @@ fn the_mouse_alone_wheels_and_clicks_the_menu_the_palette_and_a_context_menu() {
     // A context menu on README.md's tab, too long for its room: it wheels
     // over the document, and a click runs an entry shown then.
     tty.right_click(shot.locate("README.md ×"));
-    let shot = tty.wait_for("Review changes");
-    assert!(!shot.contains("Reset placement"), "the menu overflows:\n{}", shot.text());
-    tty.wheel(shot.locate("Review changes"), -10);
-    let shot = tty.wait_for("Reset placement");
+    let shot = tty.wait_for("Close others");
+    assert!(!shot.contains("More…"), "the menu overflows:\n{}", shot.text());
+    tty.wheel(shot.locate("Close others"), -10);
+    let shot = tty.wait_for("More…");
     tty.click(shot.locate("Split right"));
     let shot = tty.wait_for("Documents is empty.");
     assert!(shot.contains("A fixture repository"), "the document never scrolled:\n{}", shot.text());
+}
+
+/// Spec Context menus 1, acceptance 2: a right-click on README.md's text,
+/// with the navigator focused, focuses Documents and opens the Preview
+/// text's menu, not its tab's.
+#[test]
+fn a_right_click_in_an_unfocused_panel_focuses_it() {
+    let sandbox = Sandbox::new();
+    let tty = sandbox.started(120, 32);
+    open_readme(&tty);
+    // Ctrl+K ←: the navigator, left of Documents.
+    tty.keys(&[Key::Ctrl('k'), Key::Left]);
+    let shot = tty.wait_for("Input → Projects navigator");
+    tty.right_click(shot.locate("A fixture repository"));
+    let shot = tty.wait_for("Add comment here");
+    assert!(
+        shot.contains("Toggle checkbox") && shot.contains("New shell here") && shot.contains("More…"),
+        "the Preview text's menu:\n{}",
+        shot.text()
+    );
+    assert!(!shot.contains("Close others"), "not the tab's:\n{}", shot.text());
+    tty.key(Key::Esc);
+    tty.wait_for("Input → document README.md");
+
+    // Its tab, right-clicked from the navigator: the tab's menu, Documents
+    // focused.
+    tty.keys(&[Key::Ctrl('k'), Key::Left]);
+    let shot = tty.wait_for("Input → Projects navigator");
+    tty.right_click(top(&shot).find("README.md").map(|_| shot.locate("README.md")).expect("README.md's tab"));
+    let shot = tty.wait_for("Close others");
+    assert!(shot.contains("Reveal in Files") && shot.contains("More…"), "the tab's menu:\n{}", shot.text());
+    tty.key(Key::Esc);
+    tty.wait_for("Input → document README.md");
 }

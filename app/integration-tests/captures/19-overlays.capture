@@ -17,9 +17,9 @@ wait "› Layout…"
 capture palette-match
 key Esc
 right-click "atlas"
-wait "Show changes"
-hover "Show changes"
-wait "A file's Git diff"
+wait "Activate project"
+hover "Activate project"
+wait "Expand it and show"
 capture context-hover
 key Esc
 click "atlas"

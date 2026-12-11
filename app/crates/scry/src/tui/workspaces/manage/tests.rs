@@ -14,7 +14,7 @@ use scryne_protocol::types::Version;
 use super::*;
 use crate::profiles::Engine;
 use crate::tui::app::{plain, text};
-use crate::tui::commands::{Item, Target, context};
+use crate::tui::commands::{Item, Kind, Target, context};
 use crate::tui::glyphs::GlyphSet;
 use crate::tui::layout::{Layouts, Role as Placed};
 use crate::tui::model::fixtures::*;
@@ -124,22 +124,17 @@ fn routes_match_by_where_they_reach() {
 
 /// Spec Management: the band's context menu lists Add workspace…, Rename,
 /// Remove, Forget and revoke…, Reconnect and Edit workspace settings…,
-/// which waits for protocol 0.3 with its reason (questions 03, 4), then
-/// New project… in the workspace.
+/// which waits for protocol 0.3 with its reason (questions 03, 4), and
+/// New project… in the workspace, in spec 019's groups.
 #[test]
 fn a_band_offers_the_workspace_commands_and_settings_waits_for_021() {
     let app = app();
     assert_eq!(
-        context(&on("alpha")),
+        context(Kind::Workspace, &on("alpha").item),
         [
-            Cmd::AddWorkspace,
-            Cmd::RenameWorkspace,
-            Cmd::RemoveWorkspace,
-            Cmd::ForgetWorkspace,
-            Cmd::Reconnect,
-            Cmd::ReconnectAll,
-            Cmd::WorkspaceSettings,
-            Cmd::NewProject
+            vec![Cmd::AddWorkspace, Cmd::NewProject],
+            vec![Cmd::Reconnect, Cmd::RenameWorkspace, Cmd::WorkspaceSettings],
+            vec![Cmd::RemoveWorkspace, Cmd::ForgetWorkspace]
         ]
     );
     for cmd in [Cmd::RenameWorkspace, Cmd::RemoveWorkspace, Cmd::ForgetWorkspace] {

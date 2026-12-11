@@ -18,7 +18,7 @@ use crate::tui::glyphs::GlyphSet;
 use crate::tui::host::Action;
 use crate::tui::layout::{Definition, Role};
 use crate::tui::link::Command;
-use crate::tui::menus::{ContextMenu, Menu, Outcome};
+use crate::tui::menus::{ContextMenu, Entry, Menu, Outcome};
 use crate::tui::model::field;
 use crate::tui::navigator::{FilterPart, Key};
 use crate::tui::palette::Picker;
@@ -552,15 +552,20 @@ impl App {
                     KeyCode::Esc => return Vec::new(),
                     KeyCode::Up => menu.step(-1),
                     KeyCode::Down => menu.step(1),
-                    KeyCode::Enter => {
-                        if let Some(cmd) = menu.commands.get(menu.selected).copied() {
+                    KeyCode::Enter => match menu.current() {
+                        Some(Entry::Command(cmd)) => {
                             if let Err(reason) = self.check(cmd, &menu.target) {
                                 self.notice = Some(format!("{}: {reason}", cmd.meta().label));
                             } else {
                                 return self.invoke(cmd, menu.target);
                             }
                         }
-                    }
+                        Some(Entry::More) if let Some(kind) = menu.kind => {
+                            self.open_more(menu.target, kind);
+                            return Vec::new();
+                        }
+                        _ => {}
+                    },
                     _ => {}
                 }
                 self.overlay = Some(Overlay::Context(menu));

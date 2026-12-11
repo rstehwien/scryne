@@ -537,18 +537,18 @@ none (questions 03 has nothing for this phase).
 Goal: every right-click opens at most eight entries for its target, grouped by separators, then More… with that target's commands.
 
 ### Tasks
-- [ ] `commands.rs` `context` returns groups per target kind: File,
+- [x] `commands.rs` `context` returns groups per target kind: File,
       Folder, Project folder, Project, Workspace, Agent or shell, Tab,
       Source, Preview and Diff text, Empty panel area; the spec's table,
       less Cut, Copy, Paste and Copy as Markdown (questions 03, 3).
-- [ ] `context_more(target)`: every command that applies; More… opens the
+- [x] `context_more(target)`: every command that applies; More… opens the
       palette on that list. The tab's has the layout commands (questions
       03, 2).
-- [ ] `check` splits into applies (left out) and runnable now (disabled).
-- [ ] `ContextMenu::render`: `text.muted` separator rows; More… last.
-- [ ] Right-click selects and focuses its panel first, in every panel.
-- [ ] Empty panel area's Layout… opens the Layout menu.
-- [ ] Finding (017 Phase 14): a file or session tab's More… lists Rename,
+- [x] `check` splits into applies (left out) and runnable now (disabled).
+- [x] `ContextMenu::render`: `text.muted` separator rows; More… last.
+- [x] Right-click selects and focuses its panel first, in every panel.
+- [x] Empty panel area's Layout… opens the Layout menu.
+- [x] Finding (017 Phase 14): a file or session tab's More… lists Rename,
       which runs.
 
 ### Acceptance criteria
@@ -569,6 +569,86 @@ Goal: every right-click opens at most eight entries for its target, grouped by s
 
 ### Notes
 - None.
+
+### Evidence
+
+Implemented 2026-12-10 (implement-spec, Phase 06 subagent). Drafts used:
+questions 03, 2 (the tab's menu keeps the table's eight; its More… has
+the layout commands and the resource's Rename) and 3 (Cut, Copy, Paste
+and Copy as Markdown left out until 020).
+
+- Modules changed: `tui/commands.rs` (`Kind`, its `of` and `label`;
+  `CONTEXT_MOST`; `context(kind, item)` returns the table's groups;
+  `context_more(kind, item)` and `applies`; the lists `PATH`, `NEW`,
+  `SESSION`, `DOCUMENT`, `TAB`; test-only `entries` and `more`);
+  `tui/menus.rs` (`Entry`: command, separator, More…; `MORE`;
+  `ContextMenu` holds `kind` and `entries`, with `new`,
+  `first_available`, `commands`, `current`; `step` and `scroll_to` skip
+  separators; `render` draws separators as a rule in `text.muted` and
+  More… last, recording no hit on a separator); `tui/actions.rs`
+  (`context_kind`: an open file's text by its presentation;
+  `open_context_as`; `open_more`; `open_commands` shared with
+  `open_palette`; the Layout menu through `ContextMenu::new`; `check`'s
+  doc names `applies`); `tui/app/mouse.rs` (`Hit::More`, its name "Every
+  command on this …, in the palette"; `right_click` focuses the tab, view
+  or group first and opens a tab's strip as `Kind::Tab`; a click on More…
+  opens the palette); `tui/app/keys.rs` (Enter on More…); `tui/screen.rs`
+  (hits and the selection's status line for entries).
+- Tests added: `commands::tests::every_targets_menu_is_at_most_eight_entries_each_among_its_more`,
+  `the_menus_follow_the_specs_table`;
+  `menus::tests::a_context_menu_divides_its_groups_by_muted_lines_and_ends_in_more`;
+  `app::tests::every_targets_context_menu_is_at_most_eight_entries_then_more_with_its_commands_only`
+  (spec acceptance 1: every kind's menu opened, More… clicked, the
+  palette's list exactly that target's commands),
+  `a_right_click_focuses_its_panel_first_and_an_empty_areas_layout_opens_the_layout_menu`,
+  `a_file_or_session_tabs_more_lists_rename_which_runs` (the finding);
+  `tests/arrangement.rs` `a_right_click_in_an_unfocused_panel_focuses_it`
+  (document text, then its tab, from the navigator).
+- Test count: 966 before, 972 after.
+- Checks: `cargo fmt --check` pass; `cargo clippy --workspace
+  --all-targets -D warnings` pass; `cargo test --workspace` pass (972);
+  both wasm32 builds pass; Windows cross clippy and build pass; `cargo
+  audit` pass (warnings only); `cargo deny check licenses` pass.
+- Existing tests changed, each because a context menu's entries changed:
+  `commands::tests::context_menus_name_distinct_consequences` (replaced
+  by the two above); `app::tests`
+  `right_click_selects_the_row_under_the_pointer_then_opens_its_context_actions`
+  (the session's seven entries, a separator, More… last),
+  `menus_the_palette_and_review_scroll_their_lists_by_the_bar` (a page
+  on, the selection never on a separator),
+  `the_mouse_alone_opens_wheels_and_clicks_the_menu_the_palette_and_a_context_menu`
+  (End clicked; Rename scrolls out),
+  `a_tab_holds_one_view_and_a_saved_split_tab_restores_as_tabs` (the
+  tab's More…), `the_layout_button_opens_the_layout_menu…`
+  (`commands()`); `workspaces::manage::tests::a_band_offers_the_workspace_commands_and_settings_waits_for_021`
+  (the table's groups); `sessions::tests::the_rows_context_menu_and_a_focused_terminal_offer_the_session_commands`,
+  `entries::tests::files_and_folders_offer_the_file_commands_and_a_root_is_not_renamed`,
+  `browse::tests` (two), `projects::tests` (three) and
+  `editing::tests::right_click_selects_the_preview_block_so_its_menu_acts_on_it`
+  (menu or More… lists); `tests/tui.rs`
+  `a_right_click_selects_the_row_and_opens_its_context_menu` (Show
+  changes through More…); `tests/arrangement.rs`
+  `the_mouse_alone_wheels_and_clicks…` (the Phase 05 risk: README.md's
+  tab menu, twelve rows at fourteen, wheeled from Close others to
+  More…); captures 04 and 19 (the project's menu has Activate project,
+  not Show changes) and 14 (New folder on the project through More…).
+- Deviations: labels are the registry's, which the table shortens (New
+  file here, Rename project…, Move panel to group, End agent or shell…);
+  the session's Focus is Open, which shows and focuses its panel. A
+  project's Files filter bar, not in the table, keeps a menu of its own
+  (Show all files, Show changes, Show hidden files · New file here, New
+  folder). More… lists every command that applies, the menu's own
+  included, in the palette scoped `Commands › <target>` without the `>`
+  prompt. A right-click on a tab, its `×` or its presentation control
+  opens the Tab menu; on a document's text or view, its presentation's;
+  on a terminal, the session's; on a group with nothing selected, Empty
+  panel area. Ctrl+K . and Shift+F10 open the focused item's kind (a
+  focused document's text). Applicability is the registry's
+  (`context_more`, `applies`) by kind and item, `check` staying the
+  runnable-now test. Text targets list New file here, New agent here and
+  New shell here; where they act is Phase 07. The Projects `FILES` label
+  stands for its project, whose menu has no New folder.
+- Developer observations added to Phase 11: none.
 
 ## Phase 07 - New file, agent and shell from any panel
 

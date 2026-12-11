@@ -12,7 +12,7 @@ use scryne_protocol::types::{Location, Name};
 
 use super::*;
 use crate::tui::app::plain;
-use crate::tui::commands::{Item, context};
+use crate::tui::commands::{Item, entries, more};
 use crate::tui::docview::tests::{app, draw, opened, reads, segments, settle, tab_of, version};
 use crate::tui::fetch::{FileNews, Listed};
 use crate::tui::jobs::{Done, Job, News, Outcome, Work};
@@ -115,18 +115,19 @@ fn with_beta(app: &mut App) {
 #[test]
 fn files_and_folders_offer_the_file_commands_and_a_root_is_not_renamed() {
     let app = app();
-    let file = context(&entry(&["notes", "a.md"], false));
-    let folder = context(&entry(&["notes"], true));
+    let file = more(&entry(&["notes", "a.md"], false));
+    let folder = more(&entry(&["notes"], true));
     for cmd in [Cmd::Rename, Cmd::MoveTo, Cmd::CopyTo, Cmd::Duplicate, Cmd::MoveToTrash] {
         assert!(file.contains(&cmd) && folder.contains(&cmd), "{cmd:?}");
     }
+    let (file, folder) = (entries(&entry(&["notes", "a.md"], false)), entries(&entry(&["notes"], true)));
     assert!(folder.contains(&Cmd::NewFolder) && !file.contains(&Cmd::NewFolder));
     let root = Target {
         item: Item::Root { workspace: "alpha".into(), project: id("p1"), root: id("r1") },
         tab: None,
         group: None,
     };
-    assert!(context(&root).contains(&Cmd::NewFolder) && !context(&root).contains(&Cmd::Rename));
+    assert!(entries(&root).contains(&Cmd::NewFolder) && !more(&root).contains(&Cmd::Rename));
     assert!(app.check(Cmd::Rename, &root).unwrap_err().contains("root folder"));
     assert!(app.check(Cmd::MoveToTrash, &entry(&["notes", "a.md"], false)).is_ok());
 }

@@ -10,7 +10,7 @@ use serde_json::json;
 
 use super::app::{App, Creation, Effect, Hit, Overlay, Pick, Point, nav_item};
 use super::attention;
-use super::commands::{Category, Cmd, Item, LAYOUT, Needs, Target, context};
+use super::commands::{Category, Cmd, Item, Kind, LAYOUT, Needs, Target, context, context_more};
 use super::document::{DiffTarget, Presentation};
 use super::glyphs::{Glyph, GlyphSet};
 use super::host::{self, Action};
@@ -144,7 +144,10 @@ impl App {
         self.workspace(workspace).and_then(|space| space.row("session", session)).is_some()
     }
 
-    /// Whether a command can run on a target now, and if not, why.
+    /// Whether a command can run on a target now, and if not, why. Whether
+    /// it applies to the target at all is the registry's
+    /// ([`super::commands::applies`]): context menus leave out what does
+    /// not apply and show what cannot run now disabled.
     pub fn check(&self, cmd: Cmd, target: &Target) -> Result<(), String> {
         let gone = || format!("{} is gone; choose the target again", self.breadcrumb(target));
         match cmd.meta().needs {
@@ -942,6 +945,14 @@ impl App {
             Some(category) => Cmd::in_category(category),
             None => Cmd::ALL.to_vec(),
         };
+        let scope =
+            category.map_or_else(|| "Commands".to_string(), |category| format!("Commands › {}", category.label()));
+        self.open_commands(target, commands, scope, category.is_none());
+    }
+
+    /// The command palette over `commands`; over all of them, its `>`
+    /// prompt, which deleted finds files.
+    fn open_commands(&mut self, target: Target, commands: Vec<Cmd>, scope: String, all: bool) {
         let recent = self.recent().to_vec();
         let choices = commands
             .into_iter()
@@ -963,10 +974,8 @@ impl App {
                 choice
             })
             .collect();
-        let scope =
-            category.map_or_else(|| "Commands".to_string(), |category| format!("Commands › {}", category.label()));
         let mut picker = Picker::new(PALETTE, scope, choices);
-        if category.is_none() {
+        if all {
             // As in Fresh: `>` for commands; deleting it finds files.
             picker.prefix = Some('>');
             picker.set_query(">");
@@ -1003,19 +1012,45 @@ impl App {
         }
     }
 
+    /// What a context menu opened on a target, not on a tab's strip, is
+    /// for: its item's kind, an open file's text by how its view shows it.
+    pub fn context_kind(&self, target: &Target) -> Kind {
+        match &target.item {
+            Item::File { workspace, path } => {
+                let resource = Resource::File { workspace: workspace.clone(), path: path.clone() };
+                match self.presentation_of(&resource) {
+                    Presentation::Source => Kind::Source,
+                    Presentation::Preview => Kind::Preview,
+                    Presentation::Diff => Kind::Diff,
+                }
+            }
+            item => Kind::of(item),
+        }
+    }
+
     /// Context actions for a target, at a cell or by the focused group.
     pub fn open_context(&mut self, target: Target, at: Option<(u16, u16)>) {
-        let commands = context(&target);
-        if commands.is_empty() {
-            self.notify(format!("No context actions for {}", self.breadcrumb(&target)));
-            return;
-        }
+        let kind = self.context_kind(&target);
+        self.open_context_as(target, kind, at);
+    }
+
+    /// Context actions for a target of `kind`: its entries in groups, then
+    /// More….
+    pub fn open_context_as(&mut self, target: Target, kind: Kind, at: Option<(u16, u16)>) {
+        let groups = context(kind, &target.item);
         let at = at.unwrap_or_else(|| {
             let rect = self.arranged().rect(self.focus()).unwrap_or(self.panels_area());
             (rect.x + 2, rect.y + 2)
         });
-        let selected = commands.iter().position(|cmd| self.check(*cmd, &target).is_ok()).unwrap_or(0);
-        self.open_overlay(Overlay::Context(ContextMenu { target, title: None, commands, selected, at, top: 0 }));
+        let mut menu = ContextMenu::new(target, None, Some(kind), groups, at);
+        menu.selected = menu.first_available(&|cmd| self.check(cmd, &menu.target));
+        self.open_overlay(Overlay::Context(menu));
+    }
+
+    /// More…: the palette over every command on the menu's target.
+    pub(super) fn open_more(&mut self, target: Target, kind: Kind) {
+        let commands = context_more(kind, &target.item);
+        self.open_commands(target, commands, format!("Commands › {}", kind.label()), false);
     }
 
     /// The Layout button's menu, raised over the button, or by the focused
@@ -1028,10 +1063,9 @@ impl App {
             },
             |rect| (rect.x, rect.y),
         );
-        let commands = LAYOUT.to_vec();
-        let selected = commands.iter().position(|cmd| self.check(*cmd, &target).is_ok()).unwrap_or(0);
-        let title = Some("Layout".to_string());
-        self.open_overlay(Overlay::Context(ContextMenu { target, title, commands, selected, at, top: 0 }));
+        let mut menu = ContextMenu::new(target, Some("Layout".into()), None, vec![LAYOUT.to_vec()], at);
+        menu.selected = menu.first_available(&|cmd| self.check(cmd, &menu.target));
+        self.open_overlay(Overlay::Context(menu));
     }
 
     fn project_picker(&mut self, target: Target) {

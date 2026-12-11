@@ -205,7 +205,7 @@ fn right_click_selects_the_preview_block_so_its_menu_acts_on_it() {
     click(&mut app, MouseButton::Right, at);
     let Some(Overlay::Context(menu)) = app.overlay() else { panic!("no context menu") };
     assert_eq!(menu.target.item, Item::File { workspace: "alpha".into(), path: PATH.into() });
-    assert!(menu.commands.contains(&Cmd::ToggleCheckbox));
+    assert!(menu.commands().contains(&Cmd::ToggleCheckbox));
     draw(&mut app);
     let toggle = app.hits().iter().find(|(_, hit)| *hit == Hit::Context(Cmd::ToggleCheckbox)).unwrap().0;
     click(&mut app, MouseButton::Left, (toggle.x + 1, toggle.y));

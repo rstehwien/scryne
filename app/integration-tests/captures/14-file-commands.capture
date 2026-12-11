@@ -1,6 +1,6 @@
 # File commands from a file's context menu: Rename's name dialog, a folder
 # in the way with Replace or another name, Move to…'s location browser,
-# Move to Trash's question, and New folder on a root.
+# Move to Trash's question, and New folder on the project through More….
 click "atlas"
 key Right
 # Its one folder's files are at the top of Files.
@@ -33,8 +33,11 @@ wait "to Trash?"
 capture trash
 key Esc
 right-click "FILES"
-wait "New folder"
-click "New folder"
+wait "More…"
+click "More…"
+wait "Commands › Project"
+type "new folder"
+key Enter
 wait "Make folder"
 type "drafts/june"
 capture new-folder

@@ -15,7 +15,7 @@ use scryne_protocol::types::{Row, Version};
 
 use super::*;
 use crate::tui::app::{plain, text};
-use crate::tui::commands::context;
+use crate::tui::commands::more as context;
 use crate::tui::glyphs::GlyphSet;
 use crate::tui::model::fixtures::*;
 use crate::tui::model::{DaemonInfo, Link, Message, Update, Workspace};

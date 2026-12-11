@@ -1334,122 +1334,269 @@ impl Target {
 pub const LAYOUT: [Cmd; 6] =
     [Cmd::SwitchLayout, Cmd::SplitRight, Cmd::SplitDown, Cmd::Join, Cmd::Maximize, Cmd::ResetLayout];
 
-/// The commands a context menu offers for a target, in the design's order.
-pub fn context(target: &Target) -> Vec<Cmd> {
+/// What a context menu was opened on: the targets of spec 019's Context
+/// menus table, and a project's Files filter bar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Kind {
+    File,
+    Folder,
+    ProjectFolder,
+    Project,
+    Workspace,
+    /// An agent or shell: its row, its Attention item or its terminal.
+    Session,
+    /// A tab in a group's strip.
+    Tab,
+    /// A document's text, by how it is shown.
+    Source,
+    Preview,
+    Diff,
+    /// A group with nothing in it, or a panel's area off its rows.
+    Empty,
+    /// A project's Files filter bar.
+    Filter,
+}
+
+impl Kind {
+    pub const ALL: [Self; 12] = [
+        Self::File,
+        Self::Folder,
+        Self::ProjectFolder,
+        Self::Project,
+        Self::Workspace,
+        Self::Session,
+        Self::Tab,
+        Self::Source,
+        Self::Preview,
+        Self::Diff,
+        Self::Empty,
+        Self::Filter,
+    ];
+
+    /// The kind of an item, as a row or view shows it; an open file's text
+    /// is its Source until the view says how it is shown.
+    pub fn of(item: &Item) -> Self {
+        match item {
+            Item::None => Self::Empty,
+            Item::Workspace(_) => Self::Workspace,
+            Item::Project(..) => Self::Project,
+            Item::Files { .. } => Self::Filter,
+            Item::Session { .. } => Self::Session,
+            Item::Root { .. } => Self::ProjectFolder,
+            Item::Entry { folder: true, .. } => Self::Folder,
+            Item::Change { .. } | Item::Entry { folder: false, .. } => Self::File,
+            Item::File { .. } => Self::Source,
+        }
+    }
+
+    /// Its name in More…'s palette scope.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::File => "File",
+            Self::Folder => "Folder",
+            Self::ProjectFolder => "Project folder",
+            Self::Project => "Project",
+            Self::Workspace => "Workspace",
+            Self::Session => "Agent or shell",
+            Self::Tab => "Tab",
+            Self::Source => "Source text",
+            Self::Preview => "Preview text",
+            Self::Diff => "Diff text",
+            Self::Empty => "Empty panel area",
+            Self::Filter => "Files filter",
+        }
+    }
+}
+
+/// The most entries a context menu lists before More… (spec 019, Context
+/// menus 1).
+pub const CONTEXT_MOST: usize = 8;
+
+/// A file or folder's own commands, by its path.
+const PATH: [Cmd; 10] = [
+    Cmd::Rename,
+    Cmd::MoveTo,
+    Cmd::CopyTo,
+    Cmd::Duplicate,
+    Cmd::MoveToTrash,
+    Cmd::CopyPath,
+    Cmd::CopyRelativePath,
+    Cmd::OpenDefaultApp,
+    Cmd::ShowInFileManager,
+    Cmd::RevealInFiles,
+];
+
+/// What starts in a place: a file, a folder, an agent, a shell.
+const NEW: [Cmd; 4] = [Cmd::NewFileHere, Cmd::NewFolder, Cmd::NewAgentHere, Cmd::NewShellHere];
+
+/// An agent's or shell's commands.
+const SESSION: [Cmd; 10] = [
+    Cmd::Open,
+    Cmd::TakeControl,
+    Cmd::FitTerminal,
+    Cmd::ScrollHistory,
+    Cmd::DismissAttention,
+    Cmd::RenameSession,
+    Cmd::MoveSession,
+    Cmd::EndSession,
+    Cmd::ResumeSession,
+    Cmd::RemoveSession,
+];
+
+/// An open document's commands, however it is shown.
+const DOCUMENT: [Cmd; 10] = [
+    Cmd::Save,
+    Cmd::Undo,
+    Cmd::Redo,
+    Cmd::ShowSource,
+    Cmd::ShowPreview,
+    Cmd::ShowDiff,
+    Cmd::ChooseDiffTarget,
+    Cmd::RefreshNow,
+    Cmd::ReviewChanges,
+    Cmd::ExportDraft,
+];
+
+/// A tab's own commands, the layout's among them (questions 03, 2).
+const TAB: [Cmd; 10] = [
+    Cmd::CloseView,
+    Cmd::CloseOthers,
+    Cmd::KeepOpen,
+    Cmd::SplitRight,
+    Cmd::SplitDown,
+    Cmd::MovePanel,
+    Cmd::Join,
+    Cmd::Maximize,
+    Cmd::SwitchLayout,
+    Cmd::ResetLayout,
+];
+
+/// Every command that applies to a target of `kind` showing `item`, in
+/// the order More… lists them. A command left out does not apply there;
+/// one listed may still be unable to run now, which
+/// [`super::app::App::check`] says.
+pub fn context_more(kind: Kind, item: &Item) -> Vec<Cmd> {
     use Cmd::{
-        ActivateProject, AddFolder, AddWorkspace, CopyPath, CopyRelativePath, CopyTo, DismissAttention, Duplicate,
-        EndSession, FitTerminal, ForgetWorkspace, MoveTo, MoveToTrash, NewAgentHere, NewFileHere, NewFolder,
-        NewProject, NewShellHere, Open, OpenDefaultApp, Reconnect, ReconnectAll, RemoveFromProject, RemoveProject,
-        RemoveWorkspace, Rename, RenameProject, RenameWorkspace, ScrollHistory, ShowChanges, ShowInFileManager,
-        TakeControl, WorkspaceSettings,
+        ActivateProject, AddFolder, AddWorkspace, CopyPath, ForgetWorkspace, HideArea, LayoutMenu, NewAgentHere,
+        NewFileHere, NewFolder, NewProject, NewShellHere, Open, OpenDefaultApp, OpenToSide, Reconnect, ReconnectAll,
+        RemoveFromProject, RemoveProject, RemoveWorkspace, RenameProject, RenameWorkspace, RevealInFiles, ShowAllFiles,
+        ShowAreas, ShowChanges, ShowHiddenFiles, ShowInFileManager, UseGroup, WorkspaceSettings,
     };
-    let mut commands = match &target.item {
-        Item::None => Vec::new(),
-        Item::Workspace(_) => vec![
+    let text = [NewFileHere, NewAgentHere, NewShellHere];
+    match kind {
+        Kind::File => [&[Open, OpenToSide, ShowChanges][..], &NEW, &PATH].concat(),
+        Kind::Folder => [&NEW[..], &PATH].concat(),
+        Kind::ProjectFolder => {
+            [&NEW[..], &[CopyPath, OpenDefaultApp, ShowInFileManager, RevealInFiles, RemoveFromProject]].concat()
+        }
+        Kind::Project => [
+            &[ActivateProject][..],
+            &NEW,
+            &[NewProject, AddFolder, RenameProject, RemoveProject, ShowChanges, ShowAllFiles, ShowHiddenFiles],
+        ]
+        .concat(),
+        Kind::Workspace => vec![
             AddWorkspace,
-            RenameWorkspace,
-            RemoveWorkspace,
-            ForgetWorkspace,
+            NewProject,
             Reconnect,
             ReconnectAll,
+            RenameWorkspace,
             WorkspaceSettings,
-            NewProject,
+            RemoveWorkspace,
+            ForgetWorkspace,
         ],
-        Item::Project(..) => vec![
-            ActivateProject,
-            ShowChanges,
-            NewFileHere,
-            NewFolder,
-            NewAgentHere,
-            NewShellHere,
-            AddFolder,
-            RenameProject,
-            RemoveProject,
-        ],
-        Item::Files { .. } => vec![Cmd::ShowAllFiles, ShowChanges, Cmd::ShowHiddenFiles, NewFileHere, NewFolder],
-        Item::Session { .. } => vec![
-            Open,
-            TakeControl,
-            FitTerminal,
-            ScrollHistory,
-            DismissAttention,
-            Cmd::RenameSession,
-            Cmd::MoveSession,
-            EndSession,
-            Cmd::ResumeSession,
-            Cmd::RemoveSession,
-        ],
-        Item::Change { .. } | Item::Entry { folder: false, .. } => vec![
-            Open,
-            Rename,
-            MoveTo,
-            CopyTo,
-            Duplicate,
-            MoveToTrash,
-            CopyPath,
-            CopyRelativePath,
-            OpenDefaultApp,
-            ShowInFileManager,
-            NewShellHere,
-            NewAgentHere,
-        ],
-        Item::File { .. } => vec![
-            Cmd::Save,
-            Cmd::ReviewChanges,
-            Cmd::ExportDraft,
-            Cmd::ToggleCheckbox,
-            Cmd::AddComment,
-            Cmd::Reply,
-            Cmd::ShowSource,
-            Cmd::ShowPreview,
-            Cmd::ShowDiff,
-            Cmd::ChooseDiffTarget,
-            Cmd::RefreshNow,
-            Cmd::KeepOpen,
-            CopyPath,
-            CopyRelativePath,
-            OpenDefaultApp,
-            ShowInFileManager,
-            NewShellHere,
-            NewAgentHere,
-        ],
-        Item::Root { .. } => vec![
-            NewFileHere,
-            NewFolder,
-            CopyPath,
-            OpenDefaultApp,
-            ShowInFileManager,
-            NewShellHere,
-            NewAgentHere,
-            RemoveFromProject,
-        ],
-        Item::Entry { folder: true, .. } => vec![
-            NewFileHere,
-            NewFolder,
-            Rename,
-            MoveTo,
-            CopyTo,
-            Duplicate,
-            MoveToTrash,
-            CopyPath,
-            CopyRelativePath,
-            OpenDefaultApp,
-            ShowInFileManager,
-            NewShellHere,
-            NewAgentHere,
-        ],
-    };
-    if target.tab.is_some() {
-        commands.extend([
-            Cmd::MovePanel,
-            Cmd::SplitRight,
-            Cmd::SplitDown,
-            Cmd::AcrossProjects,
-            Cmd::ResetPlacement,
-            Cmd::CloseView,
-        ]);
+        Kind::Session => SESSION.to_vec(),
+        Kind::Tab => {
+            let mut commands = TAB.to_vec();
+            if matches!(item, Item::File { .. } | Item::Session { .. }) {
+                commands.extend([Cmd::AcrossProjects, Cmd::ResetPlacement]);
+            }
+            match item {
+                Item::File { .. } => commands.extend(PATH),
+                Item::Session { .. } => commands.extend(&SESSION[1..]),
+                _ => {}
+            }
+            commands
+        }
+        Kind::Source | Kind::Diff => [&text[..], &DOCUMENT].concat(),
+        Kind::Preview => [&[Cmd::ToggleCheckbox, Cmd::AddComment, Cmd::Reply][..], &text, &DOCUMENT].concat(),
+        Kind::Empty => [&text[..], &[NewFolder, LayoutMenu], &TAB[6..], &[HideArea, ShowAreas, UseGroup]].concat(),
+        Kind::Filter => vec![ShowAllFiles, ShowChanges, ShowHiddenFiles, NewFileHere, NewFolder],
     }
-    commands
+}
+
+/// Whether a command applies to a target: a context menu and its More…
+/// leave out one that does not.
+pub fn applies(cmd: Cmd, kind: Kind, item: &Item) -> bool {
+    context_more(kind, item).contains(&cmd)
+}
+
+/// A context menu's entries for a target, in groups a separator line
+/// divides, in the order of spec 019's Context menus table: at most
+/// [`CONTEXT_MOST`], then More…. Cut, Copy, Paste and Copy as Markdown
+/// wait for 020's selection (questions 03, 3); commands that do not apply
+/// to the item are left out.
+pub fn context(kind: Kind, item: &Item) -> Vec<Vec<Cmd>> {
+    use Cmd::{
+        ActivateProject, AddComment, AddFolder, AddWorkspace, CloseOthers, CloseView, CopyPath, EndSession,
+        ForgetWorkspace, KeepOpen, LayoutMenu, MovePanel, MoveSession, MoveTo, MoveToTrash, NewAgentHere, NewFileHere,
+        NewFolder, NewProject, NewShellHere, Open, OpenToSide, Reconnect, RemoveFromProject, RemoveProject,
+        RemoveSession, RemoveWorkspace, Rename, RenameProject, RenameSession, RenameWorkspace, ResumeSession,
+        RevealInFiles, ScrollHistory, ShowAllFiles, ShowChanges, ShowHiddenFiles, SplitDown, SplitRight,
+        ToggleCheckbox, WorkspaceSettings,
+    };
+    let text = vec![NewFileHere, NewAgentHere, NewShellHere];
+    let groups = match kind {
+        Kind::File => {
+            vec![vec![Open, OpenToSide, NewFileHere, Rename, CopyPath, ShowChanges], vec![MoveTo, MoveToTrash]]
+        }
+        Kind::Folder => {
+            vec![vec![NewFileHere, NewFolder, NewAgentHere, NewShellHere], vec![Rename, CopyPath], vec![MoveToTrash]]
+        }
+        Kind::ProjectFolder => {
+            vec![vec![NewFileHere, NewFolder, NewAgentHere, NewShellHere], vec![CopyPath], vec![RemoveFromProject]]
+        }
+        Kind::Project => vec![
+            vec![NewAgentHere, NewShellHere, NewFileHere],
+            vec![NewProject, AddFolder, RenameProject, ActivateProject],
+            vec![RemoveProject],
+        ],
+        Kind::Workspace => vec![
+            vec![AddWorkspace, NewProject],
+            vec![Reconnect, RenameWorkspace, WorkspaceSettings],
+            vec![RemoveWorkspace, ForgetWorkspace],
+        ],
+        Kind::Session => {
+            vec![vec![Open, RenameSession, MoveSession, ScrollHistory], vec![EndSession, ResumeSession, RemoveSession]]
+        }
+        Kind::Tab => vec![
+            vec![CloseView, CloseOthers, KeepOpen],
+            vec![SplitRight, SplitDown, MovePanel],
+            vec![CopyPath, RevealInFiles],
+        ],
+        Kind::Source | Kind::Diff => vec![text],
+        Kind::Preview => vec![vec![ToggleCheckbox, AddComment], text],
+        Kind::Empty => vec![text, vec![LayoutMenu]],
+        Kind::Filter => vec![vec![ShowAllFiles, ShowChanges, ShowHiddenFiles], vec![NewFileHere, NewFolder]],
+    };
+    let more = context_more(kind, item);
+    groups
+        .into_iter()
+        .map(|group| group.into_iter().filter(|cmd| more.contains(cmd)).collect::<Vec<_>>())
+        .filter(|group| !group.is_empty())
+        .collect()
+}
+
+/// A target's menu entries, as a row or view shows its item.
+#[cfg(test)]
+pub fn entries(target: &Target) -> Vec<Cmd> {
+    context(Kind::of(&target.item), &target.item).concat()
+}
+
+/// Every command on a target, as More… lists them for its item.
+#[cfg(test)]
+pub fn more(target: &Target) -> Vec<Cmd> {
+    context_more(Kind::of(&target.item), &target.item)
 }
 
 #[cfg(test)]
@@ -1514,16 +1661,102 @@ mod tests {
         assert_eq!(Cmd::CloseView.keys(), "Ctrl+K w c · Ctrl+W");
     }
 
-    #[test]
-    fn context_menus_name_distinct_consequences() {
-        let session = Target {
-            item: Item::Session { workspace: "alpha".into(), project: None, session: Id::new("s1").unwrap() },
-            tab: Some(1),
-            group: None,
+    fn targets() -> Vec<(Kind, Item)> {
+        let id = |text: &str| Id::new(text).unwrap();
+        let workspace = || "alpha".to_string();
+        let entry = |folder| Item::Entry {
+            workspace: workspace(),
+            project: id("p1"),
+            root: id("r1"),
+            segments: vec!["notes".into()],
+            folder,
         };
-        let commands = context(&session);
-        assert!(commands.contains(&Cmd::CloseView) && commands.contains(&Cmd::EndSession));
-        assert!(commands.contains(&Cmd::TakeControl) && commands.contains(&Cmd::FitTerminal));
-        assert!(commands.iter().all(|cmd| !cmd.meta().label.eq_ignore_ascii_case("delete")));
+        let file = Item::File { workspace: workspace(), path: "/s/notes.md".into() };
+        let session = Item::Session { workspace: workspace(), project: None, session: id("s1") };
+        vec![
+            (Kind::File, entry(false)),
+            (
+                Kind::File,
+                Item::Change { workspace: workspace(), project: id("p1"), repository: id("g1"), path: "a.md".into() },
+            ),
+            (Kind::Folder, entry(true)),
+            (Kind::ProjectFolder, Item::Root { workspace: workspace(), project: id("p1"), root: id("r1") }),
+            (Kind::Project, Item::Project(workspace(), id("p1"))),
+            (Kind::Workspace, Item::Workspace(workspace())),
+            (Kind::Session, session.clone()),
+            (Kind::Tab, file.clone()),
+            (Kind::Tab, session),
+            (Kind::Tab, Item::None),
+            (Kind::Source, file.clone()),
+            (Kind::Preview, file.clone()),
+            (Kind::Diff, file),
+            (Kind::Empty, Item::None),
+            (Kind::Filter, Item::Files { workspace: workspace(), project: id("p1") }),
+        ]
+    }
+
+    /// Spec 019 acceptance 1, as the registry gives it: every target's menu
+    /// is at most eight entries in groups, each among its More… list, which
+    /// holds only commands on that target.
+    #[test]
+    fn every_targets_menu_is_at_most_eight_entries_each_among_its_more() {
+        for kind in Kind::ALL {
+            assert!(targets().iter().any(|(of, _)| *of == kind), "{kind:?} is tested");
+        }
+        for (kind, item) in targets() {
+            let groups = context(kind, &item);
+            let entries = groups.concat();
+            assert!(!entries.is_empty() && entries.len() <= CONTEXT_MOST, "{kind:?}: {entries:?}");
+            assert!(groups.iter().all(|group| !group.is_empty()), "{kind:?}: no empty group");
+            let more = context_more(kind, &item);
+            assert!(entries.iter().all(|cmd| more.contains(cmd)), "{kind:?}: {entries:?} not all in {more:?}");
+            let unique: BTreeSet<&Cmd> = more.iter().collect();
+            assert_eq!(unique.len(), more.len(), "{kind:?} lists a command twice: {more:?}");
+            for global in [Cmd::Quit, Cmd::Theme, Cmd::Palette, Cmd::About, Cmd::FindFile, Cmd::NextTab] {
+                assert!(!more.contains(&global), "{kind:?}'s More… holds {global:?}");
+            }
+            assert!(more.iter().all(|cmd| applies(*cmd, kind, &item)));
+        }
+    }
+
+    /// Spec 019 Context menus 1's table, less what waits for 020's
+    /// selection (questions 03, 3).
+    #[test]
+    fn the_menus_follow_the_specs_table() {
+        let labels = |kind, item: &Item| -> Vec<Vec<&str>> {
+            context(kind, item).iter().map(|group| group.iter().map(|cmd| cmd.meta().label).collect()).collect()
+        };
+        let file = Item::File { workspace: "alpha".into(), path: "/s/a.md".into() };
+        assert_eq!(
+            labels(Kind::Tab, &file),
+            [
+                vec!["Close", "Close others", "Keep open"],
+                vec!["Split right", "Split down", "Move panel to group"],
+                vec!["Copy path", "Reveal in Files"]
+            ]
+        );
+        let session = Item::Session { workspace: "alpha".into(), project: None, session: Id::new("s1").unwrap() };
+        assert_eq!(labels(Kind::Tab, &session).len(), 2, "no path on a session's tab");
+        assert_eq!(
+            labels(Kind::Session, &session),
+            [
+                vec!["Open", "Rename agent or shell…", "Move to project…", "Scroll history"],
+                vec!["End agent or shell…", "Resume agent or shell", "Remove agent or shell"]
+            ]
+        );
+        assert_eq!(labels(Kind::Source, &file), [vec!["New file here", "New agent here", "New shell here"]]);
+        assert_eq!(labels(Kind::Preview, &file)[0], ["Toggle checkbox", "Add comment here"]);
+        assert_eq!(
+            labels(Kind::Empty, &Item::None),
+            [vec!["New file here", "New agent here", "New shell here"], vec!["Layout…"]]
+        );
+        // The tab's More… has the layout commands and its resource's Rename
+        // (questions 03, 2; 017 Phase 14's finding).
+        let more = context_more(Kind::Tab, &file);
+        assert!(LAYOUT.iter().all(|cmd| more.contains(cmd)), "{more:?}");
+        assert!(more.contains(&Cmd::Rename) && context_more(Kind::Tab, &session).contains(&Cmd::RenameSession));
+        // A session's tab closes; ending it is the session's own command.
+        assert!(!context(Kind::Tab, &session).concat().contains(&Cmd::EndSession));
+        assert!(!context(Kind::Session, &session).concat().contains(&Cmd::CloseView));
     }
 }

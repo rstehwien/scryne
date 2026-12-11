@@ -507,18 +507,19 @@ fn right_click_selects_the_row_under_the_pointer_then_opens_its_context_actions(
     let Some(Overlay::Context(menu)) = &app.overlay else { panic!("no context menu") };
     assert_eq!(app.breadcrumb(&menu.target), "alpha › atlas › fixture agent");
     assert_eq!(
-        menu.commands[..8],
+        menu.commands(),
         [
             Cmd::Open,
-            Cmd::TakeControl,
-            Cmd::FitTerminal,
-            Cmd::ScrollHistory,
-            Cmd::DismissAttention,
             Cmd::RenameSession,
             Cmd::MoveSession,
-            Cmd::EndSession
+            Cmd::ScrollHistory,
+            Cmd::EndSession,
+            Cmd::ResumeSession,
+            Cmd::RemoveSession
         ]
     );
+    assert_eq!(menu.entries[4], crate::tui::menus::Entry::Separator, "End begins a group");
+    assert_eq!(menu.entries.last(), Some(&crate::tui::menus::Entry::More));
     let all = shown(&mut app);
     assert!(all.contains(" Resume agent or shell ") && !all.contains("it is still running"), "{all}");
     // A refused entry keeps the menu open, its reason in the status line.
@@ -1432,7 +1433,7 @@ fn a_tab_holds_one_view_and_a_saved_split_tab_restores_as_tabs() {
     select_session(&mut app, "s1");
     press(&mut app, KeyCode::Enter);
     let target = app.capture();
-    let commands = crate::tui::commands::context(&target);
+    let commands = crate::tui::commands::context_more(crate::tui::commands::Kind::Tab, &target.item);
     assert!(commands.contains(&Cmd::MovePanel) && commands.contains(&Cmd::CloseView), "{commands:?}");
     // A state saved by an earlier version with an internal split: s1 and s3
     // in one agents tab.
@@ -2513,13 +2514,12 @@ fn the_mouse_alone_opens_wheels_and_clicks_the_menu_the_palette_and_a_context_me
     let bar = bar_for(&app, &Scrolls::Context).unwrap();
     assert_eq!(bar.extent.offset, bar.extent.most(), "wheeled to the end");
     assert_eq!(app.nav.selected, selected, "the navigator behind stays");
-    let Some(Overlay::Context(menu)) = &app.overlay else { panic!("the menu closed") };
-    let last = *menu.commands.last().unwrap();
+    assert!(matches!(&app.overlay, Some(Overlay::Context(_))), "the menu stays open");
     assert!(app.hits.iter().all(|(_, hit)| *hit != Hit::Context(Cmd::Open)), "Open scrolled out");
-    let rename = hit_rect(&app, |hit| *hit == Hit::Context(Cmd::RenameSession));
-    assert!(app.hits.iter().any(|(_, hit)| *hit == Hit::Context(last)));
-    click_in(&mut app, rename);
-    assert!(!matches!(app.overlay, Some(Overlay::Context(_)) | None), "Rename ran: {:?}", app.overlay.is_some());
+    assert!(app.hits.iter().any(|(_, hit)| *hit == Hit::More), "More…, the last entry, shown");
+    let end = hit_rect(&app, |hit| *hit == Hit::Context(Cmd::EndSession));
+    click_in(&mut app, end);
+    assert!(!matches!(app.overlay, Some(Overlay::Context(_)) | None), "End ran: {:?}", app.overlay.is_some());
 }
 
 /// A row cut to fit ends in `…`; the status line then says its whole
@@ -2734,8 +2734,12 @@ fn menus_the_palette_and_review_scroll_their_lists_by_the_bar() {
     let bar = bar_for(&app, &Scrolls::Context).expect("the commands overflow");
     page_down(&mut app, bar);
     let Some(Overlay::Context(menu)) = app.overlay() else { panic!("the menu stays open") };
-    let page = bar.extent.view.min(bar.extent.most());
-    assert_eq!((menu.top, menu.selected), (page, page), "the selection scrolled out moves onto the page");
+    let page = (bar.extent.offset + bar.extent.view).min(bar.extent.most());
+    assert_eq!(menu.top, page, "a page on");
+    assert!(
+        (page..page + bar.extent.view).contains(&menu.selected) && menu.current().is_some(),
+        "the selection scrolled out moves onto the page, never onto a separator: {menu:?}"
+    );
 }
 
 #[test]
@@ -2997,7 +3001,7 @@ fn the_layout_button_opens_the_layout_menu_whose_join_and_maximize_name_their_re
     mouse(&mut app, MouseEventKind::Down(MouseButton::Left), button.x + 2, 39);
     let Some(Overlay::Context(menu)) = app.overlay() else { panic!("the Layout menu") };
     assert_eq!(menu.title.as_deref(), Some("Layout"));
-    assert_eq!(menu.commands, crate::tui::commands::LAYOUT);
+    assert_eq!(menu.commands(), crate::tui::commands::LAYOUT);
     let target = menu.target.clone();
     let (_, buf) = status_at(&mut app, 172);
     let all = text(&buf).join("\n");
@@ -3199,4 +3203,187 @@ fn go_to_attention_selects_the_first_item_that_needs_input() {
     // Enter acts on it at once.
     press(&mut app, KeyCode::Enter);
     assert_eq!(group_of(&app, &session_resource("s1")).as_deref(), Some("agents"));
+}
+
+// 019 Phase 06: context menus.
+
+/// alpha's atlas with README.md kept open and src/main.rs open beside it:
+/// their tabs.
+fn two_documents(app: &mut App) -> (u64, u64) {
+    let home = || Some(crate::tui::panels::ProjectRef { workspace: "alpha".into(), project: "p1".into() });
+    let file = |path: &str| Resource::File { workspace: "alpha".into(), path: path.into() };
+    app.open_document(file("/s/atlas/README.md"), home());
+    let readme = app.panels.find(&file("/s/atlas/README.md")).unwrap();
+    app.keep(readme);
+    app.open_document(file("/s/atlas/src/main.rs"), home());
+    let main = app.panels.find(&file("/s/atlas/src/main.rs")).unwrap();
+    screen(app, 160, 40);
+    (readme, main)
+}
+
+/// Spec 019 acceptance 1: every target's context menu holds at most eight
+/// entries, in groups divided by separator lines, then More…, which opens
+/// the palette over that target's commands and no others.
+#[test]
+fn every_targets_context_menu_is_at_most_eight_entries_then_more_with_its_commands_only() {
+    use crate::tui::commands::{CONTEXT_MOST, Kind, context_more};
+    use crate::tui::menus::Entry;
+    let mut app = app();
+    let (readme, main) = two_documents(&mut app);
+    let tab = |tab: u64| {
+        let found = app.panels.tab(tab).unwrap();
+        (found.view.clone(), found.group.clone())
+    };
+    let (readme_view, documents) = tab(readme);
+    let (main_view, _) = tab(main);
+    let at = |item, tab, group: &str| Target { item, tab, group: Some(group.to_string()) };
+    let file = |path: &str| Item::File { workspace: "alpha".into(), path: path.into() };
+    let entry = |segments: &[&str], folder| Item::Entry {
+        workspace: "alpha".into(),
+        project: id("p1"),
+        root: id("r1"),
+        segments: segments.iter().map(ToString::to_string).collect(),
+        folder,
+    };
+    // A document's text is its presentation's.
+    app.panels.presentation.insert(main_view.key(), crate::tui::document::Presentation::Diff);
+    let readme_text = at(file("/s/atlas/README.md"), Some(readme), &documents);
+    assert_eq!(app.context_kind(&readme_text), Kind::Preview);
+    assert_eq!(app.context_kind(&at(file("/s/atlas/src/main.rs"), Some(main), &documents)), Kind::Diff);
+    app.panels.presentation.insert(readme_view.key(), crate::tui::document::Presentation::Source);
+    assert_eq!(app.context_kind(&readme_text), Kind::Source);
+    app.panels.presentation.remove(&readme_view.key());
+    let session = Item::Session { workspace: "alpha".into(), project: Some(id("p1")), session: id("s1") };
+    let targets = [
+        (Kind::File, at(entry(&["README.md"], false), None, "projects")),
+        (Kind::Folder, at(entry(&["docs"], true), None, "projects")),
+        (
+            Kind::ProjectFolder,
+            at(Item::Root { workspace: "alpha".into(), project: id("p1"), root: id("r1") }, None, "projects"),
+        ),
+        (Kind::Project, at(Item::Project("alpha".into(), id("p1")), None, "projects")),
+        (Kind::Workspace, at(Item::Workspace("alpha".into()), None, "projects")),
+        (Kind::Filter, at(Item::Files { workspace: "alpha".into(), project: id("p1") }, None, "projects")),
+        (Kind::Session, at(session, None, "attention")),
+        (Kind::Tab, at(file("/s/atlas/README.md"), Some(readme), &documents)),
+        (Kind::Preview, readme_text.clone()),
+        (Kind::Source, readme_text),
+        (Kind::Diff, at(file("/s/atlas/src/main.rs"), Some(main), &documents)),
+        (Kind::Empty, at(Item::None, None, "agents")),
+    ];
+    for (kind, target) in targets {
+        app.close_overlay();
+        app.open_context_as(target.clone(), kind, Some((60, 4)));
+        screen(&mut app, 160, 40);
+        let Some(Overlay::Context(menu)) = app.overlay() else { panic!("{kind:?}: no menu") };
+        let commands = menu.commands();
+        assert!(!commands.is_empty() && commands.len() <= CONTEXT_MOST, "{kind:?}: {commands:?}");
+        assert_eq!(menu.entries.last(), Some(&Entry::More), "{kind:?}: More… last");
+        assert_ne!(menu.entries[0], Entry::Separator, "{kind:?}");
+        assert!(
+            menu.entries.windows(2).all(|pair| !(pair[0] == Entry::Separator && pair[1] == Entry::Separator)),
+            "{kind:?}: {:?}",
+            menu.entries
+        );
+        let more: Vec<&str> = context_more(kind, &target.item).iter().map(|cmd| cmd.meta().label).collect();
+        assert!(commands.iter().all(|cmd| more.contains(&cmd.meta().label)), "{kind:?}: {commands:?} in {more:?}");
+        let row = hit_rect(&app, |hit| *hit == Hit::More);
+        click_in(&mut app, row);
+        let Some(Overlay::Picker(picker, _)) = app.overlay() else { panic!("{kind:?}: More… opens the palette") };
+        let listed: Vec<&str> = picker.choices.iter().map(|choice| choice.label.as_str()).collect();
+        assert_eq!(listed, more, "{kind:?}: only the target's commands");
+        assert_eq!(picker.scope, format!("Commands › {}", kind.label()));
+        assert_eq!(picker.query, "", "{kind:?}: no > prompt");
+    }
+}
+
+/// Spec 019 Context menus 1: a right-click focuses the panel it lands in,
+/// as a click does, before its menu opens: a tab in an unfocused group, a
+/// terminal's view, an empty group, whose Layout… opens the Layout menu.
+#[test]
+fn a_right_click_focuses_its_panel_first_and_an_empty_areas_layout_opens_the_layout_menu() {
+    use crate::tui::commands::Kind;
+    let mut app = app();
+    let (readme, main) = two_documents(&mut app);
+    select_session(&mut app, "s2");
+    app.focus_group("projects");
+    press(&mut app, KeyCode::Enter);
+    app.focus_group("projects");
+    screen(&mut app, 160, 40);
+    // README.md's tab, not the active one, in Documents, not focused.
+    let tab = hit_rect(&app, |hit| matches!(hit, Hit::Tab { tab, .. } if *tab == readme));
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Right), tab.x + 1, tab.y);
+    assert_eq!(app.point().tab, Some(readme), "focused and shown, as a click would");
+    let Some(Overlay::Context(menu)) = app.overlay() else { panic!("no menu") };
+    assert_eq!((menu.kind, menu.target.tab), (Some(Kind::Tab), Some(readme)));
+    assert_eq!(menu.commands()[..3], [Cmd::CloseView, Cmd::CloseOthers, Cmd::KeepOpen]);
+    press(&mut app, KeyCode::Esc);
+    assert_ne!(app.point().tab, Some(main));
+    // The build shell's terminal, in Terminals: its session's menu.
+    app.focus_group("projects");
+    screen(&mut app, 160, 40);
+    let view = hit_rect(
+        &app,
+        |hit| matches!(hit, Hit::View { tab, .. } if app.panels.tab(*tab).is_some_and(|tab| tab.view == session_resource("s2"))),
+    );
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Right), view.x + 2, view.y + 1);
+    assert_eq!(app.focused_resource(), Some(&session_resource("s2")));
+    let Some(Overlay::Context(menu)) = app.overlay() else { panic!("no menu") };
+    assert_eq!(menu.kind, Some(Kind::Session));
+    press(&mut app, KeyCode::Esc);
+    // Agents, empty: its menu's Layout… opens the Layout menu.
+    let agents = hit_rect(&app, |hit| matches!(hit, Hit::Content { group } if group == "agents"));
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Right), agents.x + 2, agents.y + 2);
+    assert_eq!(app.focus(), "agents");
+    let Some(Overlay::Context(menu)) = app.overlay() else { panic!("no menu") };
+    assert_eq!(menu.kind, Some(Kind::Empty));
+    screen(&mut app, 160, 40);
+    let layout = hit_rect(&app, |hit| *hit == Hit::Context(Cmd::LayoutMenu));
+    click_in(&mut app, layout);
+    let Some(Overlay::Context(menu)) = app.overlay() else { panic!("the Layout menu") };
+    assert_eq!((menu.title.as_deref(), menu.kind), (Some("Layout"), None));
+    assert_eq!(menu.commands(), crate::tui::commands::LAYOUT);
+    assert!(!menu.entries.contains(&crate::tui::menus::Entry::More), "the Layout menu has no More…");
+}
+
+/// 017 Phase 14's finding: a file's or a session's tab lists Rename under
+/// More…, and it runs; More…'s row says what it opens.
+#[test]
+fn a_file_or_session_tabs_more_lists_rename_which_runs() {
+    let mut app = app();
+    let (readme, _) = two_documents(&mut app);
+    select_session(&mut app, "s2");
+    app.focus_group("projects");
+    press(&mut app, KeyCode::Enter);
+    let shell = app.panels.find(&session_resource("s2")).unwrap();
+    screen(&mut app, 160, 40);
+    for (tab, rename, opened) in
+        [(readme, "Rename", "Name: README.md"), (shell, "Rename agent or shell…", "build shell")]
+    {
+        let rect = hit_rect(&app, |hit| matches!(hit, Hit::Tab { tab: of, .. } if *of == tab));
+        mouse(&mut app, MouseEventKind::Down(MouseButton::Right), rect.x + 1, rect.y);
+        screen(&mut app, 160, 40);
+        let more = hit_rect(&app, |hit| *hit == Hit::More);
+        mouse(&mut app, MouseEventKind::Moved, more.x + 2, more.y);
+        let status = screen(&mut app, 160, 40)[39].clone();
+        assert!(status.contains("Every command on this tab, in the palette"), "{status}");
+        click_in(&mut app, more);
+        let Some(Overlay::Picker(picker, target)) = app.overlay() else { panic!("the palette") };
+        assert_eq!(target.tab, Some(tab));
+        let index = picker.choices.iter().position(|choice| choice.label == rename).expect(rename);
+        assert_eq!(picker.choices[index].disabled, None, "{rename} can run");
+        let row = picker.shown.iter().position(|shown| *shown == index).unwrap();
+        if let Some(Overlay::Picker(picker, _)) = app.overlay_mut() {
+            picker.select(row);
+        }
+        press(&mut app, KeyCode::Enter);
+        assert!(
+            !matches!(app.overlay(), Some(Overlay::Picker(..)) | None),
+            "{rename} ran: {}",
+            screen(&mut app, 160, 40).join("\n")
+        );
+        assert!(screen(&mut app, 160, 40).join("\n").contains(opened), "{rename}");
+        app.close_overlay();
+        screen(&mut app, 160, 40);
+    }
 }

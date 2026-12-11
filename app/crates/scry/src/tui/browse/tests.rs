@@ -175,9 +175,9 @@ fn files_browses_each_roots_folders_on_expansion_and_any_file_opens() {
     // Its context actions are a file's; a folder's offer New file here.
     let file_target = Target { item: crate::tui::app::nav_item(&ideas), tab: None, group: None };
     assert!(app.check(Cmd::Open, &file_target).is_ok());
-    assert!(crate::tui::commands::context(&file_target).contains(&Cmd::CopyRelativePath));
+    assert!(crate::tui::commands::more(&file_target).contains(&Cmd::CopyRelativePath));
     let root_target = Target { item: crate::tui::app::nav_item(&notes), tab: None, group: None };
-    assert!(crate::tui::commands::context(&root_target).contains(&Cmd::NewFileHere));
+    assert!(crate::tui::commands::entries(&root_target).contains(&Cmd::NewFileHere));
 
     // Collapsing hides a folder's entries; expanding again lists afresh,
     // as Enter on the project lists its folder afresh.
@@ -700,7 +700,7 @@ fn changed_shows_changed_files_and_the_folders_above_them_and_a_deleted_file_ope
 
     // Show hidden files off: the hidden folder's change goes too.
     let files = Target { item: crate::tui::app::nav_item(&bar), tab: None, group: None };
-    assert!(crate::tui::commands::context(&files).contains(&Cmd::ShowHiddenFiles));
+    assert!(crate::tui::commands::entries(&files).contains(&Cmd::ShowHiddenFiles));
     app.invoke(Cmd::ShowHiddenFiles, files.clone());
     let shown = draw(&mut app);
     assert!(!shown.contains(".github") && shown.contains("· gone.md"), "{shown}");

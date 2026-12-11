@@ -111,6 +111,8 @@ pub enum Hit {
     Menu(Row),
     Picker(usize),
     Context(Cmd),
+    /// A context menu's More….
+    More,
     /// Inside an overlay, on nothing that acts.
     Overlay,
     /// The status line's buttons.
@@ -163,6 +165,7 @@ impl Hit {
                 | Self::Menu(_)
                 | Self::Picker(_)
                 | Self::Context(_)
+                | Self::More
                 | Self::Choice(_)
                 | Self::Scrollbar { .. }
         )
@@ -173,7 +176,7 @@ impl Hit {
     fn in_overlay(&self) -> bool {
         match self {
             Self::Scrollbar { scrolls, .. } => scrolls.in_overlay(),
-            _ => matches!(self, Self::Menu(_) | Self::Picker(_) | Self::Context(_) | Self::Choice(_)),
+            _ => matches!(self, Self::Menu(_) | Self::Picker(_) | Self::Context(_) | Self::More | Self::Choice(_)),
         }
     }
 
@@ -281,6 +284,13 @@ impl Hit {
                 }
                 _ => None,
             },
+            Self::More => match app.overlay() {
+                Some(Overlay::Context(menu)) => Some(format!(
+                    "Every command on this {}, in the palette",
+                    menu.kind.map_or("the target", crate::tui::commands::Kind::label).to_lowercase()
+                )),
+                _ => None,
+            },
             Self::Picker(n) => match app.overlay() {
                 Some(Overlay::Picker(picker, _)) => picker.whole(*n),
                 _ => None,
@@ -305,7 +315,12 @@ impl Hit {
     pub fn is_row(&self) -> bool {
         matches!(
             self,
-            Self::NavRow { .. } | Self::AttentionRow { .. } | Self::Menu(_) | Self::Picker(_) | Self::Context(_)
+            Self::NavRow { .. }
+                | Self::AttentionRow { .. }
+                | Self::Menu(_)
+                | Self::Picker(_)
+                | Self::Context(_)
+                | Self::More
         )
     }
 }
@@ -702,6 +717,12 @@ impl App {
                     }
                     self.invoke(cmd, menu.target)
                 }
+                (Overlay::Context(menu), Some(Hit::More)) => {
+                    if let Some(kind) = menu.kind {
+                        self.open_more(menu.target, kind);
+                    }
+                    Vec::new()
+                }
                 (overlay, Some(Hit::Choice(key))) => {
                     // A button acts on its release over it.
                     self.overlay = Some(overlay);
@@ -709,7 +730,7 @@ impl App {
                     Vec::new()
                 }
                 (overlay @ (Overlay::Resize { .. } | Overlay::GlyphCheck { first: true, .. }), _)
-                | (overlay, Some(Hit::Overlay | Hit::Picker(_) | Hit::Context(_))) => {
+                | (overlay, Some(Hit::Overlay | Hit::Picker(_) | Hit::Context(_) | Hit::More)) => {
                     self.overlay = Some(overlay);
                     Vec::new()
                 }
@@ -811,17 +832,19 @@ impl App {
         self.invoke(cmd, target)
     }
 
-    /// Right-click: selects the row or block under the pointer, as a click
-    /// would, then opens context actions for it, so they act on what was
-    /// clicked. Elsewhere, context actions for the tab or group.
+    /// Right-click: selects the row, block or tab under the pointer and
+    /// focuses its panel, as a click would, then opens context actions for
+    /// it, so they act on what was clicked: a tab's on its strip, the text's
+    /// in a document, an agent's or shell's in its terminal, an empty
+    /// area's elsewhere.
     fn right_click(&mut self, hit: Option<Hit>, x: u16, y: u16) {
-        let target = match hit {
+        let (target, kind) = match hit {
             Some(Hit::NavRow { group, key } | Hit::NavPlus { group, key } | Hit::NavFilter { group, key, .. }) => {
                 self.focus_group(&group);
                 self.select_row(key.clone());
                 let item = nav_item(&key);
                 let tab = self.openable(&item).and_then(|(resource, ..)| self.panels.find(&resource));
-                Target { item, tab, group: Some(group) }
+                (Target { item, tab, group: Some(group) }, None)
             }
             Some(Hit::AttentionRow { group, index }) => {
                 let items = attention::items(&self.workspaces);
@@ -835,27 +858,35 @@ impl App {
                     session: item.session,
                 };
                 let tab = self.openable(&item).and_then(|(resource, ..)| self.panels.find(&resource));
-                Target { item, tab, group: Some(group) }
+                (Target { item, tab, group: Some(group) }, None)
             }
             Some(Hit::Doc { tab, row, source }) => {
                 let column = source.map(|(start, scrolled)| usize::from(x.saturating_sub(start)) + scrolled);
                 self.document_click(tab, row, column);
                 let group = self.panels.tab(tab).map(|found| found.group.clone()).unwrap_or_default();
-                self.tab_target(tab, group)
+                (self.tab_target(tab, group), None)
             }
-            Some(
-                Hit::Tab { group, tab }
-                | Hit::TabClose { group, tab }
-                | Hit::View { group, tab }
-                | Hit::Presentation { tab, group, .. },
-            ) => self.tab_target(tab, group),
-            Some(Hit::Content { group }) => match self.selected_tab(&group).map(|tab| tab.id) {
-                Some(tab) => self.tab_target(tab, group),
-                None => Target { item: Item::None, tab: None, group: Some(group) },
-            },
+            Some(Hit::Tab { group, tab } | Hit::TabClose { group, tab } | Hit::Presentation { tab, group, .. }) => {
+                self.set_focus(Point { group: group.clone(), tab: Some(tab) });
+                (self.tab_target(tab, group), Some(crate::tui::commands::Kind::Tab))
+            }
+            Some(Hit::View { group, tab }) => {
+                self.set_focus(Point { group: group.clone(), tab: Some(tab) });
+                (self.tab_target(tab, group), None)
+            }
+            Some(Hit::Content { group }) => {
+                self.focus_group(&group);
+                match self.selected_tab(&group).map(|tab| tab.id) {
+                    Some(tab) => (self.tab_target(tab, group), None),
+                    None => (Target { item: Item::None, tab: None, group: Some(group) }, None),
+                }
+            }
             _ => return,
         };
-        self.open_context(target, Some((x, y)));
+        match kind {
+            Some(kind) => self.open_context_as(target, kind, Some((x, y))),
+            None => self.open_context(target, Some((x, y))),
+        }
     }
 
     /// The target of a tab: its view's resource.
@@ -928,7 +959,7 @@ impl App {
             *top = top.saturating_add_signed(delta);
             return;
         }
-        let over = matches!(hit, Some(Hit::Overlay | Hit::Menu(_) | Hit::Context(_) | Hit::Picker(_)));
+        let over = matches!(hit, Some(Hit::Overlay | Hit::Menu(_) | Hit::Context(_) | Hit::More | Hit::Picker(_)));
         let scrolls = match (&self.menu, &self.overlay) {
             (Some(_), _) => Scrolls::Menu,
             (None, Some(Overlay::Context(_))) => Scrolls::Context,

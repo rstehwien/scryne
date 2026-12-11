@@ -799,7 +799,10 @@ impl App {
                 Cmd::in_category(*category).get(*selected).map(|cmd| Hit::Menu(menus::Row::Command(*cmd)))
             }
             (None, Some(Overlay::Picker(picker, _))) => Some(Hit::Picker(picker.selected)),
-            (None, Some(Overlay::Context(menu))) => menu.commands.get(menu.selected).copied().map(Hit::Context),
+            (None, Some(Overlay::Context(menu))) => match menu.current()? {
+                menus::Entry::Command(cmd) => Some(Hit::Context(cmd)),
+                menus::Entry::More | menus::Entry::Separator => Some(Hit::More),
+            },
             _ => None,
         }
     }
@@ -940,7 +943,15 @@ impl App {
                 let pointer = self.overlay_pointer();
                 let (rect, rows, bar) = menu.render(area, buf, &crumb, &available, (self.styles(), set), pointer);
                 self.record([(rect, Hit::Overlay)]);
-                self.record(rows.into_iter().map(|(row, cmd)| (row, Hit::Context(cmd))));
+                self.record(rows.into_iter().map(|(row, entry)| {
+                    (
+                        row,
+                        match entry {
+                            menus::Entry::Command(cmd) => Hit::Context(cmd),
+                            menus::Entry::More | menus::Entry::Separator => Hit::More,
+                        },
+                    )
+                }));
                 if let Some(bar) = bar {
                     self.draw_bar(buf, bar, Scrolls::Context, (true, Role::SurfaceRaised));
                 }

@@ -20,7 +20,7 @@ use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 
 use super::chrome::{self, Pointer};
-use super::commands::{Category, Cmd, Target};
+use super::commands::{Category, Cmd, Kind, Target};
 use super::glyphs::{GlyphSet, width};
 use super::scrollbar::{Bar, Extent};
 use super::style::{Role, Styles};
@@ -428,41 +428,139 @@ pub fn mark_row(buf: &mut Buffer, row: Rect, selected: bool, hovered: bool, styl
     }
 }
 
-/// A context menu: the target it was opened on and its commands. The
-/// Layout button's menu is one too, with a fixed list and its own title.
+/// A row of a context menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Entry {
+    Command(Cmd),
+    /// A line between groups of entries, in `text.muted`; never selected.
+    Separator,
+    /// More…: the palette, over every command on the target.
+    More,
+}
+
+impl Entry {
+    fn selectable(self) -> bool {
+        self != Self::Separator
+    }
+}
+
+/// More…'s label.
+pub const MORE: &str = "More…";
+
+/// A context menu: the target it was opened on and its entries, groups of
+/// commands between separator lines, then More… with the target's
+/// commands. The Layout button's menu is one too, with a fixed list, its
+/// own title and no More….
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ContextMenu {
     pub target: Target,
     /// Its title in place of the target's breadcrumb, as `Layout`.
     pub title: Option<String>,
-    pub commands: Vec<Cmd>,
+    /// What it was opened on, for More…; none for the Layout menu.
+    pub kind: Option<Kind>,
+    pub entries: Vec<Entry>,
+    /// The selected entry, never a separator.
     pub selected: usize,
     /// Where it opened: the pointer, or the selected row.
     pub at: (u16, u16),
-    /// The first command shown, when they do not all fit.
+    /// The first entry shown, when they do not all fit.
     pub top: usize,
 }
 
 impl ContextMenu {
-    pub fn step(&mut self, delta: isize) {
-        let last = self.commands.len().saturating_sub(1);
-        self.selected = self.selected.saturating_add_signed(delta).min(last);
+    /// A menu of `groups` with separator lines between them, then More…
+    /// when it has a `kind`; its first entry selected, until set to
+    /// [`Self::first_available`].
+    pub fn new(
+        target: Target,
+        title: Option<String>,
+        kind: Option<Kind>,
+        groups: Vec<Vec<Cmd>>,
+        at: (u16, u16),
+    ) -> Self {
+        let mut entries = Vec::new();
+        for group in groups {
+            if !entries.is_empty() {
+                entries.push(Entry::Separator);
+            }
+            entries.extend(group.into_iter().map(Entry::Command));
+        }
+        if kind.is_some() {
+            if !entries.is_empty() {
+                entries.push(Entry::Separator);
+            }
+            entries.push(Entry::More);
+        }
+        Self { target, title, kind, entries, selected: 0, at, top: 0 }
     }
 
-    /// Scrolls the list, `view` rows high, to start at command `offset`;
-    /// a selection scrolled out moves to the nearest command shown.
+    /// The first command that can run, else the first entry: where the
+    /// selection starts.
+    pub fn first_available(&self, available: &dyn Fn(Cmd) -> Result<(), String>) -> usize {
+        self.entries
+            .iter()
+            .position(|entry| matches!(entry, Entry::Command(cmd) if available(*cmd).is_ok()))
+            .or_else(|| self.entries.iter().position(|entry| entry.selectable()))
+            .unwrap_or(0)
+    }
+
+    /// Its commands, in order, without separators or More….
+    pub fn commands(&self) -> Vec<Cmd> {
+        self.entries
+            .iter()
+            .filter_map(|entry| match entry {
+                Entry::Command(cmd) => Some(*cmd),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The selected entry.
+    pub fn current(&self) -> Option<Entry> {
+        self.entries.get(self.selected).copied().filter(|entry| entry.selectable())
+    }
+
+    /// Moves the selection by `delta` entries, over separators.
+    pub fn step(&mut self, delta: isize) {
+        let mut at = self.selected;
+        for _ in 0..delta.unsigned_abs() {
+            let next = if delta < 0 {
+                (0..at).rev().find(|n| self.entries[*n].selectable())
+            } else {
+                (at + 1..self.entries.len()).find(|n| self.entries[*n].selectable())
+            };
+            match next {
+                Some(next) => at = next,
+                None => break,
+            }
+        }
+        self.selected = at;
+    }
+
+    /// Scrolls the list, `view` rows high, to start at entry `offset`; a
+    /// selection scrolled out moves to the nearest entry shown.
     pub fn scroll_to(&mut self, offset: usize, view: usize) {
-        if self.commands.is_empty() || view == 0 {
+        if self.entries.is_empty() || view == 0 {
             return;
         }
-        self.top = offset.min(self.commands.len().saturating_sub(view));
-        self.selected = self.selected.clamp(self.top, (self.top + view - 1).min(self.commands.len() - 1));
+        self.top = offset.min(self.entries.len().saturating_sub(view));
+        let last = (self.top + view - 1).min(self.entries.len() - 1);
+        let clamped = self.selected.clamp(self.top, last);
+        let shown = |n: &usize| self.entries[*n].selectable();
+        self.selected = if self.entries[clamped].selectable() {
+            clamped
+        } else if clamped == last {
+            (self.top..clamped).rev().find(shown).unwrap_or(clamped)
+        } else {
+            (clamped..=last).find(shown).unwrap_or(clamped)
+        };
     }
 
     /// Draws the menu at its position, kept on screen, as wide as its
-    /// longest row or title: each row its label and its keys. Returns its
-    /// rect, its rows, and the scrollbar in its right margin when the
-    /// commands do not all fit.
+    /// longest row or title: each command its label and its keys, a
+    /// separator a line in `text.muted`, More… last. Returns its rect, its
+    /// rows, and the scrollbar in its right margin when the entries do not
+    /// all fit.
     pub fn render(
         &mut self,
         area: Rect,
@@ -471,11 +569,19 @@ impl ContextMenu {
         available: &dyn Fn(Cmd) -> Result<(), String>,
         (styles, set): (&Styles, GlyphSet),
         pointer: Pointer,
-    ) -> (Rect, Vec<(Rect, Cmd)>, Option<Bar>) {
-        let texts: Vec<RowText> = self.commands.iter().map(|cmd| context_row_text(*cmd, available)).collect();
+    ) -> (Rect, Vec<(Rect, Entry)>, Option<Bar>) {
+        let texts: Vec<Option<RowText>> = self
+            .entries
+            .iter()
+            .map(|entry| match entry {
+                Entry::Command(cmd) => Some(context_row_text(*cmd, available)),
+                Entry::More => Some(RowText { label: MORE.into(), key: String::new(), disabled: false }),
+                Entry::Separator => None,
+            })
+            .collect();
         // The breadcrumb is its title.
-        let widest = texts.iter().map(|text| text.width(set)).chain([width(breadcrumb) + 1]).max().unwrap_or(10);
-        let width = u16::try_from(widest + 2).unwrap_or(u16::MAX).min(area.width.saturating_sub(1));
+        let widest = texts.iter().flatten().map(|text| text.width(set)).chain([width(breadcrumb) + 1]).max();
+        let width = u16::try_from(widest.unwrap_or(10) + 2).unwrap_or(u16::MAX).min(area.width.saturating_sub(1));
         let height = u16::try_from(texts.len() + 2).unwrap_or(u16::MAX).min(area.height.saturating_sub(1));
         let x = self.at.0.min(area.right().saturating_sub(width + 1));
         let y = self.at.1.min(area.bottom().saturating_sub(height + 1));
@@ -489,14 +595,20 @@ impl ContextMenu {
             self.top = self.selected + 1 - view;
         }
         self.top = self.top.min(texts.len().saturating_sub(view));
+        let rule = chrome::line([chrome::Arm::None, chrome::Arm::None, chrome::Arm::Light, chrome::Arm::Light], set);
         let mut hits = Vec::new();
         for (row_index, (n, text)) in texts.iter().enumerate().skip(self.top).take(view).enumerate() {
             let Ok(offset) = u16::try_from(row_index) else { break };
             let y = inner.y + offset;
-            buf.set_line(inner.x, y, &text.line(usize::from(inner.width), styles, set), inner.width);
             let row = Rect { x: inner.x, y, width: inner.width, height: 1 };
+            let Some(text) = text else {
+                let line = rule.to_string().repeat(usize::from(inner.width));
+                buf.set_string(inner.x, y, line, styles.of(Role::TextMuted));
+                continue;
+            };
+            buf.set_line(inner.x, y, &text.line(usize::from(inner.width), styles, set), inner.width);
             mark_row(buf, row, n == self.selected, pointer.on(row), styles);
-            hits.push((row, self.commands[n]));
+            hits.push((row, self.entries[n]));
         }
         let list = Rect { x: inner.right(), width: rect.right().saturating_sub(inner.right()).min(1), ..inner };
         (rect, hits, Bar::vertical(list, Extent::new(texts.len(), view, self.top)))
@@ -686,19 +798,65 @@ mod tests {
             let all = drawn(&buf, rect).join("\n");
             assert!(!all.contains('…'), "{all}");
         }
-        let mut context = ContextMenu {
-            target: Target { item: crate::tui::commands::Item::None, tab: None, group: None },
-            title: Some("Layout…".into()),
-            commands: crate::tui::commands::LAYOUT.to_vec(),
-            selected: 0,
-            at: (0, 0),
-            top: 0,
-        };
+        let mut context = ContextMenu::new(
+            Target { item: crate::tui::commands::Item::None, tab: None, group: None },
+            Some("Layout…".into()),
+            None,
+            vec![crate::tui::commands::LAYOUT.to_vec()],
+            (0, 0),
+        );
         let narrow = Rect::new(0, 0, 14, 12);
         let mut buf = Buffer::empty(narrow);
         let (rect, _, _) =
             context.render(narrow, &mut buf, "Layout…", &|_| Ok(()), (&styles, GlyphSet::Ascii), Pointer::default());
         let all = drawn(&buf, rect).join("\n");
         assert!(!all.contains('…') && all.contains("..."), "cut rows end in ...: {all}");
+    }
+
+    /// Spec 019 Values: a context menu's groups are divided by separator
+    /// lines in `text.muted`, which no selection or click lands on, and
+    /// More… comes last.
+    #[test]
+    fn a_context_menu_divides_its_groups_by_muted_lines_and_ends_in_more() {
+        let styles = Styles::terminal(true);
+        let area = Rect::new(0, 0, 60, 20);
+        let groups = vec![vec![Cmd::CloseView, Cmd::CloseOthers], vec![Cmd::SplitRight]];
+        let target = Target { item: crate::tui::commands::Item::None, tab: None, group: None };
+        let refused = |cmd| if cmd == Cmd::CloseView { Err("no".to_string()) } else { Ok(()) };
+        let mut menu = ContextMenu::new(target, None, Some(Kind::Tab), groups, (0, 0));
+        assert_eq!(menu.selected, 0);
+        menu.selected = menu.first_available(&refused);
+        assert_eq!(
+            menu.entries,
+            [
+                Entry::Command(Cmd::CloseView),
+                Entry::Command(Cmd::CloseOthers),
+                Entry::Separator,
+                Entry::Command(Cmd::SplitRight),
+                Entry::Separator,
+                Entry::More
+            ]
+        );
+        assert_eq!(menu.selected, 1, "the first command that can run");
+        menu.step(1);
+        assert_eq!(menu.current(), Some(Entry::Command(Cmd::SplitRight)), "over the separator");
+        menu.step(5);
+        assert_eq!(menu.current(), Some(Entry::More));
+        menu.step(-1);
+        assert_eq!(menu.selected, 3);
+        for set in [GlyphSet::Unicode, GlyphSet::Ascii] {
+            let mut buf = Buffer::empty(area);
+            let (rect, hits, _) = menu.render(area, &mut buf, "Tab", &refused, (&styles, set), Pointer::default());
+            assert_eq!(hits.len(), 4, "no hit on a separator: {hits:?}");
+            assert_eq!(hits.last().map(|(_, entry)| *entry), Some(Entry::More));
+            let rows = drawn(&buf, rect);
+            let rule = if set == GlyphSet::Ascii { '-' } else { '─' };
+            let line = &rows[3];
+            assert!(line.chars().skip(1).take(usize::from(rect.width) - 3).all(|c| c == rule), "{rows:#?}");
+            let (y, x) = (rect.y + 3, rect.x + 2);
+            assert_eq!(buf[(x, y)].fg, styles.of(Role::TextMuted).fg.unwrap(), "a muted line");
+            let more = if set == GlyphSet::Ascii { " More... " } else { " More… " };
+            assert!(rows[6].contains(more), "{rows:#?}");
+        }
     }
 }

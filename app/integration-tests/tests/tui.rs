@@ -1539,11 +1539,16 @@ fn a_right_click_selects_the_row_and_opens_its_context_menu() {
     let atlas = tty.shot().locate("atlas");
     tty.right_click(atlas);
     let shot = tty.wait_for("Input → Context actions · target alpha › atlas");
-    for item in ["alpha › atlas", "Activate project", "Show changes", "New file here", "New shell here"] {
+    for item in ["alpha › atlas", "Activate project", "New file here", "New shell here", "More…"] {
         assert!(shot.contains(item), "{item:?} is offered:\n{}", shot.text());
     }
     assert!(shot.line(atlas.1).starts_with('›'), "the row clicked is selected:\n{}", shot.text());
-    tty.click(shot.locate("Show changes"));
+    // Show changes is one of the project's commands under More….
+    tty.click(shot.locate("More…"));
+    tty.wait_for("Commands › Project");
+    tty.type_text("show changes");
+    tty.wait_for("› Show changes");
+    tty.key(Key::Enter);
     // Files holds the changes: Show changes selects its filter bar, on Changed.
     let shot = tty.wait_for("›    All │ Changed");
     assert!(shot.contains("▾ ◇ atlas"), "atlas is active:\n{}", shot.text());
