@@ -168,8 +168,11 @@ impl ChildDaemon {
     }
 }
 
-impl Drop for ChildDaemon {
-    fn drop(&mut self) {
+impl ChildDaemon {
+    /// Stops it as a service manager does, if it still runs: SIGTERM on
+    /// Unix, then killed if it has not exited within ten seconds. On
+    /// Windows it is killed at once, as a crash would end it.
+    pub fn stop(&mut self) {
         if !self.running() {
             return;
         }
@@ -182,6 +185,12 @@ impl Drop for ChildDaemon {
         }
         let _ = self.child.kill();
         let _ = self.child.wait();
+    }
+}
+
+impl Drop for ChildDaemon {
+    fn drop(&mut self) {
+        self.stop();
     }
 }
 

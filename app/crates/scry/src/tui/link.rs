@@ -4,9 +4,15 @@
 //! loss. It reports [`Update`]s over a channel and never touches the
 //! terminal, so the render loop never waits on a daemon.
 //!
-//! A worker never starts a daemon. A refusal (a token the daemon does not
-//! accept, another workspace, a protocol mismatch) is retried only when the
-//! user asks; an unreachable or lost daemon is retried after the backoff.
+//! A local route's first attempt, and each Reconnect, starts the daemon
+//! when none answers (for a dialer that [`Dialer::starts`], as `scry
+//! tui`'s do), as `scry login` does, and says so
+//! ([`Update::Started`]); a retry after the backoff does not, so a
+//! `scry daemon stop` or `retire` is never undone by an open `scry tui`
+//! (022 questions 03, 3). A remote route never starts one. A refusal (a
+//! token the daemon does not accept, another workspace, a protocol
+//! mismatch) is retried only when the user asks; an unreachable or lost
+//! daemon is retried after the backoff.
 //!
 //! An SSH route's bridge runs `ssh` in `BatchMode`, so nothing asks over
 //! the screen. When `ssh` fails for want of an answer, the workspace says
@@ -57,6 +63,9 @@ pub struct Dialer {
     /// saves; `None` keeps the records in memory, so an outcome left
     /// unknown does not survive a restart.
     pub pending: Option<std::path::PathBuf>,
+    /// The local route's first attempt and Reconnect start the daemon when
+    /// none answers, as `scry tui`'s do; a remote route ignores it.
+    pub starts: bool,
 }
 
 /// The most changed files read for one repository.
@@ -109,11 +118,13 @@ async fn work(mut worker: Worker) {
     let mut backoff = Backoff::default();
     let mut view = View::new(KINDS);
     let mut asking = false;
+    // The first attempt and each Reconnect may start a local daemon.
+    let mut start = true;
     loop {
         if !worker.send(Update::Link(Link::Connecting)) {
             return;
         }
-        let wait = match attempt(&mut worker, &mut view, &mut backoff, &elapsed, asking).await {
+        let wait = match attempt(&mut worker, &mut view, &mut backoff, &elapsed, asking, start).await {
             Ended::Quit => return,
             Ended::Refused(reason) => {
                 worker.send(Update::Link(Link::Refused(reason)));
@@ -139,6 +150,7 @@ async fn work(mut worker: Worker) {
             None => Ok(worker.commands.recv().await),
         };
         asking = matches!(woke, Ok(Some(Command::ReconnectAsking)));
+        start = matches!(woke, Ok(Some(Command::Reconnect | Command::ReconnectAsking)));
         match woke {
             Ok(None) => return,
             // Nothing is connected to revoke on; the TUI says so.
@@ -153,25 +165,29 @@ async fn work(mut worker: Worker) {
     }
 }
 
-/// Where the profile's daemon is. The local route reads the descriptor of
-/// the daemon directories it was given each time and checks its workspace
-/// before anything is sent; nothing starts a daemon. An SSH route's `ssh`
-/// runs in `BatchMode` unless `asking`.
-async fn endpoint(dialer: &Dialer, asking: bool) -> Result<Endpoint, Ended> {
+/// Where the profile's daemon is, and whether a daemon was started to
+/// find it. The local route reads the descriptor of the daemon directories
+/// it was given each time and checks its workspace before anything is
+/// sent; with `start`, it starts the daemon when none answers, as
+/// `scry login` does. A remote route never starts one. An SSH route's
+/// `ssh` runs in `BatchMode` unless `asking`.
+async fn endpoint(dialer: &Dialer, asking: bool, start: bool) -> Result<(Endpoint, bool), Ended> {
     let reason = |error: run::Error| match error {
         run::Error::Failed(message) | run::Error::Usage(message) | run::Error::Unknown { message, .. } => message,
     };
     let profile = &dialer.profile;
     if profile.route != Route::Local {
         return route::endpoint(&profile.route, profile.trust.as_ref(), false, !asking)
+            .map(|endpoint| (endpoint, false))
             .map_err(|error| Ended::Refused(reason(error)));
     }
     let paths = dialer.daemon.clone();
-    let descriptor = tokio::task::spawn_blocking(move || run::local_daemon(&paths, false))
+    let start = start && dialer.starts;
+    let (found, started) = tokio::task::spawn_blocking(move || run::local_started(&paths, start))
         .await
         .map_err(|error| Ended::Lost(error.to_string()))?
-        .map_err(|error| Ended::Lost(reason(error)))?
-        .map_err(|server| Ended::Incompatible { client: VERSION, server })?;
+        .map_err(|error| Ended::Lost(reason(error)))?;
+    let descriptor = found.map_err(|server| Ended::Incompatible { client: VERSION, server })?;
     if descriptor.workspace_id != profile.workspace_id {
         return Err(Ended::Refused(format!(
             "the local daemon serves workspace {}, not {}; nothing was sent",
@@ -179,19 +195,25 @@ async fn endpoint(dialer: &Dialer, asking: bool) -> Result<Endpoint, Ended> {
             profile.workspace_id.as_str()
         )));
     }
-    Ok(Endpoint::pinned(&descriptor.url, descriptor.spki_sha256))
+    Ok((Endpoint::pinned(&descriptor.url, descriptor.spki_sha256), started))
 }
 
 /// A session to the dialer's daemon with `config`, or how the attempt
-/// ended. An SSH route's `ssh` runs in `BatchMode` unless `asking`, when
-/// `scry tui` has handed it the terminal; a `BatchMode` failure that an
-/// answer would avoid is [`Ended::Asks`] with what `ssh` said.
+/// ended; it never starts a daemon. An SSH route's `ssh` runs in
+/// `BatchMode` unless `asking`, when `scry tui` has handed it the
+/// terminal; a `BatchMode` failure that an answer would avoid is
+/// [`Ended::Asks`] with what `ssh` said.
 pub(super) async fn open(dialer: &Dialer, config: Config, asking: bool) -> Result<Session, Ended> {
-    let endpoint = endpoint(dialer, asking).await?;
+    let (endpoint, _) = endpoint(dialer, asking, false).await?;
+    session(dialer, &endpoint, config, asking).await
+}
+
+/// A session at `endpoint`, as [`open`] makes it.
+async fn session(dialer: &Dialer, endpoint: &Endpoint, config: Config, asking: bool) -> Result<Session, Ended> {
     let opened = if asking {
-        Session::open_within(&endpoint, config, ASKING).await
+        Session::open_within(endpoint, config, ASKING).await
     } else {
-        Session::open(&endpoint, config).await
+        Session::open(endpoint, config).await
     };
     let ssh = matches!(dialer.profile.route, Route::Ssh { .. });
     opened.map_err(|error| match error {
@@ -211,12 +233,22 @@ async fn attempt(
     backoff: &mut Backoff,
     elapsed: &impl Fn() -> u64,
     asking: bool,
+    start: bool,
 ) -> Ended {
     let config = match &worker.dialer.config {
         Ok(config) => config.clone(),
         Err(why) => return Ended::Refused(why.clone()),
     };
-    let mut session = match open(&worker.dialer, config, asking).await {
+    let endpoint = match endpoint(&worker.dialer, asking, start).await {
+        Ok((endpoint, started)) => {
+            if started && !worker.send(Update::Started) {
+                return Ended::Quit;
+            }
+            endpoint
+        }
+        Err(ended) => return ended,
+    };
+    let mut session = match session(&worker.dialer, &endpoint, config, asking).await {
         Ok(session) => session,
         Err(ended) => return ended,
     };

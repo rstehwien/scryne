@@ -4524,6 +4524,30 @@ fn two_startup_notices_are_each_shown() {
     assert_eq!(app.notice(), Some("two"));
 }
 
+/// Spec 022, Starting the daemon 3: a worker that started the local daemon
+/// says so in the status line, after a startup notice still showing or
+/// waiting rather than in its place, and over any other notice.
+#[test]
+fn the_status_line_says_when_the_local_daemon_was_started() {
+    let started = |app: &mut App| app.apply(Message { workspace: 0, generation: 0, update: Update::Started });
+    let mut app = app();
+    started(&mut app);
+    assert_eq!(app.notice(), Some(STARTED));
+    assert!(shown(&mut app).contains("Started scryned on this machine"), "{}", shown(&mut app));
+    keys(&mut app, "esc");
+    app.notify("an earlier notice");
+    started(&mut app);
+    assert_eq!(app.notice(), Some(STARTED), "it replaces an ordinary notice");
+    keys(&mut app, "esc");
+
+    app.startup_notice("settings ignored: bad");
+    started(&mut app);
+    assert_eq!(app.notice(), Some("settings ignored: bad"), "the startup notice stays");
+    keys(&mut app, "down");
+    assert_eq!(app.notice(), Some(STARTED), "then it shows at the next key");
+    assert_eq!(app.startup_notices(), ["settings ignored: bad"], "it is not a startup notice");
+}
+
 /// Spec 022, Terminal checks 2: without the keyboard protocol the notice
 /// is raised once per terminal program, which the client state keeps once
 /// it is shown; with the protocol, or not asked, never.

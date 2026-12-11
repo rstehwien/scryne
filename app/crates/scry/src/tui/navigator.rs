@@ -348,8 +348,8 @@ pub struct Navigator {
     revealing: Option<Key>,
     /// The row drawn at the top.
     top: Option<Key>,
-    /// A daemon on this machine answers: the empty state offers Connect to
-    /// this machine.
+    /// A daemon on this machine answers, or `scryned` is installed to
+    /// start one: the empty state offers Connect to this machine.
     pub local_daemon: bool,
     /// Each project's scratches, as the model last listed them.
     pub scratches: Scratches,
@@ -727,7 +727,7 @@ impl Navigator {
 
     /// The empty state with no connection profiles: what a workspace is,
     /// then Add workspace…, and Connect to this machine when a daemon here
-    /// answers.
+    /// answers or `scryned` is installed to start one.
     fn empty_entries(&self, look: Look<'_>, width: usize) -> Vec<Entry> {
         let mut lines = vec![Line::from("No workspaces.")];
         let about = "A workspace is a scryned daemon on this machine, in a container or on a remote host.";

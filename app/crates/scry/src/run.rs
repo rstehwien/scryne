@@ -135,12 +135,18 @@ pub(crate) fn local(paths: &Paths, start: bool) -> Result<Descriptor> {
 /// [`local`], with a daemon of another protocol version given as the
 /// version it speaks rather than as an error's text.
 pub(crate) fn local_daemon(paths: &Paths, start: bool) -> Result<std::result::Result<Descriptor, Version>> {
+    local_started(paths, start).map(|(found, _)| found)
+}
+
+/// [`local_daemon`], and whether this call started the daemon: `false`
+/// when one already answered, even one another `scry` started meanwhile.
+pub(crate) fn local_started(paths: &Paths, start: bool) -> Result<(std::result::Result<Descriptor, Version>, bool)> {
     match daemon::read_descriptor(paths) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => {
             // Another protocol's shape, such as 0.2's `versions`, still says
             // which version it is.
             if let Some(server) = declared_version(paths).filter(|server| !server.compatible(VERSION)) {
-                return Ok(Err(server));
+                return Ok((Err(server), false));
             }
             return Err(failed(format!("the daemon's descriptor is not trusted: {error}")));
         }
@@ -150,15 +156,17 @@ pub(crate) fn local_daemon(paths: &Paths, start: bool) -> Result<std::result::Re
         if descriptor.version.compatible(VERSION) { Ok(descriptor) } else { Err(descriptor.version) }
     };
     if let Some(descriptor) = daemon::answering(paths) {
-        return Ok(checked(descriptor));
+        return Ok((checked(descriptor), false));
     }
     if !start {
         return Err(Error::Failed("no local daemon is running".into()));
     }
     let exe = scryned_exe()?;
-    launch::start(&paths.dirs(), &exe, &|| daemon::answering(paths).is_some())
+    let started = launch::start(&paths.dirs(), &exe, &|| daemon::answering(paths).is_some())
         .map_err(|error| failed(format!("cannot start {}: {error}", exe.display())))?;
-    daemon::read_descriptor(paths).map(checked).map_err(|error| failed(format!("the daemon's descriptor: {error}")))
+    let descriptor =
+        daemon::read_descriptor(paths).map_err(|error| failed(format!("the daemon's descriptor: {error}")))?;
+    Ok((checked(descriptor), matches!(started, launch::Started::Started)))
 }
 
 /// The protocol version the local descriptor declares, read before its

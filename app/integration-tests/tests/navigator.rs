@@ -89,7 +89,7 @@ fn add_workspace_for_this_machine_asks_nothing_and_connects() {
     let tty = sandbox.started_empty(120, 32, &[]);
     let shot = tty.shot();
     assert!(shot.contains("A workspace is a scryned daemon"), "{}", shot.text());
-    assert!(!shot.contains("Connect to this machine"), "no daemon answers:\n{}", shot.text());
+    assert!(shot.contains("Connect to this machine"), "scryned is there to start:\n{}", shot.text());
     tty.click(shot.locate("Add workspace…"));
     tty.wait_for("asks nothing");
     tty.key(Key::Enter);
@@ -99,17 +99,42 @@ fn add_workspace_for_this_machine_asks_nothing_and_connects() {
     assert!(sandbox.alpha.descriptor().url.starts_with("wss://"), "alpha's daemon runs");
 }
 
-/// Spec acceptance 3's other half: Connect to this machine appears once a
-/// daemon here answers, and connects without asking.
+/// Spec acceptance 3's other half: with no `scryned` to start
+/// (`SCRYNED_BIN` names no program), Connect to this machine appears once a
+/// daemon here answers. It connects without asking (with `scryned` there,
+/// which mints the token).
 #[test]
 fn connect_to_this_machine_once_a_daemon_answers() {
     let sandbox = Sandbox::empty();
-    let tty = sandbox.started_empty(120, 32, &[]);
+    let tty = sandbox.tui_with(120, 32, &["--glyphs", "unicode"], &[]);
+    tty.wait_for("No workspaces.");
     assert!(!tty.shot().contains("Connect to this machine"));
     let _alpha = ChildDaemon::serve(&sandbox.alpha);
+    tty.wait_for("Connect to this machine");
+    tty.key(Key::Ctrl('q'));
+    tty.wait_gone("No workspaces.");
+    let tty = sandbox.started_empty(120, 32, &[]);
     let shot = tty.wait_for("Connect to this machine");
     tty.click(shot.locate("Connect to this machine"));
     connected(&tty, "local", "local");
+}
+
+/// Spec 022, First start (022 questions 03, 5): with no profiles and no
+/// daemon running, but `scryned` installed beside `scry`, the empty state
+/// offers Connect to this machine, which starts the daemon and connects.
+#[test]
+fn connect_to_this_machine_is_offered_when_scryned_is_beside_scry() {
+    let sandbox = Sandbox::empty();
+    // Stops the daemon this test starts through the TUI, however it ends.
+    let _started = Detached::started_by(&sandbox.alpha, None);
+    // An empty `SCRYNED_BIN` is unset: `scry` starts the `scryned` beside it.
+    let tty = sandbox.tui_with(120, 32, &["--glyphs", "unicode"], &[("SCRYNED_BIN", "")]);
+    let shot = tty.wait_for("Connect to this machine");
+    assert!(shot.contains("No workspaces.") && shot.contains("Add workspace…"), "{}", shot.text());
+    assert!(!sandbox.alpha.paths.descriptor().exists(), "no daemon runs yet");
+    tty.click(shot.locate("Connect to this machine"));
+    connected(&tty, "local", "local");
+    assert!(sandbox.alpha.descriptor().url.starts_with("wss://"), "alpha's daemon runs");
 }
 
 /// WSS with beta's URL, workspace ID and pin: a wrong secret returns to

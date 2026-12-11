@@ -1,9 +1,10 @@
 # The navigator's empty states (018 Phase 10), from a sandbox with no
 # connection profiles, projects or roots: no workspaces, with Add
-# workspace…; a connected workspace with no projects, with New project…;
-# a new project without sessions, with New agent here and New shell here
+# workspace… and, since `scryned` is there to start, Connect to this
+# machine; a connected workspace with no projects, with New project…; a
+# new project without sessions, with New agent here and New shell here
 # above its Files; and, once the workspace is removed from the navigator
-# while its daemon still answers, Connect to this machine as well.
+# while its daemon still answers, Connect to this machine again.
 themes tokyo-night catppuccin-latte terminal
 size 120 32
 empty

@@ -7,8 +7,9 @@
 //! `scryne`, as told about the keyboard; the notice's own test clears it.
 
 use std::path::Path;
+use std::time::{Duration, Instant};
 
-use scryne_integration_tests::{Key, Sandbox, Tty};
+use scryne_integration_tests::{Detached, Key, Sandbox, Shot, Tty, World, code, err, out};
 use scryne_protocol::screen::ScreenName;
 
 /// Quits `scry tui` and waits for the shell's own screen.
@@ -122,4 +123,84 @@ fn the_image_checks_no_turns_images_off_until_about_turns_them_on() {
     let text = std::fs::read_to_string(&settings).unwrap();
     assert!(text.contains("inline-graphics = true"), "{text}");
     quit(&again);
+}
+
+/// What the status line says when `scry tui` started the local daemon.
+const STARTED: &str = "Started scryned on this machine";
+
+/// The navigator's band of `name`: right of the caret's column, left of
+/// the divider, its trailing blanks trimmed; empty when it is not shown.
+fn band(shot: &Shot, name: &str) -> String {
+    let line = shot.lines().into_iter().find(|line| line.contains(&format!("▣ {name}"))).unwrap_or_default();
+    let inside: String = line.chars().skip(1).take_while(|c| !('│'..='\u{257f}').contains(c)).collect();
+    inside.trim_end().to_string()
+}
+
+/// Whether a daemon answers at `world`'s descriptor.
+fn answers(world: &World) -> bool {
+    scryned::daemon::answering(&world.paths).is_some()
+}
+
+/// Spec acceptance 3 and Starting the daemon 3 (022 questions 03, 3):
+/// with both workspaces' daemons stopped, `scry tui` starts alpha's, the
+/// local route's, says so and connects; beta's, a WSS route's, stays
+/// stopped. `scry daemon stop` with the TUI open then stops alpha for
+/// good: the backoff's retries do not start it, and Reconnect does.
+#[test]
+fn scry_tui_starts_the_local_daemon_but_no_retry_and_never_a_remote_one() {
+    let mut sandbox = Sandbox::new();
+    sandbox.stop_daemon("alpha");
+    sandbox.stop_daemon("beta");
+    // Stops the daemon `scry tui` starts, however the test ends.
+    let _started = Detached::started_by(&sandbox.alpha, None);
+    let scryned = scryne_integration_tests::scryned().to_string_lossy().into_owned();
+    let tty = sandbox.tui_with(120, 32, &["--glyphs", "unicode"], &[("SCRYNED_BIN", &scryned)]);
+    let shot = tty.wait_until("alpha connected with its projects", |shot| {
+        band(shot, "alpha").ends_with("local ●") && shot.contains("atlas")
+    });
+    assert!(shot.contains(STARTED), "the status line says so:\n{}", shot.text());
+    assert!(answers(&sandbox.alpha), "alpha's daemon runs");
+    assert!(!answers(&sandbox.beta), "beta's daemon stays stopped");
+    assert!(!band(&shot, "beta").ends_with('●'), "{}", shot.text());
+    tty.key(Key::Esc);
+    tty.wait_gone(STARTED);
+
+    assert!(sandbox.alpha.stop(), "scry daemon stop");
+    // A retry after the backoff reads the descriptor and starts nothing.
+    tty.wait_for("no local daemon is running");
+    let watched = Instant::now() + Duration::from_secs(4);
+    while Instant::now() < watched {
+        assert!(!answers(&sandbox.alpha), "a retry started alpha's daemon:\n{}", tty.shot().text());
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(!tty.shot().contains(STARTED));
+
+    // Reconnect all workspaces: alpha's starts again, beta's does not.
+    tty.keys(&[Key::Ctrl('k'), Key::Char('p'), Key::Char('c')]);
+    let shot = tty
+        .wait_until("alpha connected again", |shot| band(shot, "alpha").ends_with("local ●") && shot.contains(STARTED));
+    assert!(answers(&sandbox.alpha) && !answers(&sandbox.beta), "{}", shot.text());
+    quit(&tty);
+}
+
+/// Spec acceptance 3 and Starting the daemon 4: `scry` with no command on
+/// a terminal opens the TUI; with piped streams it prints the help and
+/// exits 2; `scry help` prints it and exits 0.
+#[test]
+fn scry_alone_opens_the_tui_on_a_terminal_and_otherwise_prints_the_help() {
+    let sandbox = Sandbox::new();
+    // No first-start glyph check over the navigator.
+    sandbox.append_setting("glyphs = \"unicode\"");
+    let tty = sandbox.scry_in_tty(120, 32, &[], &[]);
+    tty.wait_until("the navigator with both workspaces", |shot| {
+        ["atlas", "notes", "beacon"].iter().all(|name| shot.contains(name))
+    });
+    quit(&tty);
+
+    let piped = sandbox.alpha.scry(&[], "");
+    assert_eq!(code(&piped), 2, "{}", err(&piped));
+    assert!(err(&piped).contains("Usage: scry [OPTIONS] [COMMAND]") && out(&piped).is_empty(), "{}", err(&piped));
+    let help = sandbox.alpha.scry(&["help"], "");
+    assert_eq!(code(&help), 0, "{}", err(&help));
+    assert!(out(&help).contains("Usage: scry [OPTIONS] [COMMAND]"), "{}", out(&help));
 }

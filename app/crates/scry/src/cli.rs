@@ -2,10 +2,11 @@
 //! each runs. A library module, so a test can parse every command line the
 //! documentation names.
 
+use std::io::IsTerminal;
 use std::process::ExitCode;
 use std::sync::LazyLock;
 
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, Parser, Subcommand};
 use scryne_protocol::types::VERSION;
 
 use crate::attention::{self, Report, Target};
@@ -22,7 +23,8 @@ static VERSION_TEXT: LazyLock<String> = LazyLock::new(|| {
     format!("{} (protocol {VERSION}, build {build})", env!("CARGO_PKG_VERSION"))
 });
 
-/// The scryned command-line client.
+/// The scryned command-line client. With no command on a terminal, `scry
+/// tui`.
 ///
 /// Exit status: 0 success, 1 failure with no effect, 2 usage, 3 unknown
 /// outcome (the operation ID is printed on standard output).
@@ -34,7 +36,7 @@ pub struct Cli {
     #[arg(long, global = true, value_name = "NAME")]
     connection: Option<String>,
     #[command(subcommand)]
-    command: Command,
+    command: Option<Command>,
 }
 
 #[derive(Subcommand)]
@@ -276,9 +278,9 @@ enum Command {
         #[arg(long)]
         title: Option<String>,
     },
-    /// The terminal UI prototype: every connection profile's workspace in
-    /// one Projects navigator, with attention across them. It never starts
-    /// a daemon.
+    /// The terminal UI: every connection profile's workspace in one
+    /// Projects navigator, with attention across them. It starts the local
+    /// daemon when none answers, never a remote one.
     Tui {
         /// Print one screen of this size, such as 100x30, as text and exit
         /// once the workspaces settle, instead of running interactively.
@@ -289,7 +291,7 @@ enum Command {
         #[arg(long, requires = "snapshot")]
         keys: Option<String>,
         /// With --snapshot: the longest to wait for the workspaces, in seconds.
-        #[arg(long, default_value_t = 10, requires = "snapshot")]
+        #[arg(long, default_value_t = SNAPSHOT_WAIT, requires = "snapshot")]
         wait: u64,
         /// Draw with this glyph set (nerd, unicode or ascii) this run only.
         #[arg(long, value_name = "SET")]
@@ -659,17 +661,20 @@ enum Op {
     },
 }
 
-async fn dispatch(cli: Cli) -> run::Result<()> {
+/// `--wait`'s default, in seconds.
+const SNAPSHOT_WAIT: u64 = 10;
+
+async fn dispatch(connection: Option<String>, command: Command) -> run::Result<()> {
     // The daemon's side of a route needs only the daemon's directories.
-    if let Command::Remote(remote) = &cli.command {
+    if let Command::Remote(remote) = &command {
         let paths = scryned::paths::Paths::from_env().map_err(|error| Error::Failed(error.to_string()))?;
         return match remote {
             Remote::Login { label, start } => crate::route::remote_login(&paths, label, *start),
             Remote::Bridge { start } => crate::route::remote_bridge(&paths, *start),
         };
     }
-    let context = Context::from_env(cli.connection)?;
-    match cli.command {
+    let context = Context::from_env(connection)?;
+    match command {
         Command::Remote(_) => unreachable!("handled above"),
         Command::Login { name, route } => run::login(&context, name.as_deref(), &route.login()).await,
         Command::Use { name } => run::use_profile(&context, &name),
@@ -791,10 +796,23 @@ async fn dispatch(cli: Cli) -> run::Result<()> {
     }
 }
 
-/// Runs the command `cli` names, on a runtime of its own.
+/// The command `scry` with none runs: `scry tui` with its defaults when
+/// standard input and output are both terminals (spec 022, Starting the
+/// daemon 4); otherwise none, and the help is printed.
+fn bare(terminals: bool) -> Option<Command> {
+    terminals.then_some(Command::Tui { snapshot: None, keys: None, wait: SNAPSHOT_WAIT, glyphs: None })
+}
+
+/// Runs the command `cli` names, on a runtime of its own. With none, see
+/// [`bare`]: the help goes to standard error, and the exit status is 2.
 pub fn run(cli: Cli) -> ExitCode {
+    let terminals = || std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
+    let Some(command) = cli.command.or_else(|| bare(terminals())) else {
+        let _ = Cli::command().write_long_help(&mut std::io::stderr());
+        return ExitCode::from(2);
+    };
     // The TUI's connection workers run beside its event loop.
-    let mut builder = if matches!(cli.command, Command::Tui { .. }) {
+    let mut builder = if matches!(command, Command::Tui { .. }) {
         tokio::runtime::Builder::new_multi_thread()
     } else {
         tokio::runtime::Builder::new_current_thread()
@@ -803,7 +821,7 @@ pub fn run(cli: Cli) -> ExitCode {
         Ok(runtime) => runtime,
         Err(error) => return Error::Failed(error.to_string()).exit(),
     };
-    match runtime.block_on(dispatch(cli)) {
+    match runtime.block_on(dispatch(cli.connection, command)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => error.exit(),
     }
@@ -811,8 +829,6 @@ pub fn run(cli: Cli) -> ExitCode {
 
 #[cfg(test)]
 mod tests {
-    use clap::CommandFactory;
-
     use super::*;
 
     #[test]
@@ -831,6 +847,21 @@ mod tests {
         );
     }
 
+    /// Spec 022, Starting the daemon 4: `scry` alone on a terminal is
+    /// `scry tui` with its defaults; elsewhere it runs nothing.
+    #[test]
+    fn no_command_on_a_terminal_is_tui() {
+        let tui = Cli::try_parse_from(["scry", "tui"]).unwrap().command;
+        let (Some(Command::Tui { snapshot, keys, wait, glyphs }), Some(Command::Tui { wait: default, .. })) =
+            (bare(true), tui)
+        else {
+            panic!("scry tui");
+        };
+        assert!(snapshot.is_none() && keys.is_none() && glyphs.is_none());
+        assert_eq!(wait, default);
+        assert!(bare(false).is_none());
+    }
+
     #[test]
     fn command_lines_parse_and_unknown_ones_do_not() {
         for line in
@@ -839,6 +870,7 @@ mod tests {
             assert!(Cli::try_parse_from(line).is_ok(), "{line:?}");
         }
         assert!(Cli::try_parse_from(["scry", "frobnicate"]).is_err());
+        assert!(Cli::try_parse_from(["scry"]).is_ok_and(|cli| cli.command.is_none()), "no command");
         assert!(Cli::try_parse_from(["scry", "login", "--ssh", "a", "--podman", "b"]).is_err());
     }
 }

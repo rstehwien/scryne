@@ -787,18 +787,18 @@ Goal: `scripts/install.sh` and `scripts/install.ps1` build and install both prog
 Goal: `scry` alone opens the TUI on a terminal, `scry tui` starts a stopped local daemon and says so, and a new machine's empty state offers Connect to this machine.
 
 ### Tasks
-- [ ] `scry::cli`: `command` becomes optional. With none, when standard
+- [x] `scry::cli`: `command` becomes optional. With none, when standard
       input and output are terminals (`IsTerminal`), run `scry tui` with
       its defaults and `--connection`. Otherwise print the help and exit
       2. `scry help` and `--help` print the help.
-- [ ] `tui/link.rs` `endpoint`: a local route's first attempt and
+- [x] `tui/link.rs` `endpoint`: a local route's first attempt and
       Reconnect start the daemon as `scry login` does (`local_daemon(..,
       true)`), but no backoff retry does (questions 03, 3). An update
       tells the model, and the status line says `Started scryned on this
       machine`. A remote route never starts one. Update the module doc.
-- [ ] `navigator.rs` empty state: Connect to this machine also when
+- [x] `navigator.rs` empty state: Connect to this machine also when
       `scryned_exe` exists (questions 03, 5).
-- [ ] The `Tui` help text: drop "never starts a daemon" and
+- [x] The `Tui` help text: drop "never starts a daemon" and
       "prototype".
 
 ### Acceptance criteria
@@ -823,6 +823,71 @@ Goal: `scry` alone opens the TUI on a terminal, `scry tui` starts a stopped loca
 ### Notes
 - `World` keeps `SCRYNED_BIN` pointing at no program, so other tests
   start nothing.
+
+### Evidence
+
+- Modules changed: `scry/src/cli.rs` (`Cli::command` optional; `bare`:
+  with none, `scry tui` with its defaults when standard input and output
+  are terminals, else the long help on standard error and exit 2;
+  `SNAPSHOT_WAIT`; `dispatch` takes the connection and the command; the
+  `Tui` help drops "prototype" and "never starts a daemon"; the top help
+  says `scry` alone is `scry tui` on a terminal); `run.rs`
+  (`local_started`: `local_daemon` and whether `launch::start` started
+  the daemon); `tui/link.rs` (`Dialer::starts`; `work` passes `start` to
+  the first attempt and after `Reconnect`/`ReconnectAsking`, never after
+  the backoff; `endpoint` returns whether it started one and a remote
+  route never does; `open`, for jobs, never starts; `session`; module
+  doc); `tui/model.rs` (`Update::Started`); `tui/app.rs` (`STARTED`,
+  `daemon_started`); `tui/app/connection.rs`; `tui/mod.rs`
+  (`this_machine_serves`: a daemon answers or `scryned_exe` is a file,
+  for the probe and `--snapshot`; dialers `starts: true`; module table);
+  `tui/navigator.rs` (docs). Harness: `daemons.rs` (`ChildDaemon::stop`,
+  which `Drop` calls), `sandbox.rs` (`Sandbox::stop_daemon`,
+  `Sandbox::scry_in_tty`, which `tui_with` now uses);
+  `captures/24-empty-states.capture` (its comment).
+- Tests added: `scry` `cli::tests::no_command_on_a_terminal_is_tui`,
+  `tui::app::tests::the_status_line_says_when_the_local_daemon_was_started`;
+  `tests/getting_started.rs`
+  `scry_tui_starts_the_local_daemon_but_no_retry_and_never_a_remote_one`
+  (both daemons stopped: alpha started, `Started scryned on this
+  machine`, connected, beta stays stopped; after `scry daemon stop` a
+  retry shows `no local daemon is running` and alpha stays stopped for
+  4 s more; Reconnect all starts alpha only),
+  `scry_alone_opens_the_tui_on_a_terminal_and_otherwise_prints_the_help`;
+  `tests/navigator.rs`
+  `connect_to_this_machine_is_offered_when_scryned_is_beside_scry`
+  (`SCRYNED_BIN` empty, so the `scryned` beside `scry`; it connects).
+  `cli::tests::command_lines_parse_and_unknown_ones_do_not` extended.
+- Expected text changed in existing tests: `navigator.rs`
+  `add_workspace_for_this_machine_asks_nothing_and_connects` now finds
+  Connect to this machine in the empty state (`scryned` is there to
+  start); `connect_to_this_machine_once_a_daemon_answers` checks the
+  offer in a TUI whose `SCRYNED_BIN` names no program, then connects
+  from a second one with the built `scryned`, which the login needs to
+  mint the token.
+- Test count: 1265 before, 1270 after (`cargo test --workspace`, Linux).
+- Checks: `cargo fmt --check` pass; clippy (Linux) pass; `cargo test
+  --workspace` pass; wasm32 `scryne-protocol` and `scryne-client` pass;
+  Windows clippy and build pass; `cargo audit` pass (8 allowed
+  warnings); `cargo deny check licenses` pass.
+- Drafts used: questions 03, 3 (the first attempt and Reconnect start
+  the local daemon, the backoff's retries do not) and 5 (Connect to this
+  machine also when `scryned` is installed beside `scry`).
+- Deviations: `Dialer` gained `starts`, true for `scry tui`'s dialers.
+  The in-process tests (`tests/tui.rs`, `tests/editing.rs`) set it false:
+  with it, a local dialer whose daemon is gone launched whatever
+  `scryned` sat beside the test binary, so those tests would start
+  daemons from the test process. The started line waits behind a startup
+  notice still showing or waiting and replaces any other notice; it is
+  not listed in About's startup notices. A dialer with no token stored
+  is refused before any start. `scry` with no command and no terminal
+  writes the help to standard error, as clap does for a missing
+  command; `scry help` and `--help` write it to standard output.
+- Developer observations added to Phase 14: none.
+- Risk: on Windows `Sandbox::stop_daemon` kills beta's and alpha's
+  `scryned serve`, leaving their descriptors as a crash does; whether
+  `scry tui` starts alpha over the stale descriptor there is seen first
+  on CI's Windows runner.
 
 ## Phase 09 - Detect profiles
 

@@ -121,6 +121,23 @@ impl Sandbox {
         }
     }
 
+    /// Stops `workspace`'s daemon, `alpha` or `beta`, and waits for its
+    /// descriptor to go; it stays stopped unless something starts it.
+    pub fn stop_daemon(&mut self, workspace: &str) {
+        let (index, world) = match workspace {
+            "alpha" => (0, &self.alpha),
+            "beta" => (1, &self.beta),
+            _ => panic!("only alpha's or beta's daemon stops, not {workspace:?}"),
+        };
+        self.daemons[index].stop();
+        // A daemon killed on Windows leaves its descriptor; none answers it.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while scryned::daemon::answering(&world.paths).is_some() {
+            assert!(Instant::now() < deadline, "{workspace}'s daemon still answers");
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    }
+
     /// The settings file of `workspace`'s daemon, `alpha` or `beta`.
     pub fn daemon_settings(&self, workspace: &str) -> &Path {
         match workspace {
@@ -241,11 +258,20 @@ impl Sandbox {
     /// over SSH, `scry tui` has no clipboard of its own, so no test reaches
     /// the developer's clipboard on any system (020 questions 04, 1).
     pub fn tui_with(&self, cols: u16, rows: u16, args: &[&str], env_on_top: &[(&str, &str)]) -> Tty {
+        let mut all = vec!["tui"];
+        all.extend_from_slice(args);
+        self.scry_in_tty(cols, rows, &all, env_on_top)
+    }
+
+    /// `scry` with `args`, the command included or not, as
+    /// [`Sandbox::tui_with`] runs `scry tui`: in a shell's session of the
+    /// host daemon, its standard streams the session's terminal.
+    pub fn scry_in_tty(&self, cols: u16, rows: u16, args: &[&str], env_on_top: &[(&str, &str)]) -> Tty {
         let scry = programs::scry().to_string_lossy().into_owned();
         let mut argv: Vec<String> = if cfg!(windows) {
-            ["cmd.exe", "/d", "/k", &scry, "tui"].map(str::to_string).to_vec()
+            ["cmd.exe", "/d", "/k", &scry].map(str::to_string).to_vec()
         } else {
-            ["/bin/sh", "-c", "\"$0\" tui \"$@\"; exec /bin/sh", &scry].map(str::to_string).to_vec()
+            ["/bin/sh", "-c", "\"$0\" \"$@\"; exec /bin/sh", &scry].map(str::to_string).to_vec()
         };
         argv.extend(args.iter().map(|arg| (*arg).to_string()));
         let mut env: Vec<(String, String)> = self

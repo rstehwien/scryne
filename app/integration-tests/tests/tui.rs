@@ -73,6 +73,7 @@ fn two_workspaces_connect_and_a_stopped_daemon_goes_stale_alone_then_reconnects(
             config: Ok(config(alpha_workspace.clone(), alpha_secret)),
             daemon: alpha.paths.clone(),
             pending: None,
+            starts: false,
         },
         Dialer {
             name: "beta".into(),
@@ -85,6 +86,7 @@ fn two_workspaces_connect_and_a_stopped_daemon_goes_stale_alone_then_reconnects(
             // Never read: the WSS route has no descriptor.
             daemon: alpha.paths.clone(),
             pending: None,
+            starts: false,
         },
     ];
     let workspaces = vec![
@@ -146,6 +148,7 @@ fn a_refused_token_and_a_missing_daemon_are_told_apart() {
             config: Ok(config(descriptor.workspace_id.clone(), "tk_not_a_token".into())),
             daemon: alpha.paths.clone(),
             pending: None,
+            starts: false,
         },
         Dialer {
             name: "nobody".into(),
@@ -153,6 +156,7 @@ fn a_refused_token_and_a_missing_daemon_are_told_apart() {
             config: Ok(config(descriptor.workspace_id.clone(), "x".into())),
             daemon: gone.paths.clone(),
             pending: None,
+            starts: false,
         },
         Dialer {
             name: "no-token".into(),
@@ -160,6 +164,7 @@ fn a_refused_token_and_a_missing_daemon_are_told_apart() {
             config: Err("no token stored for no-token; run `scry login no-token`".into()),
             daemon: alpha.paths.clone(),
             pending: None,
+            starts: false,
         },
     ];
     let workspaces =
@@ -221,6 +226,7 @@ fn closing_a_live_session_view_or_switching_layouts_leaves_the_session_running()
         config: Ok(config(workspace_id.clone(), secret)),
         daemon: alpha.paths.clone(),
         pending: None,
+        starts: false,
     }];
     let mut app = App::new(
         vec![Workspace::new("alpha", workspace_id, true)],
@@ -377,6 +383,7 @@ mod terminals {
             config: Ok(config(workspace_id.clone(), secret.clone())),
             daemon: alpha.paths.clone(),
             pending: None,
+            starts: false,
         };
         let new_app = || {
             App::new(
@@ -583,6 +590,7 @@ fn a_rewritten_file_refreshes_its_document_without_taking_focus() {
         config: Ok(config(workspace_id.clone(), secret)),
         daemon: alpha.paths.clone(),
         pending: None,
+        starts: false,
     }];
     let mut app = App::new(
         vec![Workspace::new("alpha", workspace_id, true)],
@@ -695,6 +703,7 @@ fn saves_check_the_revision_and_unknown_outcomes_resolve_after_a_daemon_restart(
         config: Ok(config(workspace_id.clone(), secret)),
         daemon: alpha.paths.clone(),
         pending: Some(state.clone()),
+        starts: false,
     }];
     let mut app = App::new(
         vec![Workspace::new("alpha", workspace_id.clone(), true)],
@@ -852,6 +861,7 @@ fn a_save_pressed_before_a_restarted_daemons_read_saves_an_unchanged_file_and_co
         config: Ok(config(workspace_id.clone(), secret)),
         daemon: alpha.paths.clone(),
         pending: None,
+        starts: false,
     }];
     let mut app = App::new(
         vec![Workspace::new("alpha", workspace_id, true)],
@@ -977,6 +987,7 @@ fn unchanged_files_open_from_files_and_find_file_and_new_file_here_creates_once(
         config: Ok(config(workspace_id.clone(), secret)),
         daemon: alpha.paths.clone(),
         pending: None,
+        starts: false,
     }];
     let mut app = App::new(
         vec![Workspace::new("alpha", workspace_id, true)],
@@ -1211,6 +1222,7 @@ fn file_commands_run_against_two_daemons_and_open_documents_follow() {
             config: Ok(config(alpha_workspace.clone(), alpha_secret)),
             daemon: alpha.paths.clone(),
             pending: Some(alpha.client.join("state")),
+            starts: false,
         },
         Dialer {
             name: "beta".into(),
@@ -1222,6 +1234,7 @@ fn file_commands_run_against_two_daemons_and_open_documents_follow() {
             config: Ok(config(descriptor.workspace_id.clone(), beta_secret)),
             daemon: alpha.paths.clone(),
             pending: None,
+            starts: false,
         },
     ];
     let workspaces = vec![

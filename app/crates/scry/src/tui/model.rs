@@ -125,6 +125,9 @@ pub enum Term {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Update {
     Link(Link),
+    /// The worker started the local daemon, which did not answer, to
+    /// connect: the status line says so.
+    Started,
     Daemon(DaemonInfo),
     /// The daemon's settings as `daemon.settings` reports them, read at
     /// connect and again after they changed.
@@ -497,6 +500,7 @@ impl Workspace {
             | Update::Project { .. }
             | Update::Session { .. }
             | Update::Notice(_)
+            | Update::Started
             | Update::Read { .. }
             | Update::File { .. }
             | Update::Diff { .. }

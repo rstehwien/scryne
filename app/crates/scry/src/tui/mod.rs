@@ -10,16 +10,16 @@
 //!
 //! | Module | Holds | Phase |
 //! | --- | --- | --- |
-//! | `mod` (here) | Settings, profiles and dialers; the terminal; the event loop; `--snapshot`; handing the terminal to `ssh` for Reconnect | 01, 021/11 |
-//! | [`link`] | One connection worker per profile: connect, sync, follow, reconnect; `daemon.settings` and the settings file; `ssh` in `BatchMode` and a worker's generation | 01, 021/01, 021/05, 021/10, 021/11 |
+//! | `mod` (here) | Settings, profiles and dialers; the terminal; the event loop; `--snapshot`; handing the terminal to `ssh` for Reconnect; whether this machine can serve a workspace | 01, 021/11, 022/08 |
+//! | [`link`] | One connection worker per profile: connect, sync, follow, reconnect; `daemon.settings` and the settings file; `ssh` in `BatchMode` and a worker's generation; starting the local daemon at the first attempt and Reconnect | 01, 021/01, 021/05, 021/10, 021/11, 022/08 |
 //! | [`model`] | Per-workspace state: link, daemon, last rows, changed files, projects' folders and sessions; another protocol version, daemon settings, no desktop, listed folders, a session's started name, a worker's generation, folders to list again | 01, 018/01, 018/05, 018/07, 021/01, 021/06, 021/08–12 |
 //! | [`summary`] | Counts and adaptive summary layout; a session's need glyph and word, shared with Attention | 01, 021/12 |
 //! | [`glyphs`] | The glyph table (status marks and chrome icons, the Layout button's and restore marks), sets, overrides, widths | 01, 017/06, 019/02 |
 //! | [`config`] | `tui.toml`: the glyph set and overrides, the theme and role overrides, documents and their line numbers, the keyboard; saves change only their own key | 01, 017/05, 017/16, 020/06 |
-//! | [`navigator`] | The Projects navigator: bands, project rows, the Agents and Shells groups, Files with its filter bar, empty states; disclosure, Focus mode, selection, Reveal in Files, the Scratch group, drawing; a band's version, settings and `ssh` notes; a badge per need; unwatched folders | 01, 018/01, 018/05, 018/06, 018/09, 019/03, 020/05, 020/08, 021/01, 021/10–12 |
+//! | [`navigator`] | The Projects navigator: bands, project rows, the Agents and Shells groups, Files with its filter bar, empty states; disclosure, Focus mode, selection, Reveal in Files, the Scratch group, drawing; a band's version, settings and `ssh` notes; a badge per need; unwatched folders; Connect to this machine when `scryned` is installed | 01, 018/01, 018/05, 018/06, 018/09, 019/03, 020/05, 020/08, 021/01, 021/10–12, 022/08 |
 //! | [`attention`] | The global attention panel; Go to attention's first item needing input | 01, 019/03, 021/12 |
 //! | [`about`] | About and the event loop's measurements; each daemon's protocol state and Git; the keyboard and the startup notices | 01, 021/01, 021/05, 022/03 |
-//! | [`app`] | The model: focus, keys, mouse, opening, moving and splitting panels; Join, Maximize, closed areas, Close others, middle-click close, right-click focusing first, clicks and the wheel in lists; a list's own notice, cleared as it closes; selecting by drag, double and triple click and Shift+click in documents and terminal views; the copy route's outcome; a refused resize's note; asking before opening a program; Reconnect asking `ssh`; startup notices one after another | 01, 02, 019/01, 019/03, 019/05, 019/06, 019/10, 020/01–09, 021/06, 021/07, 021/11, 022/03 |
+//! | [`app`] | The model: focus, keys, mouse, opening, moving and splitting panels; Join, Maximize, closed areas, Close others, middle-click close, right-click focusing first, clicks and the wheel in lists; a list's own notice, cleared as it closes; selecting by drag, double and triple click and Shift+click in documents and terminal views; the copy route's outcome; a refused resize's note; asking before opening a program; Reconnect asking `ssh`; startup notices one after another; the local daemon started | 01, 02, 019/01, 019/03, 019/05, 019/06, 019/10, 020/01–09, 021/06, 021/07, 021/11, 022/03, 022/08 |
 //! | [`screen`] | Drawing groups, tabs, views, the status line with the Layout button and a list's row text and hints, the restore mark, overlays; mouse hits; notices giving way to a list's row; the find bar's place, Find in files' results, scratch tabs, the terminal selection and history cursor | 02, 019/02, 019/04, 019/10, 020/04, 020/07–10 |
 //! | [`layout`] | Named TOML layouts: validation, geometry, compact collapse, resizing, routing; Join, Maximize, closed areas per project | 02, 019/01 |
 //! | [`panels`] | Tabs of one view each, remembered placement, Focus-mode visibility | 02, 020/07 |
@@ -286,7 +286,7 @@ fn dial(
     let workspace = Workspace::new(&name, profile.workspace_id.clone(), profile.route == Route::Local)
         .with_address(profile.route.clone());
     let pending = Some(context.client.state.clone());
-    (workspace, Dialer { name, profile, config, daemon: context.daemon.clone(), pending })
+    (workspace, Dialer { name, profile, config, daemon: context.daemon.clone(), pending, starts: true })
 }
 
 /// Starts a worker per dialer; returns their command senders and the
@@ -389,7 +389,7 @@ pub async fn run(context: &Context, options: Options) -> run::Result<()> {
     if let Some((width, height)) = options.snapshot {
         if app.wants_local_daemon() {
             let paths = context.daemon.clone();
-            let answers = tokio::task::spawn_blocking(move || scryned::daemon::answering(&paths).is_some()).await;
+            let answers = tokio::task::spawn_blocking(move || this_machine_serves(&paths)).await;
             app.set_local_daemon(answers.unwrap_or(false));
         }
         return snapshot(app, updates, rendered, &loops, &options, width, height).await;
@@ -529,8 +529,8 @@ impl Loops<'_> {
         });
     }
 
-    /// Asks, off the event loop, whether a daemon on this machine answers,
-    /// unless a check is under way.
+    /// Asks, off the event loop, whether this machine can serve a
+    /// workspace ([`this_machine_serves`]), unless a check is under way.
     fn probe(&self) {
         let Some(adding) = &self.adding else { return };
         if adding.probing.swap(true, Ordering::SeqCst) {
@@ -538,7 +538,7 @@ impl Loops<'_> {
         }
         let (paths, news, probing) = (adding.context.daemon.clone(), adding.news.clone(), adding.probing.clone());
         tokio::task::spawn_blocking(move || {
-            let answers = scryned::daemon::answering(&paths).is_some();
+            let answers = this_machine_serves(&paths);
             probing.store(false, Ordering::SeqCst);
             let _ = news.send(workspaces::News::Local(answers));
         });
@@ -623,6 +623,14 @@ impl Loops<'_> {
             workspaces::News::Local(answers) => app.set_local_daemon(answers),
         }
     }
+}
+
+/// Whether the empty state offers Connect to this machine: a daemon here
+/// answers, or the `scryned` it would start is there (022 questions 03,
+/// 5), so the first `scry` after an install reaches this machine in one
+/// step.
+fn this_machine_serves(paths: &scryned::paths::Paths) -> bool {
+    scryned::daemon::answering(paths).is_some() || run::scryned_exe().is_ok_and(|exe| exe.is_file())
 }
 
 /// Every workspace has connected and synchronized, or failed; a removed

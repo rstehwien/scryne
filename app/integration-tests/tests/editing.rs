@@ -48,6 +48,7 @@ fn source_copies_through_osc_52_cuts_in_one_step_and_a_paste_replaces_the_select
         config: Ok(config(workspace_id.clone(), secret)),
         daemon: alpha.paths.clone(),
         pending: None,
+        starts: false,
     }];
     let mut app = App::new(
         vec![Workspace::new("alpha", workspace_id, true)],
@@ -132,6 +133,7 @@ fn preview_copies_rendered_text_and_copy_as_markdown_the_source_lines_through_os
         config: Ok(config(workspace_id.clone(), secret)),
         daemon: alpha.paths.clone(),
         pending: None,
+        starts: false,
     }];
     let mut app = App::new(
         vec![Workspace::new("alpha", workspace_id, true)],
@@ -282,6 +284,7 @@ fn a_terminal_selection_copies_through_osc_52_and_its_release_copies_nothing() {
         config: Ok(config(workspace_id.clone(), secret)),
         daemon: alpha.paths.clone(),
         pending: None,
+        starts: false,
     }];
     let mut app = App::new(
         vec![Workspace::new("alpha", workspace_id, true)],

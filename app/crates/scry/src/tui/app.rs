@@ -208,6 +208,9 @@ struct Startup {
     told: Vec<String>,
 }
 
+/// What the status line says when `scry tui` started the local daemon.
+pub const STARTED: &str = "Started scryned on this machine";
+
 /// A plain key, for tests and `--keys`.
 pub fn plain(code: KeyCode) -> KeyEvent {
     KeyEvent::new(code, KeyModifiers::NONE)
@@ -702,8 +705,8 @@ impl App {
         self.workspaces.push(workspace);
     }
 
-    /// Whether a daemon on this machine answers, which the empty state's
-    /// Connect to this machine needs.
+    /// Whether a daemon on this machine answers, or `scryned` is installed
+    /// to start one, which the empty state's Connect to this machine needs.
     pub fn set_local_daemon(&mut self, answers: bool) {
         self.nav.local_daemon = answers;
     }
@@ -752,6 +755,18 @@ impl App {
     /// waiting, else at a later key.
     pub fn startup_notice(&mut self, text: impl Into<String>) {
         self.raise(text.into(), None);
+    }
+
+    /// A connection worker started the local daemon (spec 022, Starting
+    /// the daemon 3): the status line says so, after a startup notice
+    /// still showing or waiting, which it does not replace.
+    pub(in crate::tui) fn daemon_started(&mut self) {
+        let showing = self.notice.as_ref().is_some_and(|notice| self.startup.raised.contains(notice));
+        if showing || !self.startup.waiting.is_empty() {
+            self.startup.waiting.push_back((STARTED.to_string(), None));
+        } else {
+            self.notify(STARTED);
+        }
     }
 
     fn raise(&mut self, text: String, tells: Option<String>) {
