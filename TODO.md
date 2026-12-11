@@ -132,6 +132,17 @@ it), then `generate-plan` and `implement-spec`.
     bumps `scryned` to 0.4.0 with the protocol, as
     [022](specs/022-getting-started-spec.md)'s version numbering requires.
 
+## Findings from the 016–022 run, waiting for a spec
+
+- Review changes (draft conflict) also sets the project's Files filter to Changed; confirm that is intended (018).
+- ratatui's `unstable-rendered-line-info` feature (`Paragraph::line_count`) may change in 0.30.x (018).
+- Two agents with the same profile and project get the same tab title, `Fixture agent · atlas` (019).
+- At 100 columns the palette's target line fills the status line, leaving no room for a notice (019).
+- Focus mode: New shell here on a selected but inactive project starts the shell, but its tab stays hidden until the project is activated (021).
+- Enter on the End question did nothing in the walkthrough; `e` works (021).
+- A lost session's tab raises `No such session` at every start (022).
+- New project…: a Tab pressed before the folder listing arrives moves focus to Name (022).
+
 ## Later TUI specs
 
 - [ ] Markdown: hybrid editing (as in edamame and markdown-reader) beside the
