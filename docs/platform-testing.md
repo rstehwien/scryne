@@ -754,7 +754,13 @@ session's state in `scry ls` (`lost` with a new daemon is the expected
 result for a daemon started from the signed-in session; record either
 way). Restart Windows: the session is `lost`, no daemon runs until `scry`
 starts one, and nothing restarted by itself. `scry resume <id>` starts a
-new session; end and remove both.
+new session; end and remove both. This row assumes no logon start:
+`scryned service status` must say `scryned: not installed`, or else
+`scryned service uninstall` first. With `scryned service install` a
+daemon starts at each logon, from the Task Scheduler task `scryned`, or,
+when Task Scheduler refuses a standard user, from the `scryned` value
+under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`; spec 022's
+developer testing checks those after a sign-in.
 
 **W19. Windows → Ubuntu over SSH.** `ssh dev@ubuntu mkdir -p scryne-win`,
 then:

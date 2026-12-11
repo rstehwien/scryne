@@ -6,7 +6,8 @@
 //! on Windows, lets Ctrl+C typed into a session reach the program it runs;
 //! and, on every system, a second start, a killed attach, a crash and the
 //! next command, stop and retire bound to what the user confirmed, and a
-//! replacement waiting for a stopped daemon to exit.
+//! replacement waiting for a stopped daemon to exit. On Windows, where CI
+//! sets `SCRYNE_TEST_REAL_SERVICE=1`, the real logon task starts a daemon.
 
 use std::io::{Read, Write};
 use std::path::Path;
@@ -577,4 +578,92 @@ fn stop_and_retire_act_only_on_what_the_user_confirmed() {
     let ended = world.scry(&["end", &running, "--rev", &listed(&world, &running)[1]], "");
     assert_eq!(code(&ended), 0, "end works while retiring: {}", err(&ended));
     assert!(next.exits(), "the daemon exits once nothing runs");
+}
+
+/// Removes the real test's logon task and stops its daemon however the test
+/// ends.
+#[cfg(windows)]
+struct Uninstall<'a> {
+    world: &'a World,
+    service: &'a dyn Fn(&str) -> (bool, String),
+}
+
+#[cfg(windows)]
+impl Drop for Uninstall<'_> {
+    fn drop(&mut self) {
+        let _ = (self.service)("uninstall");
+        if daemon::answering(&self.world.paths).is_some() {
+            let _ = self.world.stop();
+        }
+    }
+}
+
+/// Spec 022 Acceptance 2 on Windows, only where CI sets
+/// `SCRYNE_TEST_REAL_SERVICE=1` (never on your own machine): `scryned
+/// service install` registers the logon task under a test name and starts
+/// a daemon; stopped, the daemon comes back when `schtasks /Run` runs the
+/// task; uninstalled, the task is gone. A task passes no environment, so
+/// its daemon uses this account's default directories, which no other test
+/// uses; `scry daemon stop` stops it.
+#[cfg(windows)]
+#[test]
+fn the_logon_task_starts_a_daemon_until_it_is_uninstalled() {
+    use scryned::paths::Paths;
+
+    if std::env::var_os("SCRYNE_TEST_REAL_SERVICE").is_none_or(|value| value != "1") {
+        return;
+    }
+    let mut world = World::new();
+    let defaults = Paths::resolve(&|name| if name.starts_with("SCRYNED_") { None } else { std::env::var_os(name) });
+    let defaults = defaults.unwrap();
+    world.paths =
+        Paths { test_trash: world.paths.test_trash.clone(), test_opener: world.paths.test_opener.clone(), ..defaults };
+    assert!(daemon::answering(&world.paths).is_none(), "no daemon of the default directories runs before the test");
+    let name = format!("scryned-test-{}", std::process::id());
+    let service = |action: &str| {
+        let mut command = Command::new(scryned());
+        command
+            .args(["service", action])
+            .env("SCRYNED_TEST_SERVICE_NAME", &name)
+            .env_remove("SCRYNED_STATE_DIR")
+            .env_remove("SCRYNED_CONFIG")
+            .env_remove("SCRYNED_RUNTIME_DIR")
+            .env_remove("SCRYNED_TEST_SERVICE");
+        let output = scryne_integration_tests::output_within(&mut command, b"", Duration::from_secs(60))
+            .unwrap_or_else(|overran| panic!("{overran}"));
+        (output.status.success(), format!("{}{}", out(&output), err(&output)))
+    };
+    let schtasks = |args: &[&str]| Command::new("schtasks").args(args).output().unwrap().status.success();
+    let until = |limit: Duration, done: &dyn Fn() -> bool| {
+        let deadline = Instant::now() + limit;
+        while !done() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        done()
+    };
+
+    let (installed, said) = service("install");
+    let guard = Uninstall { world: &world, service: &service };
+    assert!(installed, "install: {said}");
+    assert!(said.contains(&format!("registered the task {name}")), "{said}");
+    assert!(schtasks(&["/Query", "/TN", &name]), "Task Scheduler knows the task: {said}");
+    assert!(until(Duration::from_secs(30), &|| daemon::answering(&world.paths).is_some()), "install starts it: {said}");
+    let (_, status) = service("status");
+    assert!(status.contains("installed as a Task Scheduler task") && status.contains("daemon: running at"), "{status}");
+
+    world.login();
+    assert!(world.stop(), "scry daemon stop stops install's daemon");
+    assert!(until(Duration::from_secs(30), &|| daemon::answering(&world.paths).is_none()), "stopped");
+    assert!(schtasks(&["/Run", "/TN", &name]), "schtasks /Run");
+    assert!(until(Duration::from_secs(60), &|| daemon::answering(&world.paths).is_some()), "the task starts scryned");
+    assert!(world.stop(), "scry daemon stop stops the task's daemon");
+    assert!(until(Duration::from_secs(30), &|| daemon::answering(&world.paths).is_none()), "stopped");
+
+    let (uninstalled, said) = service("uninstall");
+    assert!(uninstalled, "uninstall: {said}");
+    drop(guard);
+    assert!(said.contains(&format!("removed the task {name}")), "{said}");
+    assert!(!schtasks(&["/Query", "/TN", &name]), "the task is gone");
+    let (_, status) = service("status");
+    assert!(status.contains(&format!("{name}: not installed")), "{status}");
 }

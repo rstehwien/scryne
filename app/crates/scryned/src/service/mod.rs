@@ -1,6 +1,9 @@
 //! `scryned service install|uninstall|status`: a per-user start of
 //! `scryned serve` at login, restarted when it fails: a systemd user unit
-//! on Linux ([`systemd`]) and a launchd agent on macOS ([`launchd`]).
+//! on Linux ([`systemd`]) and a launchd agent on macOS ([`launchd`]). On
+//! Windows ([`windows`]) a logon task, or the `Run` value when the task
+//! needs administrator rights, runs `scryned start` instead, and nothing
+//! restarts a failed daemon.
 //!
 //! A definition runs `scryned serve` in the foreground, so the service
 //! manager sees the daemon and restarts it. It carries the
@@ -14,14 +17,16 @@
 //!
 //! The definitions are built as text from a [`Service`], so tests check
 //! them on every platform. The service programs (`systemctl`, `loginctl`,
-//! `launchctl`) run through a [`Runner`]: [`Native`] runs them, and
-//! [`Recorder`], the test seam `SCRYNED_TEST_SERVICE`, records each command
-//! line in a file and runs nothing. `SCRYNED_TEST_SERVICE_NAME` names the
-//! unit or agent instead of `scryned` and `com.scryne.scryned`, so a test
-//! of the real service never meets the user's own.
+//! `launchctl`, `schtasks`, `reg`, and on Windows `scryned start` itself)
+//! run through a [`Runner`]: [`Native`] runs them, and [`Recorder`], the
+//! test seam `SCRYNED_TEST_SERVICE`, records each command line in a file
+//! and runs nothing. `SCRYNED_TEST_SERVICE_NAME` names the unit, agent,
+//! task and `Run` value instead of `scryned` and `com.scryne.scryned`, so a
+//! test of the real service never meets the user's own.
 
 pub mod launchd;
 pub mod systemd;
+pub mod windows;
 
 use std::ffi::OsString;
 use std::fs::OpenOptions;
@@ -47,24 +52,30 @@ pub enum Manager {
     Systemd,
     /// A launchd agent.
     Launchd,
+    /// A Task Scheduler logon task, or the `Run` value in its place.
+    TaskScheduler,
 }
 
 impl Manager {
-    /// This system's: systemd on Linux, launchd on macOS, none elsewhere.
+    /// This system's: systemd on Linux, launchd on macOS, Task Scheduler on
+    /// Windows, none elsewhere.
     pub fn native() -> Option<Self> {
         if cfg!(target_os = "linux") {
             Some(Self::Systemd)
         } else if cfg!(target_os = "macos") {
             Some(Self::Launchd)
+        } else if cfg!(windows) {
+            Some(Self::TaskScheduler)
         } else {
             None
         }
     }
 
-    /// The unit's name without `.service`, or the agent's label.
+    /// The unit's name without `.service`, the agent's label, or the
+    /// task's and `Run` value's name.
     pub fn default_name(self) -> &'static str {
         match self {
-            Self::Systemd => "scryned",
+            Self::Systemd | Self::TaskScheduler => "scryned",
             Self::Launchd => "com.scryne.scryned",
         }
     }
@@ -113,8 +124,9 @@ impl Runner for Native {
 
 /// The test seam `SCRYNED_TEST_SERVICE`: each command line is appended to
 /// `file` as a JSON array of the program and its arguments, and nothing
-/// runs. A query answers as on a system where nothing is loaded and linger
-/// is off: it fails with no output. A change succeeds.
+/// runs. A query answers as on a system where nothing is loaded, no task or
+/// `Run` value exists and linger is off: it fails with no output. A change
+/// succeeds.
 pub struct Recorder {
     pub file: PathBuf,
 }
@@ -153,7 +165,8 @@ pub fn current_uid() -> u32 {
 /// needs.
 pub struct Service<'a> {
     pub manager: Manager,
-    /// The unit's name without `.service`, or the agent's label.
+    /// The unit's name without `.service`, the agent's label, or the task's
+    /// and `Run` value's name.
     pub name: String,
     /// The user's home directory: launchd agents live under it.
     pub home: PathBuf,
@@ -161,11 +174,15 @@ pub struct Service<'a> {
     /// live under it.
     pub config_home: PathBuf,
     pub uid: u32,
+    /// The Windows account the logon task runs as and is triggered by,
+    /// `DOMAIN\user`; empty elsewhere.
+    pub user: String,
     /// The `scryned` the definition runs: the one installing it.
     pub exe: PathBuf,
     /// The directory variables set at install, with their values.
     pub variables: Vec<(&'static str, PathBuf)>,
-    /// The daemon's state directory, where the agent's log goes.
+    /// The daemon's state directory, where the agent's log and the task's
+    /// definition go.
     pub state: PathBuf,
     pub runner: &'a dyn Runner,
     /// The URL of a daemon that answers for this workspace, if one does.
@@ -175,7 +192,9 @@ pub struct Service<'a> {
 impl<'a> Service<'a> {
     /// The service for this environment, `paths` resolved from it, and the
     /// `scryned` at `exe`. `SCRYNED_TEST_SERVICE_NAME` names it instead of
-    /// the manager's default (letters, digits, `.`, `_` and `-`).
+    /// the manager's default (letters, digits, `.`, `_` and `-`). The home
+    /// is `HOME`, or `USERPROFILE` where `HOME` is unset, as on Windows; the
+    /// task's account is `USERDOMAIN\USERNAME`.
     pub fn from_env(
         manager: Manager,
         env: &dyn Fn(&str) -> Option<OsString>,
@@ -186,8 +205,9 @@ impl<'a> Service<'a> {
         answering: &'a dyn Fn() -> Option<String>,
     ) -> io::Result<Self> {
         let absolute = |name: &str| env(name).map(PathBuf::from).filter(|path| path.is_absolute());
-        let home =
-            absolute("HOME").ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "HOME is not an absolute path"))?;
+        let home = absolute("HOME").or_else(|| absolute("USERPROFILE")).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::NotFound, "neither HOME nor USERPROFILE is an absolute path")
+        })?;
         let config_home = absolute("XDG_CONFIG_HOME").unwrap_or_else(|| home.join(".config"));
         let name = match env("SCRYNED_TEST_SERVICE_NAME").filter(|value| !value.is_empty()) {
             None => manager.default_name().to_string(),
@@ -203,6 +223,10 @@ impl<'a> Service<'a> {
                 name
             }
         };
+        let user = match manager {
+            Manager::TaskScheduler => windows::account(env)?,
+            Manager::Systemd | Manager::Launchd => String::new(),
+        };
         let resolved = [paths.state.clone(), paths.settings.clone(), paths.runtime.clone()];
         let variables = DIRECTORY_VARIABLES
             .into_iter()
@@ -215,6 +239,7 @@ impl<'a> Service<'a> {
             home,
             config_home,
             uid,
+            user,
             exe,
             variables,
             state: paths.state.clone(),
@@ -228,6 +253,7 @@ impl<'a> Service<'a> {
         match self.manager {
             Manager::Systemd => systemd::path(self),
             Manager::Launchd => launchd::path(self),
+            Manager::TaskScheduler => windows::path(self),
         }
     }
 
@@ -236,6 +262,7 @@ impl<'a> Service<'a> {
         match self.manager {
             Manager::Systemd => systemd::unit(self),
             Manager::Launchd => Ok(launchd::plist(self)),
+            Manager::TaskScheduler => windows::task(self),
         }
     }
 
@@ -246,32 +273,34 @@ impl<'a> Service<'a> {
         match self.manager {
             Manager::Systemd => systemd::install(self),
             Manager::Launchd => launchd::install(self),
+            Manager::TaskScheduler => windows::install(self),
         }
     }
 
-    /// Stops the service, if it runs, and removes its definition.
+    /// Stops the service, if it runs, and removes its definition. On
+    /// Windows the daemon is not the task's, and keeps running.
     pub fn uninstall(&self) -> io::Result<Vec<String>> {
         match self.manager {
             Manager::Systemd => systemd::uninstall(self),
             Manager::Launchd => launchd::uninstall(self),
+            Manager::TaskScheduler => windows::uninstall(self),
         }
     }
 
     /// Whether the definition is installed, what the manager says of it,
-    /// and whether a daemon answers.
+    /// and whether a daemon answers. On Windows, whether the task or the
+    /// `Run` value is there.
     pub fn status(&self) -> io::Result<Vec<String>> {
         let definition = self.definition();
-        let unit = self.unit_name();
-        let mut lines = Vec::new();
-        if definition.exists() {
-            lines.push(format!("{unit}: installed at {}", definition.display()));
-            lines.push(match self.manager {
-                Manager::Systemd => systemd::state(self)?,
-                Manager::Launchd => launchd::state(self)?,
-            });
-        } else {
-            lines.push(format!("{unit}: not installed"));
-        }
+        let installed = || format!("{}: installed at {}", self.unit_name(), definition.display());
+        let mut lines = match self.manager {
+            Manager::TaskScheduler => windows::status(self)?,
+            Manager::Systemd | Manager::Launchd if !definition.exists() => {
+                vec![format!("{}: not installed", self.unit_name())]
+            }
+            Manager::Systemd => vec![installed(), systemd::state(self)?],
+            Manager::Launchd => vec![installed(), launchd::state(self)?],
+        };
         lines.push(match (self.answering)() {
             Some(url) => format!("daemon: running at {url}"),
             None => "daemon: not running".to_string(),
@@ -279,12 +308,12 @@ impl<'a> Service<'a> {
         Ok(lines)
     }
 
-    /// The name the manager knows it by: the unit's file name, or the
-    /// agent's label.
+    /// The name the manager knows it by: the unit's file name, the agent's
+    /// label, or the task's name.
     pub fn unit_name(&self) -> String {
         match self.manager {
             Manager::Systemd => format!("{}.service", self.name),
-            Manager::Launchd => self.name.clone(),
+            Manager::Launchd | Manager::TaskScheduler => self.name.clone(),
         }
     }
 
@@ -305,9 +334,7 @@ impl<'a> Service<'a> {
         if ran.success {
             Ok(ran)
         } else {
-            let said = ran.stderr.trim();
-            let said = if said.is_empty() { ran.stdout.trim() } else { said };
-            Err(io::Error::other(format!("`{program} {}` failed: {said}", args.join(" "))))
+            Err(io::Error::other(format!("`{program} {}` failed: {}", args.join(" "), said(&ran))))
         }
     }
 
@@ -323,6 +350,12 @@ impl<'a> Service<'a> {
             self.query("loginctl", args).ok().filter(|ran| ran.success).map(|ran| ran.stdout.trim().to_string())
         })
     }
+}
+
+/// What a failed command said: its error output, or else its output.
+fn said(ran: &Ran) -> &str {
+    let said = ran.stderr.trim();
+    if said.is_empty() { ran.stdout.trim() } else { said }
 }
 
 /// Writes `text` to `path`, making its directory.

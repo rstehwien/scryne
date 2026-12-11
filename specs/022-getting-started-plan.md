@@ -584,17 +584,17 @@ Goal: `scryned service install`, `uninstall` and `status` manage a systemd user 
 Goal: on Windows, `scryned service install` registers a logon task running `scryned start`, falls back to the `Run` value when the task needs administrator rights, and `uninstall` and `status` cover both.
 
 ### Tasks
-- [ ] `service/windows.rs`: a Task Scheduler XML for the current user,
+- [x] `service/windows.rs`: a Task Scheduler XML for the current user,
       with a logon trigger for that user, `InteractiveToken`,
       `LeastPrivilege`, no restart and no time limit, running
       `scryned.exe start`. Register it with `schtasks /Create /XML /F`.
-- [ ] When `schtasks` is refused for want of rights, write
+- [x] When `schtasks` is refused for want of rights, write
       `scryned start` to the `Run` key with `reg add`, and say which was
       done.
-- [ ] `install` runs `scryned start` once (questions 03, 6).
+- [x] `install` runs `scryned start` once (questions 03, 6).
       `uninstall` removes the task and the value. `status` reports
       which is installed and whether a daemon answers.
-- [ ] `docs/platform-testing.md`: the Windows rows name the task.
+- [x] `docs/platform-testing.md`: the Windows rows name the task.
 
 ### Acceptance criteria
 - `scryned/tests/service.rs`, on every platform through the seam: the
@@ -617,6 +617,73 @@ Goal: on Windows, `scryned service install` registers a logon task running `scry
 
 ### Notes
 - The definitions are built as text, so Linux tests check them too.
+
+### Evidence
+
+- Modules added: `scryned/src/service/windows.rs` (`RUN_KEY`, `path`:
+  `<name>-task.xml` in the daemon's state directory, `account`
+  (`USERDOMAIN\USERNAME`), `task` (the XML: a `LogonTrigger` and an
+  `InteractiveToken`/`LeastPrivilege` principal for that account,
+  `IgnoreNew`, battery limits off, `ExecutionTimeLimit` `PT0S`, no
+  `RestartOnFailure`, `Exec` of `scryned.exe start`), `encoded` (UTF-16LE
+  with a BOM, as Task Scheduler writes), `run_command`, `install`,
+  `uninstall`, `status`).
+- Modules changed: `service/mod.rs` (`Manager::TaskScheduler`, native on
+  Windows, default name `scryned`; `Service.user`; `from_env` takes
+  `USERPROFILE` when `HOME` is unset and reads the account for the task;
+  `status` per manager; the shared `said`; module and recorder docs);
+  `service/launchd.rs` (`escaped` shared with the task); `main.rs`
+  (`service` on every platform, with `uid` 0 on Windows); `cli.rs` (usage
+  names the Windows logon task, and says only Linux and macOS
+  `uninstall` stop the daemon); `docs/platform-testing.md` (W18 names the
+  task `scryned` and the `Run` value, and says to uninstall them before
+  that row).
+- Tests added: `scryned/tests/service.rs`
+  `the_logon_task_is_registered_from_its_xml_and_scryned_starts`,
+  `a_refused_task_falls_back_to_the_run_value`,
+  `the_logon_task_and_run_value_are_uninstalled_and_reported`,
+  `the_task_names_its_user_and_what_it_cannot_carry` (every platform,
+  through the scripted runner and a temporary home);
+  `the_binary_records_the_logon_task_through_the_seam` (Windows: the
+  built `scryned` with `SCRYNED_TEST_SERVICE` and temporary
+  directories); `integration-tests/tests/lifecycle.rs`
+  `the_logon_task_starts_a_daemon_until_it_is_uninstalled` (Windows, only
+  with `SCRYNE_TEST_REAL_SERVICE=1`; never run locally). Extended:
+  `install_starts_nothing_when_a_daemon_answers` (the task too),
+  `definitions_quote_and_escape_paths` (the task's `Command`).
+- Expected text changed in existing tests: none.
+- Test count: 1255 before, 1259 after (`cargo test --workspace`, Linux;
+  the two Windows tests are not built here).
+- Checks: `cargo fmt --check` pass; clippy (Linux) pass; `cargo test
+  --workspace` pass; wasm32 `scryne-protocol` and `scryne-client` pass;
+  Windows clippy and build pass (they compile the Windows-only tests);
+  `cargo audit` pass (8 allowed warnings); `cargo deny check licenses`
+  pass.
+- Drafts used: questions 03, 6 (the task runs `scryned start`, and
+  `install` runs it once unless a daemon answers).
+- Deviations: `install` falls back to the `Run` value whenever
+  `schtasks /Create` runs and fails, quoting what it said. It does not
+  check for an access-denied message, because `schtasks` gives the same
+  exit status for every error and words its messages in the system's
+  language. When the task is registered, `install` deletes a `Run` value
+  left from an earlier fallback. When the task is refused, the XML file is
+  removed. A task or value passes no environment, so when `SCRYNED_*`
+  directories are set at install, `install` names them and says they
+  reach a logon start only from the Windows user environment.
+  `uninstall` leaves a running daemon alone, because it is not the
+  task's, and says that `scry daemon stop` stops it. The real Windows test
+  is in `integration-tests/tests/lifecycle.rs`, not `scryned/tests/`,
+  because it stops the daemon with `scry daemon stop`. It uses the
+  account's default daemon directories, as the plan's risk says.
+- Developer observations added to Phase 14: none. Its reboot-and-login
+  row already covers the logon task and the `Run` value as a standard
+  user. That row should also note whether a console window flashes at
+  logon: `scryned.exe` is a console program, and the task and the value
+  both run it directly.
+- Risk: the real test needs CI's Windows account logged on
+  interactively, since an `InteractiveToken` task runs only then. If the
+  runner has no interactive session, `schtasks /Run` will not start the
+  daemon; per the run rules that is to be reported, not skipped.
 
 ## Phase 07 - Install scripts
 

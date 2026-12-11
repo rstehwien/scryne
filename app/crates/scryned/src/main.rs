@@ -62,9 +62,9 @@ fn another_serves(error: &io::Error) -> ExitCode {
     }
 }
 
-/// `scryned service`: the systemd user unit or launchd agent, its
-/// commands run, or recorded through the test seam `SCRYNED_TEST_SERVICE`.
-#[cfg(unix)]
+/// `scryned service`: the systemd user unit, launchd agent or Windows
+/// logon task, its commands run, or recorded through the test seam
+/// `SCRYNED_TEST_SERVICE`.
 fn service(command: cli::Service) -> io::Result<()> {
     use scryned::service::{Manager, Native, Runner, Service};
 
@@ -80,7 +80,7 @@ fn service(command: cli::Service) -> io::Result<()> {
     };
     let answering = || daemon::answering(&paths).map(|descriptor| descriptor.url);
     let exe = std::env::current_exe()?;
-    let service = Service::from_env(manager, &env, &paths, exe, service::current_uid(), runner, &answering)?;
+    let service = Service::from_env(manager, &env, &paths, exe, uid(), runner, &answering)?;
     let lines = match command {
         cli::Service::Install => service.install()?,
         cli::Service::Uninstall => service.uninstall()?,
@@ -92,10 +92,16 @@ fn service(command: cli::Service) -> io::Result<()> {
     Ok(())
 }
 
-/// Windows gets its logon task in spec 022's Phase 06.
+/// This user's ID, which launchd's domain names.
+#[cfg(unix)]
+fn uid() -> u32 {
+    service::current_uid()
+}
+
+/// Windows has no user ID; the logon task names the account instead.
 #[cfg(not(unix))]
-fn service(_: cli::Service) -> io::Result<()> {
-    Err(io::Error::new(io::ErrorKind::Unsupported, "scryned service is not available on Windows yet"))
+fn uid() -> u32 {
+    0
 }
 
 fn start() -> io::Result<()> {

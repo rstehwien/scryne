@@ -131,6 +131,6 @@ pub fn state(service: &Service<'_>) -> io::Result<String> {
 }
 
 /// Text as XML character data.
-fn escaped(text: &str) -> String {
+pub(super) fn escaped(text: &str) -> String {
     text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }

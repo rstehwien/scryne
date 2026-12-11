@@ -1,7 +1,8 @@
-//! `scryned service` (spec 022, Starting the daemon 1; Acceptance 2): the
-//! systemd user unit and the launchd agent, written under a temporary home
-//! with their commands answered by a script, and `scryned serve`'s own
-//! status when another daemon serves.
+//! `scryned service` (spec 022, Starting the daemon 1 and 2; Acceptance 2):
+//! the systemd user unit, the launchd agent and the Windows logon task with
+//! its `Run` value fallback, written under a temporary home with their
+//! commands answered by a script, and `scryned serve`'s own status when
+//! another daemon serves.
 //!
 //! No test here touches the developer's services: the definitions are
 //! written under a temporary home, the commands go to a script, to the
@@ -9,7 +10,9 @@
 //! `launchctl` and `loginctl` on a `PATH` of their own. The real service is
 //! installed only by `the_real_service_serves_until_it_is_uninstalled`,
 //! when `SCRYNE_TEST_REAL_SERVICE=1` (CI sets it on its runners), under a
-//! test name and temporary daemon directories.
+//! test name and temporary daemon directories. The real Windows task is
+//! `the_logon_task_starts_a_daemon_until_it_is_uninstalled` in the
+//! integration tests, which stops its daemon with `scry daemon stop`.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -20,12 +23,17 @@ use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 use scryned::paths::Paths;
+use scryned::service::windows::RUN_KEY;
 use scryned::service::{Kind, Manager, Ran, Runner, Service};
 use scryned::settings::Settings;
 use scryned::{daemon, ops};
 
 const SCRYNED: &str = env!("CARGO_BIN_EXE_scryned");
 const UID: u32 = 1000;
+/// The Windows account the tests' logon task runs as.
+const USER: &str = r"DEV-PC\dev";
+/// The `scryned.exe` the tests' logon task runs: a path with a space.
+const EXE: &str = r"C:\Program Files\Scryne\scryned.exe";
 
 /// A test's own directory, empty.
 fn temp(name: &str) -> PathBuf {
@@ -45,6 +53,12 @@ struct Script {
     loaded: bool,
     /// What `systemctl --user is-active` prints.
     active: &'static str,
+    /// `schtasks /Query` finds the task.
+    task: bool,
+    /// `reg query` finds the `Run` value.
+    run_value: bool,
+    /// `schtasks /Create` is refused, as for a standard user.
+    refused: bool,
 }
 
 impl Script {
@@ -66,6 +80,11 @@ impl Runner for Script {
             ("launchctl", Some("print"), _) => answer(false, ""),
             ("systemctl", Some("--user"), Some("is-active")) => {
                 answer(self.active == "active", &format!("{}\n", self.active))
+            }
+            ("schtasks", Some("/Query"), _) => answer(self.task, ""),
+            ("reg", Some("query"), _) => answer(self.run_value, ""),
+            ("schtasks", Some("/Create"), _) if self.refused => {
+                Ok(Ran { success: false, stdout: String::new(), stderr: "ERROR: Access is denied.\r\n".into() })
             }
             _ => {
                 assert_eq!(kind, Kind::Change, "{program} {args:?} is a change");
@@ -91,7 +110,7 @@ fn paths(root: &Path) -> Paths {
 }
 
 /// A service under `root/home`, its daemon's state in `root/state`, with no
-/// directory variable set.
+/// directory variable set. The logon task runs [`EXE`] as [`USER`].
 fn service<'a>(
     manager: Manager,
     root: &Path,
@@ -104,7 +123,8 @@ fn service<'a>(
         home: root.join("home"),
         config_home: root.join("home").join(".config"),
         uid: UID,
-        exe: PathBuf::from("/opt/scryne/bin/scryned"),
+        user: USER.to_string(),
+        exe: PathBuf::from(if manager == Manager::TaskScheduler { EXE } else { "/opt/scryne/bin/scryned" }),
         variables: Vec::new(),
         state: root.join("state"),
         runner,
@@ -251,7 +271,7 @@ fn launchd_install_writes_the_agent_and_bootstraps_it() {
 /// the next login and nothing starts now (questions 03, 6).
 #[test]
 fn install_starts_nothing_when_a_daemon_answers() {
-    for manager in [Manager::Systemd, Manager::Launchd] {
+    for manager in [Manager::Systemd, Manager::Launchd, Manager::TaskScheduler] {
         let root = temp(&format!("answering-{manager:?}"));
         let script = Script { linger: true, ..Script::default() };
         let service = service(manager, &root, &script, &SOMEONE);
@@ -263,10 +283,15 @@ fn install_starts_nothing_when_a_daemon_answers() {
         );
         assert!(lines.contains(&said), "{manager:?}: {lines:?}");
         let commands = script.commands();
-        let started = commands.iter().any(|command| command.contains(" start ") || command.contains("bootstrap"));
+        let started = commands
+            .iter()
+            .any(|command| command.contains(" start ") || command.ends_with(" start") || command.contains("bootstrap"));
         assert!(!started, "{manager:?}: {commands:?}");
         if manager == Manager::Systemd {
             assert!(commands.contains(&"systemctl --user enable scryned.service".to_string()), "{commands:?}");
+        }
+        if manager == Manager::TaskScheduler {
+            assert!(commands[0].starts_with("schtasks /Create /TN scryned "), "the task is registered: {commands:?}");
         }
         std::fs::remove_dir_all(&root).unwrap();
     }
@@ -413,6 +438,238 @@ fn definitions_quote_and_escape_paths() {
     launchd.exe = PathBuf::from("/opt/R&D <1>/scryned");
     let plist = launchd.text().unwrap();
     assert!(plist.contains("<string>/opt/R&amp;D &lt;1&gt;/scryned</string>"), "{plist}");
+
+    let mut task = service(Manager::TaskScheduler, &root, &script, &NOBODY);
+    task.exe = PathBuf::from(r"C:\R&D <1>\scryned.exe");
+    let xml = task.text().unwrap();
+    assert!(xml.contains(r"<Command>C:\R&amp;D &lt;1&gt;\scryned.exe</Command>"), "{xml}");
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// The logon task's XML, for [`USER`] and [`EXE`].
+fn task_text() -> String {
+    r#"<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Description>scryned, the Scryne daemon, started at logon. Written by `scryned service install`; `scryned service uninstall` removes it.</Description>
+  </RegistrationInfo>
+  <Triggers>
+    <LogonTrigger>
+      <Enabled>true</Enabled>
+      <UserId>DEV-PC\dev</UserId>
+    </LogonTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <UserId>DEV-PC\dev</UserId>
+      <LogonType>InteractiveToken</LogonType>
+      <RunLevel>LeastPrivilege</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowStartOnDemand>true</AllowStartOnDemand>
+    <Enabled>true</Enabled>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>C:\Program Files\Scryne\scryned.exe</Command>
+      <Arguments>start</Arguments>
+    </Exec>
+  </Actions>
+</Task>
+"#
+    .to_string()
+}
+
+/// A UTF-16 file after its byte order mark, as Task Scheduler reads it.
+fn utf16(path: &Path) -> String {
+    let bytes = std::fs::read(path).unwrap();
+    assert_eq!(bytes[..2], [0xFF, 0xFE], "a little-endian byte order mark");
+    let units: Vec<u16> = bytes[2..].as_chunks::<2>().0.iter().map(|pair| u16::from_le_bytes(*pair)).collect();
+    String::from_utf16(&units).unwrap()
+}
+
+/// Spec Starting the daemon 2: the task, for this user at their logon, at
+/// normal rights, with no restart and no time limit, running `scryned.exe
+/// start`; registered from its XML, then `scryned start` runs once
+/// (questions 03, 6).
+#[test]
+fn the_logon_task_is_registered_from_its_xml_and_scryned_starts() {
+    let root = temp("task-install");
+    let script = Script::default();
+    let service = service(Manager::TaskScheduler, &root, &script, &NOBODY);
+    let lines = service.install().unwrap();
+    let xml = service.definition();
+    assert_eq!(xml, root.join("state").join("scryned-task.xml"));
+    assert_eq!(service.text().unwrap(), task_text());
+    assert_eq!(utf16(&xml), task_text(), "written in UTF-16, as Task Scheduler writes it");
+    assert!(!task_text().contains("RestartOnFailure"), "no restart");
+    assert_eq!(
+        script.commands(),
+        [
+            format!("schtasks /Create /TN scryned /XML {} /F", xml.display()),
+            format!("reg query {RUN_KEY} /v scryned"),
+            format!("{EXE} start"),
+        ]
+    );
+    assert_eq!(
+        lines,
+        [
+            format!("wrote {}", xml.display()),
+            "registered the task scryned: Task Scheduler runs `scryned start` at each logon, at normal rights; \
+             it does not restart a failed scryned"
+                .to_string(),
+            "ran `scryned start`".to_string(),
+        ]
+    );
+
+    // Installed as the task where the Run value was: the value goes.
+    let script = Script { run_value: true, ..Script::default() };
+    let lines = self::service(Manager::TaskScheduler, &root, &script, &NOBODY).install().unwrap();
+    assert_eq!(script.commands()[2], format!("reg delete {RUN_KEY} /v scryned /f"));
+    assert!(lines.contains(&"removed the Run value scryned, which the task replaces".to_string()), "{lines:?}");
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// When Task Scheduler refuses the task, as it may a standard user, the
+/// `Run` value holds the quoted `scryned.exe` and `start`, and `install`
+/// says which was done and why.
+#[test]
+fn a_refused_task_falls_back_to_the_run_value() {
+    let root = temp("task-refused");
+    let script = Script { refused: true, ..Script::default() };
+    let service = service(Manager::TaskScheduler, &root, &script, &NOBODY);
+    let lines = service.install().unwrap();
+    let xml = service.definition();
+    assert!(!xml.exists(), "no definition is left for a task that is not registered");
+    assert_eq!(
+        script.commands(),
+        [
+            format!("schtasks /Create /TN scryned /XML {} /F", xml.display()),
+            format!("reg add {RUN_KEY} /v scryned /t REG_SZ /d \"{EXE}\" start /f"),
+            format!("{EXE} start"),
+        ]
+    );
+    assert_eq!(scryned::service::windows::run_command(&service).unwrap(), format!("\"{EXE}\" start"));
+    assert_eq!(
+        lines[1..3],
+        [
+            "Task Scheduler refused the task: ERROR: Access is denied.".to_string(),
+            format!(
+                "wrote the Run value scryned under {RUN_KEY} instead: Windows runs `scryned start` at each logon; \
+                 it does not restart a failed scryned"
+            ),
+        ]
+    );
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// `uninstall` removes the task, the `Run` value and the definition, and
+/// leaves the daemon running; `status` tells the task, the value, both and
+/// neither apart.
+#[test]
+fn the_logon_task_and_run_value_are_uninstalled_and_reported() {
+    let root = temp("task-uninstall");
+    let script = Script::default();
+    let task = service(Manager::TaskScheduler, &root, &script, &NOBODY);
+    assert_eq!(task.status().unwrap(), ["scryned: not installed", "daemon: not running"]);
+    task.install().unwrap();
+
+    let installed = "scryned: installed as a Task Scheduler task, run at each logon";
+    let valued = format!("scryned: installed as the Run value scryned under {RUN_KEY}");
+    let script = Script { task: true, ..Script::default() };
+    let task = service(Manager::TaskScheduler, &root, &script, &SOMEONE);
+    assert_eq!(task.status().unwrap(), [installed, "daemon: running at wss://127.0.0.1:7501/rpc"]);
+    let script = Script { run_value: true, ..Script::default() };
+    let value = service(Manager::TaskScheduler, &root, &script, &NOBODY);
+    assert_eq!(value.status().unwrap(), [valued.as_str(), "daemon: not running"]);
+    assert_eq!(
+        script.commands(),
+        ["schtasks /Query /TN scryned".to_string(), format!("reg query {RUN_KEY} /v scryned")]
+    );
+
+    let script = Script { task: true, run_value: true, ..Script::default() };
+    let both = service(Manager::TaskScheduler, &root, &script, &SOMEONE);
+    assert_eq!(both.status().unwrap(), [installed, valued.as_str(), "daemon: running at wss://127.0.0.1:7501/rpc"]);
+    let script = Script { task: true, run_value: true, ..Script::default() };
+    let both = service(Manager::TaskScheduler, &root, &script, &SOMEONE);
+    let lines = both.uninstall().unwrap();
+    assert!(!both.definition().exists());
+    assert_eq!(
+        script.commands(),
+        [
+            "schtasks /Query /TN scryned".to_string(),
+            format!("reg query {RUN_KEY} /v scryned"),
+            "schtasks /Delete /TN scryned /F".to_string(),
+            format!("reg delete {RUN_KEY} /v scryned /f"),
+        ]
+    );
+    assert_eq!(
+        lines,
+        [
+            "removed the task scryned".to_string(),
+            format!("removed the Run value scryned under {RUN_KEY}"),
+            format!("removed {}", both.definition().display()),
+            "scryned keeps running at wss://127.0.0.1:7501/rpc; `scry daemon stop` stops it".to_string(),
+        ]
+    );
+
+    let script = Script::default();
+    let gone = service(Manager::TaskScheduler, &root, &script, &NOBODY);
+    assert_eq!(gone.uninstall().unwrap(), ["scryned is not installed"]);
+    assert_eq!(gone.status().unwrap(), ["scryned: not installed", "daemon: not running"]);
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// The task runs as `USERDOMAIN\USERNAME`, its home is `USERPROFILE` where
+/// `HOME` is unset, and `SCRYNED_TEST_SERVICE_NAME` names the task and the
+/// value. A task passes no environment, so `install` names the directory
+/// variables it cannot carry. Account names and paths are escaped as XML.
+#[test]
+fn the_task_names_its_user_and_what_it_cannot_carry() {
+    let root = temp("task-env");
+    let mut vars: HashMap<&str, OsString> = HashMap::new();
+    vars.insert("USERPROFILE", root.join("profile").into());
+    vars.insert("APPDATA", root.join("appdata").into());
+    vars.insert("LOCALAPPDATA", root.join("localappdata").into());
+    vars.insert("XDG_STATE_HOME", root.join("xdg-state").into());
+    vars.insert("SCRYNED_STATE_DIR", root.join("state").into());
+    vars.insert("USERDOMAIN", "R&D".into());
+    vars.insert("USERNAME", "dev".into());
+    vars.insert("SCRYNED_TEST_SERVICE_NAME", "scryned-test".into());
+    let env = |name: &str| vars.get(name).cloned();
+    let mut paths =
+        Paths::resolve(&|name| if name == "HOME" { Some(root.join("profile").into()) } else { env(name) }).unwrap();
+    paths.state = root.join("state");
+    let script = Script::default();
+    let exe = PathBuf::from(EXE);
+    let task = Service::from_env(Manager::TaskScheduler, &env, &paths, exe.clone(), 0, &script, &NOBODY).unwrap();
+    assert_eq!(task.home, root.join("profile"), "USERPROFILE");
+    assert_eq!(task.user, "R&D\\dev");
+    assert_eq!(task.definition(), root.join("state").join("scryned-test-task.xml"));
+    assert!(task.text().unwrap().contains("<UserId>R&amp;D\\dev</UserId>"));
+    let lines = task.install().unwrap();
+    assert!(script.commands()[0].starts_with("schtasks /Create /TN scryned-test /XML "), "{:?}", script.commands());
+    assert!(
+        lines.contains(
+            &"a logon start passes no environment: SCRYNED_STATE_DIR reach scryned then only from your Windows \
+              user environment"
+                .to_string()
+        ),
+        "{lines:?}"
+    );
+
+    vars.remove("USERDOMAIN");
+    let env = |name: &str| vars.get(name).cloned();
+    let alone = Service::from_env(Manager::TaskScheduler, &env, &paths, exe.clone(), 0, &script, &NOBODY).unwrap();
+    assert_eq!(alone.user, "dev", "no domain");
+    vars.remove("USERNAME");
+    let env = |name: &str| vars.get(name).cloned();
+    assert!(Service::from_env(Manager::TaskScheduler, &env, &paths, exe, 0, &script, &NOBODY).is_err(), "no user");
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -490,6 +747,7 @@ fn the_binary_records_its_service_commands_through_the_seam() {
     let definition = match manager {
         Manager::Systemd => root.join("home/.config/systemd/user/scryned.service"),
         Manager::Launchd => root.join("home/Library/LaunchAgents/com.scryne.scryned.plist"),
+        Manager::TaskScheduler => unreachable!("Task Scheduler is Windows'"),
     };
     assert!(installed.starts_with(&format!("wrote {}\n", definition.display())), "{installed}");
     let text = std::fs::read_to_string(&definition).unwrap();
@@ -519,10 +777,60 @@ fn the_binary_records_its_service_commands_through_the_seam() {
             format!("launchctl print gui/{uid}/com.scryne.scryned"),
             format!("launchctl print gui/{uid}/com.scryne.scryned"),
         ],
+        Manager::TaskScheduler => unreachable!("Task Scheduler is Windows'"),
     };
     assert_eq!(recorded, expected);
     assert!(installed.contains("`loginctl enable-linger`") == (manager == Manager::Systemd), "{installed}");
     assert!(!ran.exists(), "nothing ran: {:?}", std::fs::read_to_string(&ran));
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// On Windows the binary, with `SCRYNED_TEST_SERVICE`, writes the task's
+/// XML in its temporary state directory and records `schtasks`, `reg` and
+/// `scryned start` instead of running them.
+#[cfg(windows)]
+#[test]
+fn the_binary_records_the_logon_task_through_the_seam() {
+    let root = temp("task-seam");
+    let record = root.join("service.jsonl");
+    let state = root.join("state");
+    let run = |action: &str| {
+        let mut command = Command::new(SCRYNED);
+        command
+            .args(["service", action])
+            .env("HOME", root.join("home"))
+            .env("USERPROFILE", root.join("home"))
+            .env("USERDOMAIN", "DEV-PC")
+            .env("USERNAME", "dev")
+            .env("SCRYNED_STATE_DIR", &state)
+            .env("SCRYNED_CONFIG", root.join("settings.toml"))
+            .env("SCRYNED_TEST_SERVICE", &record)
+            .env_remove("SCRYNED_RUNTIME_DIR")
+            .env_remove("SCRYNED_TEST_SERVICE_NAME");
+        let output = output_within(command, Duration::from_secs(30));
+        assert!(output.status.success(), "{action}: {output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let xml = state.join("scryned-task.xml");
+    let installed = run("install");
+    assert!(installed.starts_with(&format!("wrote {}", xml.display())), "{installed}");
+    assert!(installed.contains("registered the task scryned"), "{installed}");
+    assert!(installed.contains("SCRYNED_STATE_DIR, SCRYNED_CONFIG reach scryned then only"), "{installed}");
+    let text = utf16(&xml);
+    assert!(text.contains("<UserId>DEV-PC\\dev</UserId>") && text.contains("scryned.exe</Command>"), "{text}");
+    let status = run("status");
+    assert_eq!(status.lines().collect::<Vec<_>>(), ["scryned: not installed", "daemon: not running"]);
+    let uninstalled = run("uninstall");
+    assert!(!xml.exists(), "{uninstalled}");
+    let recorded: Vec<Vec<String>> =
+        std::fs::read_to_string(&record).unwrap().lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+    let recorded: Vec<String> = recorded.iter().map(|line| line.join(" ")).collect();
+    let query = "schtasks /Query /TN scryned".to_string();
+    let value = format!("reg query {RUN_KEY} /v scryned");
+    assert_eq!(recorded[0], format!("schtasks /Create /TN scryned /XML {} /F", xml.display()));
+    assert_eq!(recorded[1], value);
+    assert!(recorded[2].to_lowercase().ends_with("scryned.exe start"), "{recorded:?}");
+    assert_eq!(recorded[3..], [query.clone(), value.clone(), query, value]);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -569,6 +877,7 @@ fn the_binary_runs_the_service_programs_on_its_path() {
                 "launchd: not loaded",
             )
         }
+        Manager::TaskScheduler => unreachable!("Task Scheduler is Windows'"),
     };
     assert!(status.contains(state), "{status}");
     let ran: Vec<String> = std::fs::read_to_string(&ran).unwrap().lines().map(str::to_string).collect();

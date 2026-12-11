@@ -12,8 +12,10 @@ pub const USAGE: &str = "usage: scryned <command>
                                 when another daemon serves it
   start                         start a detached daemon unless one answers
   service install               start scryned at login, now too unless one
-                                answers: a systemd user unit or launchd agent
-  service uninstall             stop and remove that service
+                                answers: a systemd user unit, a launchd agent
+                                or a Windows logon task
+  service uninstall             remove that service; on Linux and macOS,
+                                stop its daemon too
   service status                whether it is installed and a daemon answers
   token new --label <text>      mint a token; prints its ID, then its secret
   token list                    list tokens, never their secrets
