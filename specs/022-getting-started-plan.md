@@ -690,17 +690,18 @@ Goal: on Windows, `scryned service install` registers a logon task running `scry
 Goal: `scripts/install.sh` and `scripts/install.ps1` build and install both programs into a prefix, print their versions, and say when the prefix is off `PATH` or the running daemon is older or of another protocol.
 
 ### Tasks
-- [ ] `install.sh`: `cargo build --release -p scry -p scryned` in
+- [x] `install.sh`: `cargo build --release -p scry -p scryned` in
       `app/`, then copy both into `--prefix` (default `~/.local/bin`),
       replacing the old ones and keeping no copies. `--bin DIR` takes
       built programs instead, as `tui-sandbox.sh` does.
-- [ ] `install.ps1`: the same in PowerShell. A running `.exe` is
+- [x] `install.ps1`: the same in PowerShell. A running `.exe` is
       renamed to `*.old`, and old `*.old` files are deleted at the next
-      install (questions 03, 8).
-- [ ] Both print `scry --version` and `scryned version` from the prefix
+      install (questions 03, 8). Not run on this host (no PowerShell);
+      CI's Windows runner runs it through `tests/install.rs`.
+- [x] Both print `scry --version` and `scryned version` from the prefix
       and say when the prefix is not on `PATH`. They repeat the installed
       `scry version`'s `note` lines (Phase 01).
-- [ ] `integration-tests/bundle/make.sh`: include both scripts.
+- [x] `integration-tests/bundle/make.sh`: include both scripts.
 
 ### Acceptance criteria
 - `tests/install.rs` (spec Acceptance 1), with `install.sh` on Linux and
@@ -727,6 +728,59 @@ Goal: `scripts/install.sh` and `scripts/install.ps1` build and install both prog
 
 ### Notes
 - Run `install.ps1` with `-NoProfile -ExecutionPolicy Bypass`.
+
+### Evidence
+
+- Added: `scripts/install.sh` (`--prefix`, default `~/.local/bin`;
+  `--bin DIR`, otherwise `cargo build --release -p scry -p scryned` in
+  `app/`, taking `CARGO_TARGET_DIR` into account; each program copied to
+  `.<name>.installing.<pid>` in the prefix and renamed over the old one,
+  so a running `scryned` keeps its file and nothing is left half-written;
+  prints `scry --version` and `scryned version` from the prefix; says
+  `<prefix> is not on PATH` comparing each `PATH` entry's physical path;
+  runs the installed `scry version` with `SCRYNED_BIN` the installed
+  `scryned` and repeats its `note` lines as `install: ...`).
+  `scripts/install.ps1` (`-Prefix`, default `%USERPROFILE%\.local\bin`;
+  `-Bin`; deletes `*.exe.old` first and says when one still runs; a
+  program it cannot delete is renamed to `*.exe.old` and named; when
+  `*.exe.old` also runs it stops and names `scry daemon retire` and
+  `stop`; the same versions, `PATH` check and notes).
+  `app/integration-tests/tests/install.rs`.
+- Changed: `integration-tests/src/daemons.rs`
+  (`ChildDaemon::spawn_program`, `serve_program`: `scryned serve` from
+  another program, the installed one); `bundle/make.sh` (bundles both
+  scripts); `tests/platform.rs` (the scripts parse);
+  `docs/platform-testing.md` (the test table names `tests/install.rs` and
+  the install scripts' parse checks).
+- Tests added: `tests/install.rs`
+  `an_install_prints_the_versions_and_a_prefix_off_path` (versions,
+  protocol, prefix off `PATH`, the installed `scry version` and `scryned
+  version` run, a second install leaves only the two programs and, with
+  the prefix on `PATH`, says nothing about it),
+  `an_install_names_retire_when_the_running_daemon_is_older`
+  (`SCRYNED_TEST_VERSION=0.3.9`; the same version names nothing),
+  `an_install_names_retire_and_stop_when_the_daemon_speaks_another_protocol`,
+  `a_reinstall_while_the_installed_scryned_runs_keeps_the_daemon` (every
+  platform, not only Windows: the installed `scryned serve` keeps
+  answering; on Windows `scryned.exe.old` is left and the next install,
+  after the daemon ends, deletes it). `tests/platform.rs`
+  `the_install_script_parses_and_passes_shellcheck`,
+  `install_ps1_parses_in_powershell` (skipped here: no `pwsh`; CI's
+  three runners have it).
+- Expected text changed in existing tests: none.
+- Test count: 1259 before, 1265 after (`cargo test --workspace`, Linux).
+- Checks: `cargo fmt --check` pass; clippy (Linux) pass; `cargo test
+  --workspace` pass; wasm32 `scryne-protocol` and `scryne-client` pass;
+  Windows clippy and build pass; `cargo audit` pass (8 allowed warnings);
+  `cargo deny check licenses` pass.
+- Drafts used: questions 03, 4 (the scripts run the installed `scry
+  version` and repeat its notes) and 8 (a running `.exe` renamed to
+  `*.old`, deleted at the next install once nothing runs it).
+- Deviations: the scripts set `SCRYNED_BIN` to the installed `scryned`
+  for the `scry version` they run, so a `SCRYNED_BIN` in the user's
+  environment does not change what is compared. `install.ps1` has not run
+  on any host yet; its first run is CI's Windows runner.
+- Developer observations added to Phase 14: none.
 
 ## Phase 08 - Starting Scry
 

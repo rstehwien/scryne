@@ -2,7 +2,7 @@
 //! process, and the detached daemon `scryned start` leaves behind.
 
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -65,9 +65,14 @@ pub struct ChildDaemon {
 impl ChildDaemon {
     /// The child, started; it may not answer yet.
     pub fn spawn(world: &World) -> Self {
+        Self::spawn_program(world, &programs::scryned())
+    }
+
+    /// [`Self::spawn`] with another `scryned`, such as an installed one.
+    pub fn spawn_program(world: &World, program: &Path) -> Self {
         let log = world.root.join("scryned-serve.log");
         let stderr = std::fs::OpenOptions::new().create(true).append(true).open(&log).unwrap();
-        let mut command = Command::new(programs::scryned());
+        let mut command = Command::new(program);
         command.arg("serve");
         world.env(&mut command);
         command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(stderr);
@@ -78,6 +83,13 @@ impl ChildDaemon {
     /// with what it wrote to stderr.
     pub fn serve(world: &World) -> Self {
         let mut daemon = Self::spawn(world);
+        daemon.until_answering(world);
+        daemon
+    }
+
+    /// [`Self::serve`] with another `scryned`, such as an installed one.
+    pub fn serve_program(world: &World, program: &Path) -> Self {
+        let mut daemon = Self::spawn_program(world, program);
         daemon.until_answering(world);
         daemon
     }

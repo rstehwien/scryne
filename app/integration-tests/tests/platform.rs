@@ -2,7 +2,8 @@
 //! by a person on a particular host, and the test bundle's scripts in
 //! `bundle/`. Here they only have to parse: the shell scripts in `bash` and
 //! `shellcheck`, and the PowerShell ones in Windows PowerShell on Windows, or
-//! `pwsh` elsewhere. A host without `shellcheck` or `pwsh` skips that part,
+//! `pwsh` elsewhere; the install scripts in `scripts/` too, which
+//! `tests/install.rs` runs. A host without `shellcheck` or `pwsh` skips that part,
 //! unless `SCRYNE_TEST_REQUIRE` names it. The TUI sandbox script runs:
 //! `scripts/tui-sandbox.sh` on macOS and Linux, `tui-sandbox.ps1` on Windows.
 
@@ -74,6 +75,22 @@ fn parses_in_powershell(test: &str, script: &Path) {
         Command::new(shell).args(["-NoProfile", "-NonInteractive", "-Command", PARSE]).env("PS1", script),
         &format!("parsing {}", script.display()),
     );
+}
+
+/// The install scripts (spec 022, Install), which `tests/install.rs` runs.
+fn install_script(name: &str) -> PathBuf {
+    repo_root().join("scripts").join(name)
+}
+
+#[cfg(unix)]
+#[test]
+fn the_install_script_parses_and_passes_shellcheck() {
+    shell_scripts_pass("the_install_script_parses_and_passes_shellcheck", &[install_script("install.sh")]);
+}
+
+#[test]
+fn install_ps1_parses_in_powershell() {
+    parses_in_powershell("install_ps1_parses_in_powershell", &install_script("install.ps1"));
 }
 
 #[test]
