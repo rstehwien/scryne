@@ -1220,3 +1220,61 @@ fn the_find_bars_controls_answer_the_mouse() {
     assert_eq!(find_of(&app).unwrap().query, "gam");
     assert_eq!(text_of_find(&app), "alpha x\nBeta gamma x\ndelta\n", "nothing pasted into the text");
 }
+
+/// 020 Phase 06, Indentation 1 and 2: Enter keeps the line's indentation;
+/// Tab and Shift+Tab indent and outdent selected lines by one level in
+/// the file's own style (tabs, two spaces, else four), each one undo step.
+#[test]
+fn enter_keeps_indentation_and_tab_indents_selected_lines_in_the_files_style() {
+    let files = [
+        ("/s/atlas/tabs.rs", "fn a() {\n\tb();\n}\n", "\t"),
+        ("/s/atlas/two.yaml", "a:\n  b: 1\n\nc: 2\n", "  "),
+        ("/s/atlas/flat.txt", "one\ntwo\n", "    "),
+    ];
+    for (path, text, unit) in files {
+        let mut app = crate::tui::docview::tests::app();
+        opened(&mut app, path, text);
+        let key: DocKey = ("alpha".into(), path.into());
+        let text_now = |app: &App| app.docs()[&key].text().unwrap().to_string();
+
+        // Enter at the end of the second line, then typing.
+        with(&mut app, KeyCode::Home, KeyModifiers::CONTROL);
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::End);
+        press(&mut app, KeyCode::Enter);
+        typed(&mut app, "x");
+        let second = text.lines().nth(1).unwrap();
+        let indent: String = second.chars().take_while(|c| *c == ' ' || *c == '\t').collect();
+        let expected = text.replacen(&format!("{second}\n"), &format!("{second}\n{indent}x\n"), 1);
+        assert_eq!(text_now(&app), expected, "{path}: the new line starts as the one before");
+        ctrl(&mut app, KeyCode::Char('z'));
+        assert_eq!(text_now(&app), text, "{path}");
+
+        // Every line selected: Tab indents each that has text.
+        ctrl(&mut app, KeyCode::Char('a'));
+        press(&mut app, KeyCode::Tab);
+        let indented: String =
+            text.lines().map(|line| if line.is_empty() { "\n".into() } else { format!("{unit}{line}\n") }).collect();
+        assert_eq!(text_now(&app), indented, "{path}: one level of {unit:?}");
+        assert!(app.docs()[&key].buffer.as_ref().unwrap().selection().is_some(), "the lines stay selected");
+        ctrl(&mut app, KeyCode::Char('z'));
+        assert_eq!(text_now(&app), text, "{path}: one undo step");
+
+        // Shift+Tab outdents a level; past column 0 a line stays.
+        ctrl(&mut app, KeyCode::Char('a'));
+        with(&mut app, KeyCode::BackTab, KeyModifiers::SHIFT);
+        let outdented: String = text.lines().flat_map(|line| [line.trim_start(), "\n"]).collect();
+        assert_eq!(text_now(&app), outdented, "{path}");
+        with(&mut app, KeyCode::BackTab, KeyModifiers::SHIFT);
+        assert_eq!(text_now(&app), outdented, "{path}: nothing left to outdent");
+        if outdented != text {
+            ctrl(&mut app, KeyCode::Char('z'));
+            assert_eq!(text_now(&app), text, "{path}: one undo step");
+        }
+
+        // Without lines selected, Tab is a tab.
+        with(&mut app, KeyCode::Home, KeyModifiers::CONTROL);
+        press(&mut app, KeyCode::Tab);
+        assert!(text_now(&app).starts_with('\t'), "{path}");
+    }
+}

@@ -212,6 +212,145 @@ impl Buffer {
         Some(())
     }
 
+    /// One level of indentation in the text's own style: a tab when more
+    /// indented lines start with one than with spaces; else the width its
+    /// space-indented lines most often step in by, the narrower on a tie;
+    /// else four spaces. Only the first [`INDENT_SCAN`] lines are read.
+    pub fn indent_unit(&self) -> String {
+        let (mut tabs, mut spaced) = (0usize, 0usize);
+        let mut steps: std::collections::BTreeMap<usize, usize> = std::collections::BTreeMap::new();
+        let mut previous = 0;
+        for line in self.rope.lines().take(INDENT_SCAN) {
+            // Blank lines say nothing of the style.
+            if line.chars().all(char::is_whitespace) {
+                continue;
+            }
+            if line.chars().next() == Some('\t') {
+                tabs += 1;
+                continue;
+            }
+            let spaces = line.chars().take_while(|c| *c == ' ').count();
+            if spaces > 0 {
+                spaced += 1;
+            }
+            if spaces > previous {
+                *steps.entry(spaces - previous).or_default() += 1;
+            }
+            previous = spaces;
+        }
+        if tabs > spaced {
+            return "\t".into();
+        }
+        // The most frequent step; on a tie the narrower, which comes first.
+        let width = steps.iter().fold(None, |best: Option<(usize, usize)>, (width, count)| match best {
+            Some((_, most)) if most >= *count => best,
+            _ => Some((*width, *count)),
+        });
+        " ".repeat(width.map_or(TAB, |(width, _)| width))
+    }
+
+    /// The spaces and tabs a line starts with, up to `offset` when it is
+    /// among them: what Enter carries to the next line.
+    pub fn indentation(&self, offset: usize) -> String {
+        let offset = self.boundary(offset);
+        let line = self.rope.byte_to_line(offset);
+        let start = self.line_start(line);
+        self.line(line)
+            .chars()
+            .take_while(|c| matches!(c, ' ' | '\t'))
+            .scan(start, |at, c| {
+                *at += c.len_utf8();
+                (*at <= offset).then_some(c)
+            })
+            .collect()
+    }
+
+    /// The lines a selection touches, or the cursor's line: a selection
+    /// ending at a line's start leaves that line out.
+    fn touched_lines(&self) -> Range<usize> {
+        let range = self.selection().unwrap_or(self.cursor..self.cursor);
+        let first = self.rope.byte_to_line(range.start);
+        let mut last = self.rope.byte_to_line(range.end);
+        if last > first && self.line_start(last) == range.end {
+            last -= 1;
+        }
+        first..last + 1
+    }
+
+    /// Whether the selection runs over a line break: Tab indents its lines
+    /// rather than replacing it.
+    pub fn spans_lines(&self) -> bool {
+        self.selection().is_some_and(|range| self.rope.byte_to_line(range.start) != self.rope.byte_to_line(range.end))
+    }
+
+    /// Indents each line the selection touches by `unit`, empty lines
+    /// left alone, as one step; the selection grows with its lines.
+    pub fn indent(&mut self, unit: &str) -> bool {
+        let changes: Vec<(Range<usize>, String)> = self
+            .touched_lines()
+            .filter(|line| !self.line(*line).is_empty())
+            .map(|line| {
+                let start = self.line_start(line);
+                (start..start, unit.to_string())
+            })
+            .collect();
+        self.reshape(&changes)
+    }
+
+    /// Outdents each line the selection touches by one level: a leading
+    /// tab, or up to `unit`'s width of leading spaces (a tab's, [`TAB`],
+    /// when `unit` is a tab); a line already at its start stays. One step.
+    pub fn outdent(&mut self, unit: &str) -> bool {
+        let width = if unit == "\t" { TAB } else { unit.len() };
+        let changes: Vec<(Range<usize>, String)> = self
+            .touched_lines()
+            .filter_map(|line| {
+                let text = self.line(line);
+                let take = if text.starts_with('\t') {
+                    1
+                } else {
+                    text.bytes().take(width).take_while(|byte| *byte == b' ').count()
+                };
+                let start = self.line_start(line);
+                (take > 0).then(|| (start..start + take, String::new()))
+            })
+            .collect();
+        self.reshape(&changes)
+    }
+
+    /// Makes line-start changes as one step, the cursor and anchor moved
+    /// with the text around them; false when there are none.
+    fn reshape(&mut self, changes: &[(Range<usize>, String)]) -> bool {
+        if changes.is_empty() {
+            return false;
+        }
+        let moved = |offset: usize| {
+            let mut shift = 0isize;
+            for (range, with) in changes {
+                if range.start >= offset {
+                    break;
+                }
+                if range.end > offset {
+                    // Inside text taken out: to where it was.
+                    return range.start.saturating_add_signed(shift);
+                }
+                let grown = isize::try_from(with.len()).unwrap_or(0) - isize::try_from(range.len()).unwrap_or(0);
+                shift += grown;
+            }
+            offset.saturating_add_signed(shift)
+        };
+        let (cursor, anchor) = (moved(self.cursor), self.anchor.map(moved));
+        if self.replace_each(changes).is_none() {
+            return false;
+        }
+        self.cursor = self.boundary(cursor);
+        self.anchor = anchor.map(|anchor| self.boundary(anchor));
+        if let Some(step) = self.undo.last_mut() {
+            step.after = self.cursor;
+        }
+        true
+    }
+
     /// Replaces the whole text as one undoable step, cursor kept in bounds.
     pub fn replace_all(&mut self, with: &str) {
         let keep = self.cursor;
@@ -584,6 +723,9 @@ impl Buffer {
 /// How many cells a tab takes in Source.
 pub const TAB: usize = 4;
 
+/// How many lines [`Buffer::indent_unit`] reads for the text's style.
+const INDENT_SCAN: usize = 1000;
+
 /// Cells text takes in Source, a tab as [`TAB`].
 pub fn columns(text: &str) -> usize {
     text.split('\t').map(cells).sum::<usize>() + text.matches('\t').count() * TAB
@@ -841,5 +983,70 @@ mod tests {
         assert_eq!(&**buffer.text(), "a\r\nb");
         buffer.undo();
         assert_eq!((buffer.cursor(), buffer.selection()), (4, Some(4..8)));
+    }
+
+    /// Indentation 2: a level in the text's own style.
+    #[test]
+    fn a_level_of_indentation_follows_the_texts_style() {
+        assert_eq!(Buffer::new("fn a() {\n\tb();\n\tif c {\n\t\td();\n\t}\n}\n").indent_unit(), "\t");
+        assert_eq!(Buffer::new("a:\n  b:\n    c: 1\n  d: 2\n").indent_unit(), "  ");
+        assert_eq!(Buffer::new("plain\ntext\n\n").indent_unit(), "    ", "nothing indented: four spaces");
+        // A comment's one-space step loses to the code's four.
+        let code = "/*\n * note\n */\nfn a() {\n    b();\n}\nfn c() {\n    d();\n}\n";
+        assert_eq!(Buffer::new(code).indent_unit(), "    ");
+        assert_eq!(Buffer::new("a\n  b\nc\n    d\n").indent_unit(), "  ", "a tie goes to the narrower");
+    }
+
+    /// Indentation 1: what Enter carries over.
+    #[test]
+    fn indentation_is_the_lines_leading_blanks_up_to_the_cursor() {
+        let buffer = Buffer::new("    let x;\n\t\ty\nz\n");
+        assert_eq!(buffer.indentation(10), "    ");
+        assert_eq!(buffer.indentation(2), "  ", "the cursor inside them takes those before it");
+        assert_eq!(buffer.indentation(12), "\t", "a tab is kept as a tab");
+        assert_eq!(buffer.indentation(15), "");
+    }
+
+    /// Indentation 2: Tab and Shift+Tab on selected lines, as one step.
+    #[test]
+    fn selected_lines_indent_and_outdent_as_one_step_keeping_the_selection() {
+        let text = "one\n  two\n\nthree\nfour\n";
+        let mut buffer = Buffer::new(text);
+        assert!(!buffer.spans_lines());
+        // From inside `one` to the start of `four`, which is left out.
+        let four = text.find("four").unwrap();
+        buffer.select(1..four);
+        assert!(buffer.spans_lines());
+        assert!(buffer.indent("  "));
+        assert_eq!(&**buffer.text(), "  one\n    two\n\n  three\nfour\n", "the empty line stays empty");
+        let four = buffer.text().find("four").unwrap();
+        assert_eq!(buffer.selection(), Some(3..four), "the selection grows with its lines");
+        assert!(buffer.undo(), "one step");
+        assert_eq!((&**buffer.text(), buffer.selection()), (text, Some(1..text.find("four").unwrap())));
+        assert!(buffer.redo());
+        assert_eq!(&**buffer.text(), "  one\n    two\n\n  three\nfour\n");
+
+        // Outdent: a level, then past column 0 the line stays.
+        buffer.select(0..buffer.text().find("four").unwrap());
+        assert!(buffer.outdent("  "));
+        assert_eq!(&**buffer.text(), text);
+        assert!(buffer.outdent("  "));
+        assert_eq!(&**buffer.text(), "one\ntwo\n\nthree\nfour\n");
+        assert!(!buffer.outdent("  "), "every line at its start: nothing changes, no step");
+        buffer.undo();
+        assert_eq!(&**buffer.text(), text);
+
+        // A line short of a level goes to its start; a tab goes whole;
+        // without a selection, the cursor's line.
+        let mut buffer = Buffer::new(" a\n\t\tb\n");
+        buffer.select(1..5);
+        assert!(buffer.outdent("    "));
+        assert_eq!(&**buffer.text(), "a\n\tb\n");
+        buffer.set_cursor(3);
+        assert!(buffer.outdent("\t"));
+        assert_eq!((&**buffer.text(), buffer.cursor()), ("a\nb\n", 2));
+        buffer.set_cursor(2);
+        assert!(buffer.indent("\t") && &**buffer.text() == "a\n\tb\n");
+        assert_eq!(buffer.cursor(), 2, "a cursor at the line's start stays there");
     }
 }

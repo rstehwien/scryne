@@ -902,7 +902,7 @@ fn the_first_start_glyph_check_is_recorded_even_when_kept_and_help_lists_command
     let all = screen(&mut app, 160, 60).join("\n");
     assert!(all.contains("Ctrl+K Ctrl+K sends one literal Ctrl+K"), "{all}");
     // Past the Files commands, Export draft among them.
-    for _ in 0..52 {
+    for _ in 0..54 {
         press(&mut app, KeyCode::Down);
     }
     let all = screen(&mut app, 160, 60).join("\n");
@@ -3685,4 +3685,196 @@ fn a_notice_never_cuts_away_an_open_lists_row_and_a_refused_clicks_clears_with_t
     keys(&mut app, "esc");
     let (row, _) = status_at(&mut app, 150);
     assert!(row.contains("Layout: Default"), "back once the palette closes: {row}");
+}
+
+// 020 Phase 06: go to line, line numbers, the presentation row's chips,
+// and a file's language and a project's recent files kept.
+
+fn typed(app: &mut App, text: &str) {
+    for c in text.chars() {
+        press(app, KeyCode::Char(c));
+    }
+}
+
+fn picker_title(app: &App) -> Option<String> {
+    match app.overlay() {
+        Some(Overlay::Picker(picker, _)) => Some(picker.title.clone()),
+        _ => None,
+    }
+}
+
+fn caret(app: &App, path: &str) -> (usize, usize) {
+    let buffer = app.docs()[&("alpha".to_string(), path.to_string())].buffer.as_ref().unwrap();
+    buffer.position(buffer.cursor())
+}
+
+fn chip_rect(app: &App, wanted: crate::tui::goto::Chip) -> Rect {
+    hit_rect(app, |hit| matches!(hit, Hit::Chip { chip, .. } if *chip == wanted))
+}
+
+/// Go to line and language 1 to 3: `:42` and `:42:7` in the palette, Go
+/// to line…, a line past the end, Preview scrolled to the block; the
+/// position chip opens Go to line…; `line-numbers = false` drops the gutter.
+#[test]
+fn go_to_line_moves_sources_cursor_and_scrolls_preview_to_the_block() {
+    use crate::tui::docview::tests::{app as documents, opened, settle};
+    use crate::tui::goto::{Chip, GO_TO_LINE};
+    const LONG: &str = "/s/atlas/long.txt";
+    const NOTES: &str = "/s/atlas/notes.md";
+    let mut app = documents();
+    let text = (1..=100).map(|n| format!("line {n}")).collect::<Vec<_>>().join("\n") + "\n";
+    opened(&mut app, LONG, &text);
+
+    // Ctrl+P, then `:42`: `>` gives way to Go to line.
+    keys(&mut app, "ctrl+p");
+    typed(&mut app, ":42");
+    assert_eq!(picker_title(&app).as_deref(), Some(GO_TO_LINE));
+    let Some(Overlay::Picker(picker, _)) = app.overlay() else { unreachable!() };
+    assert_eq!((picker.query.as_str(), picker.labels()), (":42", vec!["Line 42"]));
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(caret(&app, LONG), (41, 0));
+    let all = crate::tui::docview::tests::draw(&mut app);
+    assert!(all.contains("42:1"), "the position chip follows: {all}");
+
+    keys(&mut app, "ctrl+p");
+    typed(&mut app, ":42:7");
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(caret(&app, LONG), (41, 6));
+
+    // Go to line… opens the palette at `:`; Backspace past it lists commands.
+    let target = app.capture();
+    app.invoke(Cmd::GoToLine, target);
+    let Some(Overlay::Picker(picker, _)) = app.overlay() else { panic!("the palette") };
+    assert_eq!(picker.query, ":");
+    assert!(picker.current().unwrap().disabled.is_some(), "nothing typed yet");
+    typed(&mut app, "x");
+    let Some(Overlay::Picker(picker, _)) = app.overlay() else { panic!("the palette") };
+    assert_eq!(picker.labels(), vec!["Not a line: x"]);
+    press(&mut app, KeyCode::Backspace);
+    press(&mut app, KeyCode::Backspace);
+    let Some(Overlay::Picker(picker, _)) = app.overlay() else { panic!("the palette") };
+    assert_eq!((picker.title.as_str(), picker.query.as_str()), (crate::tui::actions::PALETTE, ">"));
+    press(&mut app, KeyCode::Esc);
+
+    // A line past the end is the last, and it says so.
+    keys(&mut app, "ctrl+p");
+    typed(&mut app, ":500");
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(caret(&app, LONG), (100, 0));
+    assert!(app.notice().is_some_and(|notice| notice.contains("has 101 lines")), "{:?}", app.notice());
+
+    // The position chip opens Go to line….
+    crate::tui::docview::tests::draw(&mut app);
+    let chip = chip_rect(&app, Chip::Position);
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), chip.x, chip.y);
+    assert_eq!(picker_title(&app).as_deref(), Some(GO_TO_LINE));
+    typed(&mut app, "3");
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(caret(&app, LONG), (2, 0));
+
+    // Line numbers, then none.
+    let numbered = shown(&mut app);
+    assert!(numbered.contains("  3 line 3"), "{numbered}");
+    app.set_documents(crate::tui::docview::DocSettings { line_numbers: false, ..app.documents().settings().clone() });
+    let plain = shown(&mut app);
+    assert!(plain.contains("line 3") && !plain.contains("3 line 3"), "{plain}");
+
+    // Preview scrolls to the block holding the line; Diff has no lines to go to.
+    let markdown = "# Title\n\n".to_string() + &(1..=60).map(|n| format!("Para {n}")).collect::<Vec<_>>().join("\n\n");
+    opened(&mut app, NOTES, &markdown);
+    keys(&mut app, "ctrl+p");
+    typed(&mut app, ":61");
+    press(&mut app, KeyCode::Enter);
+    settle(&mut app);
+    let doc = &app.docs()[&("alpha".to_string(), NOTES.to_string())];
+    assert!(doc.scroll(crate::tui::document::Presentation::Preview) > 0);
+    let preview = shown(&mut app);
+    assert!(preview.contains("Para 30") && !preview.contains("Title"), "the line of Para 30 at the top: {preview}");
+    let target = app.capture();
+    app.present(target.tab.unwrap(), crate::tui::document::Presentation::Diff);
+    assert_eq!(
+        app.check(Cmd::GoToLine, &target),
+        Err("Go to line moves in Source and Preview; this shows Diff".into())
+    );
+}
+
+/// Go to line and language 4: the language chip and Set language… list
+/// the syntaxes with Auto detect; the choice highlights the file.
+#[test]
+fn the_language_chip_sets_a_files_language_and_auto_detect_returns_it() {
+    use crate::tui::docview::tests::{app as documents, opened, settle};
+    use crate::tui::goto::{Chip, SET_LANGUAGE};
+    const PATH: &str = "/s/atlas/build.zzz";
+    let key = ("alpha".to_string(), PATH.to_string());
+    let mut app = documents();
+    opened(&mut app, PATH, "fn main() {}\n");
+    let facts = app.document_facts(&key, crate::tui::document::Presentation::Source);
+    assert_eq!(facts[0].1, "Plain Text");
+    redraw(&mut app);
+    let chip = chip_rect(&app, Chip::Language);
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), chip.x, chip.y);
+    assert_eq!(picker_title(&app).as_deref(), Some(SET_LANGUAGE));
+    let Some(Overlay::Picker(picker, _)) = app.overlay() else { unreachable!() };
+    let labels = picker.labels();
+    assert_eq!(labels[0], "Auto detect");
+    assert!(labels.contains(&"Rust") && labels.contains(&"Python"), "{labels:?}");
+    assert!(picker.current().unwrap().detail.ends_with("current"), "Auto detect is in use");
+    let rust = labels.iter().position(|label| *label == "Rust").unwrap();
+    if let Some(Overlay::Picker(picker, _)) = app.overlay_mut() {
+        picker.select(rust);
+    }
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(app.documents().language(&key), Some("Rust"));
+    settle(&mut app);
+    assert_eq!(app.document_facts(&key, crate::tui::document::Presentation::Source)[0].1, "Rust");
+    assert_eq!(app.hint(&key), "Rust", "Source and Diff highlight it as Rust");
+
+    // Set language… again: Rust is current; Auto detect returns to the name.
+    let target = app.capture();
+    app.invoke(Cmd::SetLanguage, target);
+    let Some(Overlay::Picker(picker, _)) = app.overlay() else { panic!("the picker") };
+    assert_eq!(picker.current().map(|choice| choice.label.as_str()), Some("Rust"));
+    if let Some(Overlay::Picker(picker, _)) = app.overlay_mut() {
+        picker.select(0);
+    }
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(app.documents().language(&key), None);
+    assert_eq!(app.document_facts(&key, crate::tui::document::Presentation::Source)[0].1, "Plain Text");
+}
+
+/// Spec acceptance 1: a file's language set and files opened, the client
+/// state saved and loaded into a new App, both kept.
+#[test]
+fn a_files_language_and_the_recent_files_are_kept_across_a_restart() {
+    use crate::tui::docview::tests::{app as documents, open, opened};
+    let mut app = documents();
+    app.nav.activate("alpha", &id("p1"));
+    opened(&mut app, "/s/atlas/a.txt", "alpha\n");
+    let a = ("alpha".to_string(), "/s/atlas/a.txt".to_string());
+    app.choose_language(a.clone(), Some("Rust".into()));
+    open(&mut app, "/s/atlas/docs/b.txt", "p1");
+    open(&mut app, "/s/atlas/c.txt", "p1");
+    open(&mut app, "/s/notes/elsewhere.txt", "p2");
+
+    let text = crate::tui::persist::to_text(&app.state()).unwrap();
+    let state: crate::tui::persist::State = toml::from_str(&text).unwrap();
+    let mut again = documents();
+    again.configure(Layouts::built_in(), Some(state));
+    assert_eq!(again.documents().language(&a), Some("Rust"));
+    assert_eq!(
+        again.documents().recent_files("alpha", "p1"),
+        ["/s/atlas/c.txt", "/s/atlas/docs/b.txt", "/s/atlas/a.txt"]
+    );
+
+    // Find file with nothing typed lists them first, newest first.
+    again.nav.activate("alpha", &id("p1"));
+    let target = again.capture();
+    again.invoke(Cmd::FindFile, target);
+    let Some(Overlay::Picker(picker, _)) = again.overlay() else { panic!("Find file") };
+    assert_eq!(picker.labels()[..3], ["c.txt", "docs/b.txt", "a.txt"], "{:?}", picker.labels());
+    assert!(!picker.labels().contains(&"elsewhere.txt"), "another project's files are its own");
+    assert_eq!(picker.current().unwrap().detail, "file · recent");
+    // `:` first in Find file goes to a line.
+    typed(&mut again, ":5");
+    assert_eq!(picker_title(&again).as_deref(), Some(crate::tui::goto::GO_TO_LINE));
 }

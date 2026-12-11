@@ -61,7 +61,7 @@ fn root_path(root: &Row) -> Option<String> {
 }
 
 /// The components of `path` under `root`, if it is inside it.
-fn under(root: &Row, path: &str) -> Option<Vec<String>> {
+pub(super) fn under(root: &Row, path: &str) -> Option<Vec<String>> {
     let base = root_path(root)?;
     let sensitive = root.value.get("caseSensitive").and_then(Value::as_bool).unwrap_or(true);
     let head = path.get(..base.len())?;

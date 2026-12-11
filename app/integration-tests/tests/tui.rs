@@ -548,7 +548,13 @@ fn a_rewritten_file_refreshes_its_document_without_taking_focus() {
         min_interval: Duration::from_millis(500),
         max_wait: Duration::from_secs(2),
     };
-    app.set_documents(DocSettings { temporary_tabs: true, graphics: true, truecolor: true, timings });
+    app.set_documents(DocSettings {
+        temporary_tabs: true,
+        graphics: true,
+        truecolor: true,
+        timings,
+        line_numbers: true,
+    });
     let path = readme.to_str().unwrap().trim_start_matches(r"\\?\").to_string();
     let key = ("alpha".to_string(), path.clone());
     let runtime = tokio::runtime::Runtime::new().unwrap();

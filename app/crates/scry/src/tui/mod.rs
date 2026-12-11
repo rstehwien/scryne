@@ -24,16 +24,17 @@
 //! | [`layout`] | Named TOML layouts: validation, geometry, compact collapse, resizing, routing; Join, Maximize, closed areas per project | 02, 019/01 |
 //! | [`panels`] | Tabs of one view each, remembered placement, Focus-mode visibility | 02 |
 //! | [`commands`] | The command registry: IDs, labels, keys, bindings, targets; the Layout menu; context menus by target kind and their More… | 02, 019/02, 019/03, 019/06 |
-//! | [`actions`] | Target capture and revalidation, breadcrumbs (an open file under its project), command handlers, pickers; context kinds, the Layout menu, More…, Go to tab | 02, 019/02, 019/03, 019/06, 019/07, 019/10 |
+//! | [`actions`] | Target capture and revalidation, breadcrumbs (an open file under its project), command handlers, pickers; context kinds, the Layout menu, More…, Go to tab; Find file's recent files first | 02, 019/02, 019/03, 019/06, 019/07, 019/10, 020/06 |
 //! | [`palette`], [`menus`] | Fuzzy pickers; the Ctrl+K menu and context menus: label-and-key rows, separators, More… | 02, 019/04, 019/06 |
-//! | [`persist`] | Client state in `tui-state.toml`, with removed workspaces, expansion, filters, Show hidden files and closed areas per project | 02, 018/04, 018/05, 018/06, 019/01 |
+//! | [`persist`] | Client state in `tui-state.toml`, with removed workspaces, expansion, filters, Show hidden files and closed areas per project; files' languages and each project's recent files | 02, 018/04, 018/05, 018/06, 019/01, 020/06 |
 //! | [`terminal`], [`attachments`] | Terminal panels from screen rows; a worker's attachments, input and control | 03 |
 //! | [`host`], [`places`] | The opener and clipboard boundary; files and folders, relative paths, profiles, where an agent or shell runs | 03, 019/07 |
 //! | [`document`], [`docview`] | Documents: identity, refresh timing, source mapping; opening, Temporary tabs, views | 04 |
 //! | [`markdown`], [`highlight`], [`render`], [`pixels`] | Markdown with source ranges; highlighting; bounded render jobs; pixel sizes | 04 |
 //! | [`fetch`] | A worker's file reads, watches and Git diffs | 04 |
-//! | [`buffer`], [`editing`] | The shared edit buffer and undo; Source and Preview edits, comments, Review, close guards, closing several tabs | 05, 019/03 |
+//! | [`buffer`], [`editing`] | The shared edit buffer and undo; Source and Preview edits, comments, Review, close guards, closing several tabs; indentation | 05, 019/03, 020/06 |
 //! | [`find`] | A document view's find bar: the query, case and regular expressions, matches in the text shown, Replace and Replace all | 020/05 |
+//! | [`goto`] | Go to line, the palette's `:` mode, and Set language, kept per file; the presentation row's position and language chip | 020/06 |
 //! | [`save`] | A worker's light saves, the pending-operation store, lookups after reconnecting | 05 |
 //! | [`scripted`] | Labeled scripted dialogs for what the prototype does not do; never any effect | 05 |
 //! | [`browse`] | Folder listings for the navigator's Files, Git status and the more-entries row; the Changed and name filters; Find file's name matches | 07, 018/05, 018/06 |
@@ -77,6 +78,7 @@ pub mod entries;
 pub mod fetch;
 pub mod find;
 pub mod glyphs;
+pub mod goto;
 pub mod highlight;
 pub mod host;
 pub mod icons;
@@ -352,6 +354,7 @@ pub async fn run(context: &Context, options: Options) -> run::Result<()> {
         graphics: documents.inline_graphics,
         truecolor,
         timings: documents.timings(),
+        line_numbers: documents.line_numbers,
     });
     if !notices.is_empty() {
         app.notify(notices.join("; "));

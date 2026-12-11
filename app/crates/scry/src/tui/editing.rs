@@ -116,7 +116,7 @@ pub struct Ask {
     pub choices: Vec<(char, String, Answer)>,
 }
 
-fn key_resource(key: &DocKey) -> Resource {
+pub(super) fn key_resource(key: &DocKey) -> Resource {
     Resource::File { workspace: key.0.clone(), path: key.1.clone() }
 }
 
@@ -392,17 +392,33 @@ impl App {
                     true
                 });
             }
+            // The new line starts with the current one's indentation.
             KeyCode::Enter => {
                 self.change(key, |buffer| {
-                    let newline = buffer.newline();
-                    buffer.insert(newline);
+                    let from = buffer.selection().map_or(buffer.cursor(), |range| range.start);
+                    let line = format!("{}{}", buffer.newline(), buffer.indentation(from));
+                    buffer.insert(&line);
                     true
                 });
             }
+            // Selected lines indent by a level in the file's own style;
+            // otherwise a tab goes in.
             KeyCode::Tab => {
                 self.change(key, |buffer| {
+                    if buffer.spans_lines() {
+                        buffer.seal();
+                        let unit = buffer.indent_unit();
+                        return buffer.indent(&unit);
+                    }
                     buffer.insert("\t");
                     true
+                });
+            }
+            KeyCode::BackTab => {
+                self.change(key, |buffer| {
+                    buffer.seal();
+                    let unit = buffer.indent_unit();
+                    buffer.outdent(&unit)
                 });
             }
             KeyCode::Backspace => {
@@ -1383,6 +1399,7 @@ impl App {
                 buffer.selection().ok_or("select text first")?;
             }
             Cmd::FindInDocument => self.findable(key)?,
+            Cmd::GoToLine | Cmd::SetLanguage => self.check_goto(cmd, key)?,
             Cmd::ReplaceInDocument => self.replaceable(key)?,
             // A paste while typing goes to the find bar lands there.
             Cmd::Paste if doc.find.as_ref().is_some_and(|find| find.active) => {}

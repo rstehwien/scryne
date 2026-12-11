@@ -118,6 +118,8 @@ pub enum Cmd {
     ShowPreview,
     FindInDocument,
     ReplaceInDocument,
+    GoToLine,
+    SetLanguage,
     ToggleFocusMode,
     ActivateProject,
     NewProject,
@@ -273,7 +275,7 @@ const RETIRED: [(&str, &str); 1] = [("view.close-tab", "view.close")];
 const SCRATCH: &str = "scratches are not in this prototype; Ctrl+K ? s walks through them as a scripted scenario";
 
 impl Cmd {
-    pub const ALL: [Self; 101] = [
+    pub const ALL: [Self; 103] = [
         Self::FindFile,
         Self::ShowAllFiles,
         Self::ShowHiddenFiles,
@@ -312,6 +314,8 @@ impl Cmd {
         Self::ShowPreview,
         Self::FindInDocument,
         Self::ReplaceInDocument,
+        Self::GoToLine,
+        Self::SetLanguage,
         Self::ToggleFocusMode,
         Self::ActivateProject,
         Self::NewProject,
@@ -748,6 +752,28 @@ impl Cmd {
                     'r',
                     Needs::Document,
                     "The find bar with a replacement: Replace, or Replace all as one undo step; Source only",
+                )
+            },
+            Self::GoToLine => Meta {
+                aliases: "goto jump line number column position",
+                ..m(
+                    "search.go-to-line",
+                    "Go to line…",
+                    Search,
+                    'l',
+                    Needs::Document,
+                    "The palette at :, then a line, or line:column; also its position on the presentation row",
+                )
+            },
+            Self::SetLanguage => Meta {
+                aliases: "syntax highlighting language mode file type",
+                ..m(
+                    "edit.set-language",
+                    "Set language…",
+                    Edit,
+                    'l',
+                    Needs::Document,
+                    "Highlight this file as a syntax Scry knows, kept for it; Auto detect goes by its name",
                 )
             },
             Self::ToggleFocusMode => Meta {

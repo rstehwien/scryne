@@ -136,6 +136,12 @@ pub enum Hit {
         row: usize,
         source: Option<(u16, usize)>,
     },
+    /// The language chip or the position on a document's presentation row.
+    Chip {
+        group: String,
+        tab: u64,
+        chip: crate::tui::goto::Chip,
+    },
     /// A control of a document view's find bar.
     Find {
         tab: u64,
@@ -167,6 +173,7 @@ impl Hit {
                 | Self::AttentionRow { .. }
                 | Self::Divider(_)
                 | Self::Presentation { .. }
+                | Self::Chip { .. }
                 | Self::Commands
                 | Self::Palette
                 | Self::Layout
@@ -268,6 +275,21 @@ impl Hit {
                 })
                 .into(),
             ),
+            Self::Chip { tab, chip, .. } => {
+                let Some(Resource::File { workspace, path }) = app.panels().tab(*tab).map(|found| found.view.clone())
+                else {
+                    return None;
+                };
+                let target = Target { item: Item::File { workspace, path }, tab: Some(*tab), group: None };
+                let cmd = chip.command();
+                Some(match app.check(cmd, &target) {
+                    Err(reason) => format!("{}: {reason}", cmd.meta().label),
+                    Ok(()) if *chip == crate::tui::goto::Chip::Language => {
+                        "Click: Set language…, to highlight it as another syntax".into()
+                    }
+                    Ok(()) => "Click: Go to line…".into(),
+                })
+            }
             Self::Presentation { tab, presentation, .. } => Some(match app.switch_unavailable(*tab, *presentation) {
                 Some(reason) => format!("{}: {reason}", presentation.label()),
                 None => format!("Click: show {}", presentation.label()),
@@ -897,6 +919,16 @@ impl App {
                 }
             }
             Some(Hit::Find { tab, part }) => return self.find_click(tab, part),
+            Some(Hit::Chip { group, tab, chip }) => {
+                self.set_focus(Point { group: group.clone(), tab: Some(tab) });
+                let item = match self.panels.tab(tab).map(|found| &found.view) {
+                    Some(Resource::File { workspace, path }) => {
+                        Item::File { workspace: workspace.clone(), path: path.clone() }
+                    }
+                    _ => return Vec::new(),
+                };
+                return self.invoke(chip.command(), Target { item, tab: Some(tab), group: Some(group) });
+            }
             Some(Hit::AttentionRow { group, index }) => {
                 self.focus_group(&group);
                 let items = attention::items(&self.workspaces);
@@ -957,7 +989,12 @@ impl App {
                 let group = self.panels.tab(tab).map(|found| found.group.clone()).unwrap_or_default();
                 (self.tab_target(tab, group), None)
             }
-            Some(Hit::Tab { group, tab } | Hit::TabClose { group, tab } | Hit::Presentation { tab, group, .. }) => {
+            Some(
+                Hit::Tab { group, tab }
+                | Hit::TabClose { group, tab }
+                | Hit::Presentation { tab, group, .. }
+                | Hit::Chip { tab, group, .. },
+            ) => {
                 self.set_focus(Point { group: group.clone(), tab: Some(tab) });
                 (self.tab_target(tab, group), Some(crate::tui::commands::Kind::Tab))
             }
@@ -1020,7 +1057,9 @@ impl App {
                 let items = attention::items(&self.workspaces);
                 self.panel.step(&items, delta.signum());
             }
-            hit @ Some(Hit::View { .. } | Hit::Content { .. } | Hit::Doc { .. } | Hit::Presentation { .. }) => {
+            hit @ Some(
+                Hit::View { .. } | Hit::Content { .. } | Hit::Doc { .. } | Hit::Presentation { .. } | Hit::Chip { .. },
+            ) => {
                 if let Some(key) = self.document_at(hit.clone()) {
                     self.scroll_document(&key, delta);
                 } else if let Some((key, rect)) = self.terminal_at(hit)

@@ -170,6 +170,19 @@ pub enum Pick {
         session: Id,
         project: Id,
     },
+    /// Go to a line, and a column, of a document, counted from 1.
+    GoToLine {
+        workspace: String,
+        path: String,
+        line: usize,
+        column: Option<usize>,
+    },
+    /// Highlight a file as a syntax, or by its name with none.
+    Language {
+        workspace: String,
+        path: String,
+        syntax: Option<String>,
+    },
 }
 
 /// A session to start: where, with which profile, and how it opens.

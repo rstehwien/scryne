@@ -768,6 +768,8 @@ impl App {
             | Cmd::ExportDraft
             | Cmd::FindInDocument
             | Cmd::ReplaceInDocument => return self.run_editing(cmd, &target),
+            Cmd::GoToLine => self.open_go_to_line(target, ":"),
+            Cmd::SetLanguage => self.open_languages(target),
             Cmd::Scripted => {
                 let choices = super::scripted::Scenario::ALL
                     .into_iter()
@@ -975,6 +977,8 @@ impl App {
             Pick::MoveSession { workspace, session, project } => {
                 return self.move_session(&workspace, &session, &project);
             }
+            Pick::GoToLine { workspace, path, line, column } => self.go_to_line(&(workspace, path), line, column),
+            Pick::Language { workspace, path, syntax } => self.choose_language((workspace, path), syntax),
             Pick::Workspace(workspace) => {
                 self.nav_mut().select(Key::Workspace(workspace));
                 self.reveal(&Resource::Projects);
@@ -1036,6 +1040,29 @@ impl App {
         let (query, target) = (picker.query.clone(), target.clone());
         let palette = picker.title == PALETTE && picker.prefix == Some('>');
         let finder = picker.title == super::browse::FIND_FILE && self.finder().is_some();
+        let go_to = picker.title == super::goto::GO_TO_LINE;
+        // `:` after `>`, or first in Find file, goes to a line; Backspace
+        // past it lists commands again.
+        if palette && let Some(line) = query.strip_prefix('>').filter(|rest| rest.starts_with(':')) {
+            self.open_go_to_line(target, line);
+            return;
+        }
+        if finder && query.starts_with(':') {
+            self.close_finder();
+            self.open_go_to_line(target, &query);
+            return;
+        }
+        if go_to {
+            if query.starts_with(':') {
+                self.refresh_go_to_line();
+            } else {
+                self.open_palette(target, None);
+                if let Some(Overlay::Picker(picker, _)) = self.overlay_mut() {
+                    picker.set_query(&format!(">{query}"));
+                }
+            }
+            return;
+        }
         if palette && !query.starts_with('>') {
             if self.nav().active.is_none() {
                 self.notify("Activate a project first: Find file searches the active project");
@@ -1231,18 +1258,81 @@ impl App {
         files
     }
 
-    /// The file finder: the active project's changed files and roots, and
-    /// as you type every file under its roots whose name matches, from the
-    /// daemon's name index. It never searches other projects or workspaces.
+    /// The files the active project opened lately and are not among its
+    /// changes, newest first, each with how recent it is (0 the newest):
+    /// label, detail, item.
+    fn recent_of_active(&self, changed: &[String]) -> Vec<(String, String, Item, usize)> {
+        let Some((name, project)) = self.nav().active.clone() else { return Vec::new() };
+        let Some(workspace) = self.workspace(&name) else { return Vec::new() };
+        let roots = workspace.roots_of(&project);
+        let several = roots.len() > 1;
+        let mut files = Vec::new();
+        for (index, path) in self.documents().recent_files(&name, project.as_str()).iter().enumerate() {
+            if changed.contains(path) {
+                continue;
+            }
+            let Some((root, segments)) = roots.iter().find_map(|root| Some((*root, super::places::under(root, path)?)))
+            else {
+                continue;
+            };
+            if segments.is_empty() {
+                continue;
+            }
+            let detail = if several {
+                let base = field(root, "displayPath").unwrap_or_default();
+                format!("file in {} · recent", base.rsplit(['/', '\\']).next().unwrap_or(base))
+            } else {
+                "file · recent".into()
+            };
+            let item = Item::Entry {
+                workspace: name.clone(),
+                project: project.clone(),
+                root: root.id.clone(),
+                segments: segments.clone(),
+                folder: false,
+            };
+            files.push((segments.join("/"), detail, item, index));
+        }
+        files
+    }
+
+    /// The file finder: the active project's recently opened files, its
+    /// changed files and roots, and as you type every file under its roots
+    /// whose name matches, from the daemon's name index. With nothing
+    /// typed, the files it opened most recently come first. It never
+    /// searches other projects or workspaces.
     fn file_finder(&mut self, target: Target) {
         let Some((workspace, project)) = self.nav().active.clone() else {
             self.notify("Activate a project first: the file finder searches the active project");
             return;
         };
-        let choices: Vec<Choice<Pick>> = self
-            .files_of_active()
-            .into_iter()
-            .map(|(label, detail, item)| {
+        let recent = self.documents().recent_files(&workspace, project.as_str()).to_vec();
+        // How recent a file is ranks it: the newest highest.
+        let bonus = |index: usize| u16::try_from(super::docview::RECENT_FILES.saturating_sub(index)).unwrap_or(0);
+        let fixed = self.files_of_active();
+        let changed: Vec<String> = fixed
+            .iter()
+            .filter_map(|(_, _, item)| match item {
+                Item::Change { workspace, repository, path, .. } => Some(self.change_path(workspace, repository, path)),
+                _ => None,
+            })
+            .collect();
+        let lately = self.recent_of_active(&changed);
+        let files = lately.into_iter().map(|(label, detail, item, index)| (label, detail, item, Some(index))).chain(
+            fixed.into_iter().map(|(label, detail, item)| {
+                // A changed file opened lately ranks as recent.
+                let index = match &item {
+                    Item::Change { workspace, repository, path, .. } => {
+                        let full = self.change_path(workspace, repository, path);
+                        recent.iter().position(|known| *known == full)
+                    }
+                    _ => None,
+                };
+                (label, detail, item, index)
+            }),
+        );
+        let choices: Vec<Choice<Pick>> = files
+            .map(|(label, detail, item, index)| {
                 let (icon, pick) = if matches!(item, Item::Root { .. }) {
                     (self.glyphs().get(Glyph::Folder), Pick::Context(item))
                 } else {
@@ -1252,6 +1342,7 @@ impl App {
                 choice.icon = icon.to_string();
                 choice.detail = detail;
                 choice.path = true;
+                choice.bonus = index.map_or(0, bonus);
                 choice
             })
             .collect();

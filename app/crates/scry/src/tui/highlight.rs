@@ -45,14 +45,29 @@ fn syntaxes() -> &'static SyntaxSet {
     SYNTAXES.get_or_init(two_face::syntax::extra_newlines)
 }
 
-/// The syntax for a language token or file extension, such as `rust`,
-/// `rs` or `toml`.
+/// What the language chip says of text no syntax matches.
+pub const PLAIN: &str = "Plain Text";
+
+/// The syntax for a syntax's name, as Set language… keeps it, or a
+/// language token or file extension, such as `Rust`, `rust`, `rs` or `toml`.
 pub fn syntax_for(hint: &str) -> Option<&'static SyntaxReference> {
     if hint.is_empty() {
         return None;
     }
     let set = syntaxes();
-    set.find_syntax_by_token(hint).or_else(|| set.find_syntax_by_extension(&hint.to_ascii_lowercase()))
+    set.find_syntax_by_name(hint)
+        .or_else(|| set.find_syntax_by_token(hint))
+        .or_else(|| set.find_syntax_by_extension(&hint.to_ascii_lowercase()))
+}
+
+/// The names of the syntaxes Scry knows, as Set language… lists them:
+/// by name, ignoring case, those only other grammars use left out.
+pub fn names() -> Vec<&'static str> {
+    let mut names: Vec<&'static str> =
+        syntaxes().syntaxes().iter().filter(|syntax| !syntax.hidden).map(|syntax| syntax.name.as_str()).collect();
+    names.sort_by_cached_key(|name| name.to_lowercase());
+    names.dedup();
+    names
 }
 
 fn plain(line: &str) -> Line<'static> {
@@ -163,6 +178,18 @@ mod tests {
         let plain = super::lines("just text\n", "no-such-language", &Styles::terminal(true), &Stop::never());
         assert_eq!(plain[0].spans.len(), 1);
         assert!(plain[0].spans[0].style.fg.is_none());
+    }
+
+    /// Go to line and language 4: the syntaxes Set language… lists, each
+    /// found again by the name it keeps.
+    #[test]
+    fn every_listed_syntax_is_found_by_its_name() {
+        let names = names();
+        assert!(names.contains(&"Rust") && names.contains(&"TOML") && names.contains(&PLAIN), "{names:?}");
+        assert!(names.windows(2).all(|pair| pair[0].to_lowercase() <= pair[1].to_lowercase()), "by name");
+        for name in names {
+            assert_eq!(syntax_for(name).map(|syntax| syntax.name.as_str()), Some(name));
+        }
     }
 
     #[test]

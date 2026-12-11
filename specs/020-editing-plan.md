@@ -626,18 +626,18 @@ none (questions 04 concerns Phases 02, 04, 07 and 09).
 Goal: Enter keeps indentation, selected lines indent, the palette goes to a line, line numbers can be turned off, and a file's language and a project's recent files are kept in client state.
 
 ### Tasks
-- [ ] Enter keeps the line's leading whitespace; with lines selected, Tab
+- [x] Enter keeps the line's leading whitespace; with lines selected, Tab
       and Shift+Tab indent and outdent by one level in the file's style
       (tabs, else the width its lines use, else four spaces), as one step.
-- [ ] Palette: `:42` and `:42:7` move Source's cursor, or scroll Preview to
+- [x] Palette: `:42` and `:42:7` move Source's cursor, or scroll Preview to
       the block holding the line; Go to line… opens the palette at `:`.
-- [ ] `config.rs` `[documents] line-numbers` (default true); `draw_source`
+- [x] `config.rs` `[documents] line-numbers` (default true); `draw_source`
       drops the gutter when false.
-- [ ] Clicking the presentation row's cursor position opens Go to line…;
+- [x] Clicking the presentation row's cursor position opens Go to line…;
       clicking the language chip, or Set language…, lists `highlight.rs`'s
       syntaxes and Auto detect; the choice highlights that file and is kept
       per workspace and path in `persist.rs`.
-- [ ] Recent files per project in `persist.rs`, newest first, capped;
+- [x] Recent files per project in `persist.rs`, newest first, capped;
       Find file with an empty query lists them first.
 
 ### Acceptance criteria
@@ -656,6 +656,94 @@ Goal: Enter keeps indentation, selected lines indent, the palette goes to a line
 
 ### Notes
 - Old `tui-state.toml` files load with the new fields empty.
+
+### Evidence
+
+Implemented 2026-12-10 (implement-spec, Phase 06 subagent). Drafts used:
+none (questions 04 concerns Phases 02, 04, 07 and 09).
+
+- Modules added: `tui/goto.rs` (`parse` of `line` and `line:column`;
+  `Chip` (the language chip, the position) and the command each runs; on
+  `App`: `hint` (a file's chosen language, else its extension or name),
+  `check_goto`, `open_go_to_line`, `refresh_go_to_line` (one choice for
+  what is typed, disabled with the reason), `go_to_line`,
+  `open_languages`, `choose_language`).
+- Modules changed: `tui/buffer.rs` (`indent_unit`, `indentation`,
+  `spans_lines`, `indent`, `outdent`, `reshape`: line-start changes as one
+  step, cursor and anchor moved with their text); `tui/editing.rs` (Enter
+  carries the line's indentation; Tab indents lines when the selection
+  runs over a line break, else types a tab; Shift+Tab outdents;
+  `check_editing` asks `check_goto`; `key_resource` shared);
+  `tui/config.rs` (`[documents] line-numbers`, default true);
+  `tui/docview.rs` (`DocSettings::line_numbers`; `draw_source` drops the
+  gutter when off; `Documents` keeps languages and each project's recent
+  files, `RECENT_FILES` = 20; `open_document` records a file opened in its
+  project; Source and Diff highlight with the chosen language, which is in
+  their stamps; `document_facts` names the chips, `draw_facts` records
+  `Hit::Chip` with a hover style); `tui/highlight.rs` (`PLAIN`, `names`,
+  `syntax_for` tries an exact syntax name first); `tui/persist.rs`
+  (`languages`, `recent_files`, absent in older state);
+  `tui/app/focus.rs` (saved and restored); `tui/commands.rs`
+  (`Cmd::GoToLine`, `search.go-to-line`, Ctrl+K s l; `Cmd::SetLanguage`,
+  `edit.set-language`, Ctrl+K e l); `tui/actions.rs` (both run; `:` after
+  `>` or first in Find file opens Go to line, Backspace past its `:`
+  lists commands; `Pick::GoToLine` and `Pick::Language`; Find file lists
+  the project's recent files first, `recent_of_active`);
+  `tui/app/keys.rs` (the two picks); `tui/app/mouse.rs` (`Hit::Chip`:
+  click, hover tip, wheel and right-click as the header);
+  `tui/places.rs` (`under` shared); `tui/mod.rs` (module table, the
+  setting).
+- Tests added: `buffer::tests::a_level_of_indentation_follows_the_texts_style`,
+  `indentation_is_the_lines_leading_blanks_up_to_the_cursor`,
+  `selected_lines_indent_and_outdent_as_one_step_keeping_the_selection`;
+  `editing::tests::enter_keeps_indentation_and_tab_indents_selected_lines_in_the_files_style`
+  (tab, two-space and unindented files; outdent past column 0; one undo
+  step each); `goto::tests::a_line_and_a_column_are_counted_from_one`;
+  `highlight::tests::every_listed_syntax_is_found_by_its_name`;
+  `app::tests::go_to_line_moves_sources_cursor_and_scrolls_preview_to_the_block`
+  (`:42`, `:42:7`, Go to line…, past the end, the position chip, line
+  numbers on and off, Preview scrolled to the block, refused in Diff),
+  `the_language_chip_sets_a_files_language_and_auto_detect_returns_it`,
+  `a_files_language_and_the_recent_files_are_kept_across_a_restart`
+  (spec acceptance 1; Find file's `:` too). `config::tests::defaults_parse_and_refusals`
+  and `persist::tests::state_round_trips_through_a_file` cover the new
+  setting and fields.
+- Existing tests changed: `app::tests::the_first_start_glyph_check_is_recorded_even_when_kept_and_help_lists_commands`
+  (Keyboard shortcuts has two more rows, Go to line… and Set language…, so
+  54 Downs, not 52); `integration-tests/tests/tui.rs`'s `DocSettings`
+  literal gains `line_numbers: true` (a new field; no expected text
+  changed).
+- Test count: 1030 before, 1039 after (`cargo test --workspace`, all pass).
+- Checks: `cargo fmt --check` pass; `cargo clippy --workspace
+  --all-targets -D warnings` pass; `cargo test --workspace` pass; wasm32
+  builds of `scryne-protocol` and `scryne-client` pass; Windows clippy and
+  Windows build pass; `cargo audit` pass (allowed warnings only);
+  `cargo deny check licenses` pass.
+- Deviations: "lines selected" is a selection running over a line break;
+  within one line Tab replaces it with a tab, as typing does, and with no
+  selection Tab types a tab. Shift+Tab with no selection outdents the
+  cursor's line. Empty lines are not indented. The file's style: a tab
+  when more lines start with one than with spaces, else the most frequent
+  step in leading spaces (the narrower on a tie), else four spaces, read
+  from the first 1000 lines; a level out removes a leading tab or up to
+  that many spaces (four in a tab file). Enter with the cursor inside the
+  indentation carries only what is before it. `:` typed after the
+  palette's `>`, or first in Find file, opens Go to line; Backspace past
+  its `:` returns to the command palette. Go to line is refused in Diff
+  and on an image; a line past the end goes to the last and says so; in
+  Preview the column is ignored and Preview's cursor goes to the line's
+  block. No direct key for either command (Ctrl+K s l, Ctrl+K e l). The
+  language is kept as the syntax's name and highlights Source and Diff;
+  Preview's code blocks keep their fence's language. Recent files: a file
+  opened from a project (its tab's home) goes first in that project's
+  list, at most 20; Find file shows them as `file · recent` before its
+  changed files, a changed file opened lately ranking as recent in its
+  change row, and they rank a little higher when a query is typed too.
+  With line numbers off, the cursor's line keeps `line.current`. Review
+  captures of line numbers on and off are Phase 10's `32-find`, as
+  planned.
+- Developer observations added to Phase 13: none (Shift+Tab is a key
+  every emulator reports alike).
 
 ## Phase 07 - Find in files and Reveal in Files
 

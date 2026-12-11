@@ -1,8 +1,9 @@
 //! Client state: `tui-state.toml` in the client state directory. It holds
 //! the active layout as the user adjusted it, closed areas per project,
 //! remembered placement, the open tabs (explicitly closed ones are simply
-//! absent), focus, navigator disclosure, recent commands and the workspaces
-//! removed from the navigator. The daemon never sees it; two clients keep their own.
+//! absent), focus, navigator disclosure, recent commands, the workspaces
+//! removed from the navigator, the languages chosen for files and each
+//! project's recently opened files. The daemon never sees it; two clients keep their own.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -85,6 +86,14 @@ pub struct State {
     /// their profiles and tokens stay, and no worker connects them.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub hidden_workspaces: Vec<String>,
+    /// Languages chosen with Set language…: workspace connection name,
+    /// path on its host and the syntax's name.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub languages: Vec<(String, String, String)>,
+    /// The files each project opened, newest first: workspace connection
+    /// name, project ID and paths on its host.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub recent_files: Vec<(String, String, Vec<String>)>,
 }
 
 pub fn path(state: &Path) -> PathBuf {
@@ -181,6 +190,8 @@ mod tests {
             },
             recent: vec!["view.split-right".into()],
             hidden_workspaces: vec!["gamma".into()],
+            languages: vec![("alpha".into(), "/s/notes.txt".into(), "Rust".into())],
+            recent_files: vec![("alpha".into(), "p1".into(), vec!["/s/b.md".into(), "/s/a.md".into()])],
         };
         let dir = std::env::temp_dir().join(format!("scry-tui-persist-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -194,6 +205,7 @@ mod tests {
         let loaded = load(&file).unwrap().unwrap();
         assert_eq!(loaded.navigator.collapsed_sections.len(), 1);
         assert!(!to_text(&loaded).unwrap().contains("collapsed_sections"));
+        assert!(loaded.languages.is_empty() && loaded.recent_files.is_empty(), "older state has neither");
         std::fs::write(&file, "version = 1\nsurprise = true\n").unwrap();
         assert!(load(&file).is_err());
         std::fs::remove_dir_all(&dir).unwrap();

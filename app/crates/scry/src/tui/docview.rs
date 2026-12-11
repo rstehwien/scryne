@@ -30,6 +30,7 @@ use super::document::{
 use super::editing::name_of;
 use super::fetch::{DiffText, Fetched, FileCommand, FileNews};
 use super::glyphs::{Glyph, GlyphSet};
+use super::goto::Chip;
 use super::layout::Role;
 use super::link::Command;
 use super::markdown::{Embed, Piece};
@@ -59,11 +60,13 @@ pub struct DocSettings {
     /// the wrong colours, so images show their text as with graphics off.
     pub truecolor: bool,
     pub timings: Timings,
+    /// Source draws line numbers in a gutter.
+    pub line_numbers: bool,
 }
 
 impl Default for DocSettings {
     fn default() -> Self {
-        Self { temporary_tabs: true, graphics: true, truecolor: true, timings: Timings::default() }
+        Self { temporary_tabs: true, graphics: true, truecolor: true, timings: Timings::default(), line_numbers: true }
     }
 }
 
@@ -108,7 +111,16 @@ pub struct Documents {
     /// The document Paste ran on, which the clipboard's text goes to once
     /// the host has read it.
     pasting: Option<DocKey>,
+    /// Languages chosen with Set language…, by workspace and path: the
+    /// syntax's name. Kept in client state.
+    languages: BTreeMap<DocKey, String>,
+    /// The files each project opened, newest first, at most
+    /// [`RECENT_FILES`], by workspace and project ID. Kept in client state.
+    recent: BTreeMap<(String, String), Vec<String>>,
 }
+
+/// How many files a project's recent list keeps.
+pub const RECENT_FILES: usize = 20;
 
 impl Documents {
     pub(super) fn all(&self) -> &BTreeMap<DocKey, Document> {
@@ -151,6 +163,55 @@ impl Documents {
     /// The document waiting for the clipboard's text, now no longer waiting.
     pub(super) fn take_pasting(&mut self) -> Option<DocKey> {
         self.pasting.take()
+    }
+
+    /// The language chosen for a file, if any.
+    pub(super) fn language(&self, key: &DocKey) -> Option<&str> {
+        self.languages.get(key).map(String::as_str)
+    }
+
+    /// Chooses a file's language, or with none, detection by its name.
+    pub(super) fn set_language(&mut self, key: DocKey, syntax: Option<String>) {
+        match syntax {
+            Some(syntax) => self.languages.insert(key, syntax),
+            None => self.languages.remove(&key),
+        };
+    }
+
+    /// Every file's chosen language.
+    pub(super) fn languages(&self) -> &BTreeMap<DocKey, String> {
+        &self.languages
+    }
+
+    /// A project opened a file: it goes to the front of its recent list.
+    pub(super) fn opened(&mut self, project: (String, String), path: &str) {
+        let recent = self.recent.entry(project).or_default();
+        recent.retain(|known| known != path);
+        recent.insert(0, path.to_string());
+        recent.truncate(RECENT_FILES);
+    }
+
+    /// The files a project opened, newest first.
+    pub(super) fn recent_files(&self, workspace: &str, project: &str) -> &[String] {
+        self.recent.get(&(workspace.to_string(), project.to_string())).map_or(&[], Vec::as_slice)
+    }
+
+    /// Every project's recent files.
+    pub(super) fn all_recent(&self) -> &BTreeMap<(String, String), Vec<String>> {
+        &self.recent
+    }
+
+    /// Languages and recent files from client state.
+    pub(super) fn keep(
+        &mut self,
+        languages: BTreeMap<DocKey, String>,
+        recent: BTreeMap<(String, String), Vec<String>>,
+    ) {
+        self.languages = languages;
+        self.recent = recent;
+        for files in self.recent.values_mut() {
+            files.truncate(RECENT_FILES);
+        }
     }
 
     pub(super) fn settings(&self) -> &DocSettings {
@@ -228,6 +289,13 @@ impl App {
     /// Temporary tab. Never replaces another project's tab, a Kept one or one
     /// shown across projects.
     pub fn open_document(&mut self, resource: Resource, home: Option<ProjectRef>) {
+        // Find file lists it first in its project from now on.
+        if let (Some(home), Resource::File { workspace, path }) = (&home, &resource)
+            && home.workspace == *workspace
+        {
+            self.documents_mut().opened((home.workspace.clone(), home.project.clone()), path);
+            self.mark_dirty();
+        }
         if let Some(id) = self.panels().find(&resource) {
             if let Some(tab) = self.panels_mut().tab_mut(id)
                 && tab.temporary
@@ -368,7 +436,7 @@ impl App {
     /// The document under the pointer: scrolling it moves no focus.
     pub(super) fn document_at(&self, hit: Option<Hit>) -> Option<DocKey> {
         let resource = match hit? {
-            Hit::View { tab, .. } | Hit::Doc { tab, .. } | Hit::Presentation { tab, .. } => {
+            Hit::View { tab, .. } | Hit::Doc { tab, .. } | Hit::Presentation { tab, .. } | Hit::Chip { tab, .. } => {
                 self.panels().tab(tab)?.view.clone()
             }
             Hit::Content { group } => self.selected_tab(&group)?.view.clone(),
@@ -541,7 +609,7 @@ impl App {
         let picker = Box::new(self.graphics().clone());
         let protocol = format!("{:?} {:?}", self.graphics().protocol_type(), self.graphics().font_size());
         let format = document::format_of(&view.key.1);
-        let hint = document::hint_of(&view.key.1);
+        let hint = self.hint(&view.key);
         let (width, height) = (view.area.width, view.area.height);
         let cols = width.saturating_sub(2).max(1);
         let rows = height.saturating_sub(1).clamp(1, PICTURE_ROWS);
@@ -647,7 +715,7 @@ impl App {
             }
             (Presentation::Diff, _) => {
                 if let Some(Made { stamp, value: Ok(patch) }) = &doc.patch {
-                    let (stamp, text) = (diff_stamp(stamp, &styles), patch.text.clone());
+                    let (stamp, text) = (diff_stamp(stamp, &styles, &hint), patch.text.clone());
                     let made = doc.diff.as_ref().map(|made| made.stamp.clone());
                     jobs.extend(doc.job(key, For::Diff, &stamp, made.as_deref(), || Work::Diff {
                         patch: text,
@@ -658,7 +726,8 @@ impl App {
             }
             _ => {
                 if styles.color() && !binary {
-                    let stamp = format!("{generation} {}", styles.stamp());
+                    // A language set for the file highlights it again.
+                    let stamp = format!("{generation} {hint} {}", styles.stamp());
                     let made = doc.source.as_ref().map(|made| made.stamp.clone());
                     jobs.extend(doc.job(key, For::Source, &stamp, made.as_deref(), || Work::Highlight {
                         text,
@@ -996,29 +1065,33 @@ impl App {
     /// What the presentation row shows at its right, in order: the
     /// language chip; the encoding and line ending, only when they are not
     /// UTF-8 and LF; and in Source the cursor's `line:column`.
-    pub fn document_facts(&self, key: &DocKey, presentation: Presentation) -> Vec<String> {
+    /// The language chip and the position open Set language… and Go to
+    /// line….
+    pub fn document_facts(&self, key: &DocKey, presentation: Presentation) -> Vec<(Option<Chip>, String)> {
         let Some(doc) = self.documents().get(key) else { return Vec::new() };
         let binary = doc.content.as_ref().is_some_and(document::Content::binary);
         let language = match document::format_of(&key.1) {
             _ if binary => "Binary".to_string(),
             Format::Image { svg: false } => "Image".to_string(),
-            _ => super::highlight::syntax_for(&document::hint_of(&key.1))
-                .map_or_else(|| "Plain Text".to_string(), |syntax| syntax.name.clone()),
+            _ => super::highlight::syntax_for(&self.hint(key))
+                .map_or_else(|| super::highlight::PLAIN.to_string(), |syntax| syntax.name.clone()),
         };
-        let mut facts = vec![language];
+        let mut facts = vec![(Some(Chip::Language), language)];
         let lossy = doc.content.as_ref().is_some_and(|content| content.lossy);
         let crlf = match &doc.buffer {
             Some(buffer) => buffer.newline() == "\r\n",
             None => doc.text().is_some_and(|text| text.contains("\r\n")),
         };
         if (lossy || crlf) && !binary {
-            facts.push(format!("{} · {}", if lossy { "not UTF-8" } else { "UTF-8" }, if crlf { "CRLF" } else { "LF" }));
+            let encoding =
+                format!("{} · {}", if lossy { "not UTF-8" } else { "UTF-8" }, if crlf { "CRLF" } else { "LF" });
+            facts.push((None, encoding));
         }
         if let Some(buffer) = &doc.buffer
             && super::editing::shows_source(presentation, &key.1)
         {
             let (line, column) = buffer.position(buffer.cursor());
-            facts.push(format!("{}:{}", line + 1, column + 1));
+            facts.push((Some(Chip::Position), format!("{}:{}", line + 1, column + 1)));
         }
         facts
     }
@@ -1026,15 +1099,22 @@ impl App {
     /// Draws the presentation row's right end: the language chip on
     /// `surface.selected`'s ground, then the other facts in `text.muted`,
     /// the last one cell from the edge. Facts that do not fit after
-    /// `used` go, the last first. Returns where they start.
-    fn draw_facts(&self, facts: &[String], row: Rect, used: u16, buf: &mut Buffer) -> u16 {
-        let styles = self.styles();
+    /// `used` go, the last first. The chips answer the mouse, as `tab`'s
+    /// in `group`. Returns where they start.
+    fn draw_facts(
+        &mut self,
+        facts: &[(Option<Chip>, String)],
+        (row, used): (Rect, u16),
+        (group, tab): (&str, u64),
+        buf: &mut Buffer,
+    ) -> u16 {
+        let styles = self.styles().clone();
         let pieces = |count: usize| -> Vec<String> {
             facts
                 .iter()
                 .take(count)
                 .enumerate()
-                .map(|(index, fact)| match index {
+                .map(|(index, (_, fact))| match index {
                     0 => format!(" {fact} "),
                     1 => format!("  {fact}"),
                     _ => format!("   {fact}"),
@@ -1053,13 +1133,24 @@ impl App {
         let start = row.right() - u16::try_from(width(&shown)).unwrap_or(row.width);
         let mut x = start;
         for (index, piece) in shown.iter().enumerate() {
-            let style = if index == 0 {
-                styles.ground(style::Role::SurfaceSelected).patch(styles.of(style::Role::Text))
-            } else {
-                muted(styles)
+            let width = u16::try_from(super::glyphs::width(piece)).unwrap_or(0);
+            // A chip's own cells, without the gap before it.
+            let gap = u16::try_from(piece.len() - piece.trim_start().len()).unwrap_or(0).min(width);
+            let cells =
+                if index == 0 { Rect::new(x, row.y, width, 1) } else { Rect::new(x + gap, row.y, width - gap, 1) };
+            let chip = facts[index].0;
+            let hovered = chip.is_some() && self.hovering(cells);
+            let style = match (index, hovered) {
+                (0, false) => styles.ground(style::Role::SurfaceSelected).patch(styles.of(style::Role::Text)),
+                (0, true) => styles.ground(style::Role::SurfaceHover).patch(styles.of(style::Role::Text)),
+                (_, true) => styles.of(style::Role::Text),
+                _ => muted(&styles),
             };
             buf.set_string(x, row.y, piece, style);
-            x += u16::try_from(super::glyphs::width(piece)).unwrap_or(0);
+            if let Some(chip) = chip {
+                self.record([(cells, Hit::Chip { group: group.to_string(), tab, chip })]);
+            }
+            x += width;
         }
         start
     }
@@ -1142,7 +1233,8 @@ impl App {
         let wanted = if status.is_empty() { 0 } else { super::glyphs::width(&status) + 2 };
         let used = u16::try_from(usize::from(state - body.x) + wanted).unwrap_or(u16::MAX);
         let facts = self.document_facts(key, presentation);
-        let end = self.draw_facts(&facts, Rect { height: 1, ..body }, used, buf);
+        let group = self.panels().tab(tab).map(|found| found.group.clone()).unwrap_or_default();
+        let end = self.draw_facts(&facts, (Rect { height: 1, ..body }, used), (&group, tab), buf);
         if state < end {
             buf.set_stringn(state, body.y, status, usize::from(end - state), muted(self.styles()));
         }
@@ -1168,6 +1260,8 @@ impl App {
         let styles = self.styles().clone();
         let live = self.workspace(&key.0).is_some_and(super::model::Workspace::live);
         let format = document::format_of(&key.1);
+        let numbers = self.documents().settings().line_numbers;
+        let hint = self.hint(key);
         let Some(doc) = self.documents_mut().get_mut(key) else {
             Paragraph::new(Line::styled("Opening…", muted(&styles))).render(area, buf);
             return;
@@ -1188,7 +1282,7 @@ impl App {
         let matches = super::find::shown(doc, super::editing::shown_as(presentation, &key.1));
         let scrolled: Scrolled = match (presentation, format) {
             (Presentation::Diff, _) => {
-                let (scrolled, shown) = draw_diff(doc, area, buf, (&styles, &matches), focused);
+                let (scrolled, shown) = draw_diff(doc, area, buf, (&styles, &matches), (focused, &hint));
                 if let Some((rows, top)) = shown {
                     let left = doc.diff_hscroll;
                     hits = (0..rows.height)
@@ -1217,7 +1311,7 @@ impl App {
             }
             (Presentation::Preview, Format::Image { .. }) => draw_picture(doc, area, buf, &styles),
             _ => {
-                let (cursor, gutter, scrolled) = draw_source(doc, area, buf, (&styles, &matches));
+                let (cursor, gutter, scrolled) = draw_source(doc, area, buf, (&styles, &matches), numbers);
                 // Typing in the find bar, its field shows where.
                 if focused && !finding {
                     self.set_cursor(cursor);
@@ -1422,14 +1516,15 @@ fn line_width(line: &Line<'_>) -> usize {
 }
 
 /// Draws Source: the buffer's lines, or the bytes as read when they are
-/// not editable text, numbered in `gutter`, the cursor's line on
-/// `line.current`. Returns the cursor's screen position, the gutter's
+/// not editable text, numbered in `gutter` unless `numbers` is off, the
+/// cursor's line on `line.current`. Returns the cursor's screen position, the gutter's
 /// width and where it scrolled.
 fn draw_source(
     doc: &mut Document,
     area: Rect,
     buf: &mut Buffer,
     (styles, matches): (&Styles, &[Range<usize>]),
+    numbers: bool,
 ) -> (Option<(u16, u16)>, u16, Scrolled) {
     let Some(text) = doc.text().cloned() else { return (None, 0, Scrolled::default()) };
     if let Some(content) = doc.content.as_ref().filter(|content| content.binary()) {
@@ -1441,7 +1536,8 @@ fn draw_source(
         return (None, 0, Scrolled::default());
     }
     let total = doc.buffer.as_ref().map_or_else(|| text.lines().count(), super::buffer::Buffer::lines).max(1);
-    let gutter = u16::try_from(total.to_string().len() + 1).unwrap_or(8).min(area.width / 2);
+    // `[documents] line-numbers = false` drops the gutter.
+    let gutter = if numbers { u16::try_from(total.to_string().len() + 1).unwrap_or(8).min(area.width / 2) } else { 0 };
     let room = usize::from(area.width.saturating_sub(gutter)).max(1);
     let cursor = doc.buffer.as_ref().map(|buffer| buffer.position(buffer.cursor()));
     // Lines do not wrap: wider than the view, they scroll sideways, with a
@@ -1489,7 +1585,9 @@ fn draw_source(
         } else {
             styles.of(style::Role::Gutter)
         };
-        buf.set_stringn(area.x, y, label, usize::from(gutter), number_style);
+        if gutter > 0 {
+            buf.set_stringn(area.x, y, label, usize::from(gutter), number_style);
+        }
         // Highlighting from an earlier generation still fits a line whose text is unchanged.
         let line = highlighted
             .and_then(|lines| lines.get(number))
@@ -1541,10 +1639,10 @@ fn selected_cells(buffer: &super::buffer::Buffer, line: usize) -> Option<(usize,
     (from < to).then_some((from, to))
 }
 
-/// What a highlighted patch depends on: the patch and the styles, so a
-/// theme change highlights it again.
-fn diff_stamp(patch: &str, styles: &Styles) -> String {
-    format!("{patch} {}", styles.stamp())
+/// What a highlighted patch depends on: the patch, the styles and the
+/// language, so a theme or a language change highlights it again.
+fn diff_stamp(patch: &str, styles: &Styles, hint: &str) -> String {
+    format!("{patch} {hint} {}", styles.stamp())
 }
 
 /// Draws Diff: a header line, then the patch's lines, its selection on
@@ -1555,7 +1653,7 @@ fn draw_diff(
     area: Rect,
     buf: &mut Buffer,
     (styles, matches): (&Styles, &[Range<usize>]),
-    focused: bool,
+    (focused, hint): (bool, &str),
 ) -> (Scrolled, Option<(Rect, usize)>) {
     let target = doc.diff_target.label();
     let patch = match &doc.patch {
@@ -1589,7 +1687,7 @@ fn draw_diff(
     let header = Line::styled(notes.join(" · "), muted(styles).add_modifier(Modifier::ITALIC));
     draw_line(header, area.x, area.y, area.width, buf);
     let body = Rect { y: area.y + 1, height: area.height.saturating_sub(1), ..area };
-    let stamp = diff_stamp(&stamp, styles);
+    let stamp = diff_stamp(&stamp, styles, hint);
     let lines: Vec<Line<'static>> = match doc.diff.as_ref().filter(|made| made.stamp == stamp) {
         Some(Made { value: Ok(lines), .. }) => lines.iter().map(|line| styled(line, styles)).collect(),
         _ => patch.text.lines().map(|line| Line::from(line.to_string())).collect(),

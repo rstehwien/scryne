@@ -147,6 +147,18 @@ impl App {
             workspace.hidden = state.hidden_workspaces.contains(&workspace.name);
         }
         self.apply_disclosure(&state.navigator);
+        self.documents.keep(
+            state
+                .languages
+                .iter()
+                .map(|(workspace, path, syntax)| ((workspace.clone(), path.clone()), syntax.clone()))
+                .collect(),
+            state
+                .recent_files
+                .iter()
+                .map(|(workspace, project, paths)| ((workspace.clone(), project.clone()), paths.clone()))
+                .collect(),
+        );
         // A retired ID reads as its successor, which is listed once.
         self.recent.clear();
         for cmd in state.recent.iter().filter_map(|id| Cmd::by_id(id)) {
@@ -262,6 +274,19 @@ impl App {
                 .iter()
                 .filter(|workspace| workspace.hidden && !workspace.name.is_empty())
                 .map(|workspace| workspace.name.clone())
+                .collect(),
+            languages: self
+                .documents
+                .languages()
+                .iter()
+                .map(|((workspace, path), syntax)| (workspace.clone(), path.clone(), syntax.clone()))
+                .collect(),
+            recent_files: self
+                .documents
+                .all_recent()
+                .iter()
+                .filter(|(_, paths)| !paths.is_empty())
+                .map(|((workspace, project), paths)| (workspace.clone(), project.clone(), paths.clone()))
                 .collect(),
         }
     }

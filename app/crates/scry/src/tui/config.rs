@@ -29,6 +29,7 @@
 //! refresh-quiet-ms = 2000
 //! refresh-min-interval-ms = 15000
 //! refresh-max-wait-ms = 30000
+//! line-numbers = true
 //!
 //! [keyboard]
 //! disambiguate = true
@@ -95,6 +96,8 @@ pub struct Documents {
     pub refresh_quiet_ms: u64,
     pub refresh_min_interval_ms: u64,
     pub refresh_max_wait_ms: u64,
+    /// Source shows line numbers in a gutter.
+    pub line_numbers: bool,
 }
 
 impl Default for Documents {
@@ -107,6 +110,7 @@ impl Default for Documents {
             refresh_quiet_ms: ms(timings.quiet),
             refresh_min_interval_ms: ms(timings.min_interval),
             refresh_max_wait_ms: ms(timings.max_wait),
+            line_numbers: true,
         }
     }
 }
@@ -230,6 +234,8 @@ mod tests {
         assert!(Settings::parse("colour = 1").is_err());
         let settings = Settings::parse("[documents]\ntemporary-tabs = false\nrefresh-quiet-ms = 500\n").unwrap();
         assert!(!settings.documents.temporary_tabs && settings.documents.inline_graphics);
+        assert!(settings.documents.line_numbers, "line numbers are on unless turned off");
+        assert!(!Settings::parse("[documents]\nline-numbers = false\n").unwrap().documents.line_numbers);
         assert_eq!(settings.documents.timings().quiet, Duration::from_millis(500));
         let backwards = Settings::parse("[documents]\nrefresh-quiet-ms = 60000\n").unwrap_err();
         assert!(backwards.contains("must not exceed"), "{backwards}");
