@@ -375,10 +375,13 @@ pub fn mark_row(buf: &mut Buffer, row: Rect, selected: bool, hovered: bool, styl
     }
 }
 
-/// A context menu: the target it was opened on and its commands.
+/// A context menu: the target it was opened on and its commands. The
+/// Layout button's menu is one too, with a fixed list and its own title.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ContextMenu {
     pub target: Target,
+    /// Its title in place of the target's breadcrumb, as `Layout`.
+    pub title: Option<String>,
     pub commands: Vec<Cmd>,
     pub selected: usize,
     /// Where it opened: the pointer, or the selected row.

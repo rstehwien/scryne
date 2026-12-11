@@ -159,6 +159,10 @@ pub enum Cmd {
     HideArea,
     ShowAreas,
     ResetPlacement,
+    Join,
+    Maximize,
+    ResetLayout,
+    LayoutMenu,
     ToggleGraphics,
     Theme,
     NextInput,
@@ -256,7 +260,7 @@ pub struct Meta {
 const SCRATCH: &str = "scratches are not in this prototype; Ctrl+K ? s walks through them as a scripted scenario";
 
 impl Cmd {
-    pub const ALL: [Self; 90] = [
+    pub const ALL: [Self; 94] = [
         Self::FindFile,
         Self::ShowAllFiles,
         Self::ShowHiddenFiles,
@@ -336,6 +340,10 @@ impl Cmd {
         Self::HideArea,
         Self::ShowAreas,
         Self::ResetPlacement,
+        Self::Join,
+        Self::Maximize,
+        Self::ResetLayout,
+        Self::LayoutMenu,
         Self::ToggleGraphics,
         Self::Theme,
         Self::NextInput,
@@ -938,23 +946,18 @@ impl Cmd {
                 aliases: "layout preset arrangement",
                 ..m(
                     "view.switch-layout",
-                    "Switch layout",
+                    "Switch layout…",
                     Views,
                     'l',
                     Needs::Nothing,
                     "Route every panel by the chosen layout",
                 )
             },
-            Self::SplitRight => m(
-                "view.split-right",
-                "Split group right",
-                Views,
-                'r',
-                Needs::Tab,
-                "A new group to the right, with this tab",
-            ),
+            Self::SplitRight => {
+                m("view.split-right", "Split right", Views, 'r', Needs::Tab, "A new group to the right, with this tab")
+            }
             Self::SplitDown => {
-                m("view.split-down", "Split group down", Views, 'd', Needs::Tab, "A new group below, with this tab")
+                m("view.split-down", "Split down", Views, 'd', Needs::Tab, "A new group below, with this tab")
             }
             Self::MovePanel => Meta {
                 aliases: "drag tab move to group",
@@ -1013,8 +1016,15 @@ impl Cmd {
                 )
             },
             Self::HideArea => Meta {
-                aliases: "collapse",
-                ..m("view.hide-area", "Hide area", Views, 'h', Needs::Nothing, "Collapse an area until shown again")
+                aliases: "hide collapse",
+                ..m(
+                    "view.hide-area",
+                    "Close area",
+                    Views,
+                    'h',
+                    Needs::Nothing,
+                    "Hide an area in the active project until something opens there or Show hidden areas",
+                )
             },
             Self::ShowAreas => Meta {
                 aliases: "expand restore",
@@ -1028,6 +1038,50 @@ impl Cmd {
                 Needs::ResourceTab,
                 "Back to the layout's default group",
             ),
+            Self::Join => Meta {
+                aliases: "merge combine group unsplit",
+                ..m(
+                    "view.join",
+                    "Join",
+                    Views,
+                    'j',
+                    Needs::Nothing,
+                    "The focused group's tabs go to the group beside it, after its own",
+                )
+            },
+            Self::Maximize => Meta {
+                aliases: "zoom fill restore full",
+                ..m(
+                    "view.maximize",
+                    "Maximize",
+                    Views,
+                    'a',
+                    Needs::Nothing,
+                    "The focused group fills all but the navigator; again, or focusing another group, restores",
+                )
+            },
+            Self::ResetLayout => Meta {
+                aliases: "restore default arrangement",
+                ..m(
+                    "view.reset-layout",
+                    "Reset layout",
+                    Views,
+                    'v',
+                    Needs::Nothing,
+                    "The current layout as configured, with the active project's closed areas shown",
+                )
+            },
+            Self::LayoutMenu => Meta {
+                aliases: "arrangement split join maximize",
+                ..m(
+                    "view.layout",
+                    "Layout…",
+                    Views,
+                    'y',
+                    Needs::Nothing,
+                    "The Layout button's menu: switch, split, join, maximize or reset",
+                )
+            },
             Self::ToggleGraphics => Meta {
                 aliases: "images diagrams pictures inline",
                 ..m(
@@ -1220,6 +1274,10 @@ impl Target {
     }
 }
 
+/// The Layout button's menu, in its order (spec 019, Layout 1).
+pub const LAYOUT: [Cmd; 6] =
+    [Cmd::SwitchLayout, Cmd::SplitRight, Cmd::SplitDown, Cmd::Join, Cmd::Maximize, Cmd::ResetLayout];
+
 /// The commands a context menu offers for a target, in the design's order.
 pub fn context(target: &Target) -> Vec<Cmd> {
     use Cmd::{
@@ -1355,6 +1413,17 @@ mod tests {
             assert_eq!(unique.len(), keys.len(), "{category:?} reuses a key: {keys:?}");
         }
         assert_eq!(Cmd::by_id("view.split-right"), Some(Cmd::SplitRight));
+    }
+
+    #[test]
+    fn the_layout_menu_lists_the_arrangement_commands_and_close_area_keeps_its_id() {
+        let labels = LAYOUT.map(|cmd| cmd.meta().label);
+        assert_eq!(labels, ["Switch layout…", "Split right", "Split down", "Join", "Maximize", "Reset layout"]);
+        assert!(LAYOUT.iter().all(|cmd| cmd.meta().category == Category::Views));
+        let ids = [Cmd::Join, Cmd::Maximize, Cmd::ResetLayout, Cmd::LayoutMenu].map(|cmd| cmd.meta().id);
+        assert_eq!(ids, ["view.join", "view.maximize", "view.reset-layout", "view.layout"]);
+        assert_eq!(Cmd::LayoutMenu.meta().label, "Layout…");
+        assert_eq!(Cmd::by_id("view.hide-area").map(|cmd| cmd.meta().label), Some("Close area"));
     }
 
     #[test]

@@ -327,7 +327,6 @@ impl App {
     }
 
     /// The group the user maximized.
-    #[cfg(test)]
     pub(in crate::tui) fn maximized(&self) -> Option<&str> {
         self.focusing.maximized.as_deref()
     }

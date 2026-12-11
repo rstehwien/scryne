@@ -67,13 +67,15 @@ pub enum Glyph {
     Search,
     History,
     Plus,
+    Layout,
+    Restore,
 }
 
 /// Name, meaning, `nerd` (the Nerd Fonts class in the comment), `unicode`, `ascii`.
 /// The entries after `file` are chrome icons, with the Nerd Fonts classes
 /// the v3.1 mockup's README resolved; `unicode` and `ascii` draw one
 /// workspace mark for every route.
-const TABLE: [(Glyph, &str, &str, &str, &str, &str); 30] = [
+const TABLE: [(Glyph, &str, &str, &str, &str, &str); 32] = [
     // nf-md-file_document_edit
     (Glyph::Changed, "changed", "Changed files", "\u{f0dc8}", "±", "files"),
     // nf-md-account_question
@@ -134,10 +136,14 @@ const TABLE: [(Glyph, &str, &str, &str, &str, &str); 30] = [
     (Glyph::History, "history", "Terminal history", "\u{f02da}", "↺", "<<"),
     // nf-md-plus
     (Glyph::Plus, "plus", "Add: a group's new row, Add folder…, an empty state's offers", "\u{f0415}", "+", "+"),
+    // The v3.1 mockup's status line draws `⊞ Layout` in both sets.
+    (Glyph::Layout, "layout", "The status line's Layout button", "⊞", "⊞", "#"),
+    // nf-md-window_restore
+    (Glyph::Restore, "restore", "A maximized group: click to restore", "\u{f05b2}", "⊟", "^"),
 ];
 
 impl Glyph {
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 32] = [
         Self::Changed,
         Self::Input,
         Self::Error,
@@ -168,10 +174,12 @@ impl Glyph {
         Self::Search,
         Self::History,
         Self::Plus,
+        Self::Layout,
+        Self::Restore,
     ];
 
     /// The chrome icons: every entry after the status, kind and tree marks.
-    pub const ICONS: [Self; 15] = [
+    pub const ICONS: [Self; 17] = [
         Self::WorkspaceLocal,
         Self::WorkspaceRemote,
         Self::WorkspaceContainer,
@@ -187,6 +195,8 @@ impl Glyph {
         Self::Search,
         Self::History,
         Self::Plus,
+        Self::Layout,
+        Self::Restore,
     ];
 
     fn entry(self) -> &'static (Glyph, &'static str, &'static str, &'static str, &'static str, &'static str) {
@@ -376,7 +386,7 @@ mod tests {
         assert!(sample(GlyphSet::Ascii).contains("files input error"));
         for set in [GlyphSet::Nerd, GlyphSet::Unicode] {
             let icons = icon_sample(set);
-            assert_eq!(width(&icons), 31, "{icons}");
+            assert_eq!(width(&icons), 35, "{icons}");
         }
         assert!(icon_sample(GlyphSet::Ascii).starts_with(" # # # * @ v {} o +- x"), "{}", icon_sample(GlyphSet::Ascii));
     }
@@ -400,6 +410,8 @@ mod tests {
             (Glyph::Search, "\u{f0349}"),
             (Glyph::History, "\u{f02da}"),
             (Glyph::Plus, "\u{f0415}"),
+            (Glyph::Layout, "⊞"),
+            (Glyph::Restore, "\u{f05b2}"),
         ];
         assert_eq!(expected.map(|(glyph, _)| glyph), Glyph::ICONS);
         for (glyph, text) in expected {
@@ -408,6 +420,7 @@ mod tests {
         for route in [Glyph::WorkspaceLocal, Glyph::WorkspaceRemote, Glyph::WorkspaceContainer] {
             assert_eq!((route.text(GlyphSet::Unicode), route.text(GlyphSet::Ascii)), ("▣", "#"), "{}", route.name());
         }
+        assert_eq!((Glyph::Layout.text(GlyphSet::Ascii), Glyph::Restore.text(GlyphSet::Ascii)), ("#", "^"));
         assert_eq!(Glyph::by_name("folder-open"), Some(Glyph::FolderOpen));
         assert_eq!(Glyph::by_name("workspace-container"), Some(Glyph::WorkspaceContainer));
     }

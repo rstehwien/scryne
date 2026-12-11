@@ -8,9 +8,9 @@ use std::path::PathBuf;
 use scryne_protocol::types::{Id, Size};
 use serde_json::json;
 
-use super::app::{App, Creation, Effect, Overlay, Pick, Point, nav_item};
+use super::app::{App, Creation, Effect, Hit, Overlay, Pick, Point, nav_item};
 use super::attention;
-use super::commands::{Category, Cmd, Item, Needs, Target, context};
+use super::commands::{Category, Cmd, Item, LAYOUT, Needs, Target, context};
 use super::document::{DiffTarget, Presentation};
 use super::glyphs::{Glyph, GlyphSet};
 use super::host::{self, Action};
@@ -301,6 +301,19 @@ impl App {
                 Err("nothing to dismiss: it needs no attention".into())
             }
             Cmd::ShowAreas if self.hidden_areas().is_empty() => Err("no area is hidden".into()),
+            Cmd::Join => {
+                let group = self.arranged_group(target);
+                if self.live().is_navigator(&group) {
+                    Err("the navigator stays; Close area hides it".into())
+                } else if self.live().neighbour(&group).is_none() {
+                    Err(format!("{} has no group beside it to join", self.live().label(&group)))
+                } else {
+                    Ok(())
+                }
+            }
+            Cmd::Maximize if self.live().is_navigator(&self.arranged_group(target)) => {
+                Err("the navigator is not maximized; it stays beside a maximized group".into())
+            }
             Cmd::KeepOpen if !target.tab.and_then(|tab| self.panels().tab(tab)).is_some_and(|tab| tab.temporary) => {
                 Err("it is not a Temporary tab".into())
             }
@@ -308,6 +321,12 @@ impl App {
             Cmd::NextInput if self.next_input().is_none() => Err("nothing needs input".into()),
             _ => Ok(()),
         }
+    }
+
+    /// The group an arrangement command acts on: the one it came from, or
+    /// the focused group.
+    fn arranged_group(&self, target: &Target) -> String {
+        target.group.clone().filter(|group| self.live().is_group(group)).unwrap_or_else(|| self.focus().to_string())
     }
 
     fn activate(&mut self, workspace: &str, project: &Id) {
@@ -488,11 +507,24 @@ impl App {
                     .filter(|(id, _)| !self.hidden_areas().contains(id))
                     .map(|(id, label)| Choice::new(label, Pick::HideArea(id)))
                     .collect();
-                self.picker("Hide area", "Areas", choices, target);
+                self.picker("Close area", "Areas", choices, target);
             }
             Cmd::ShowAreas => {
                 self.show_areas();
             }
+            Cmd::Join | Cmd::Maximize => {
+                let group = self.arranged_group(&target);
+                if group != self.focus() {
+                    self.focus_group(&group);
+                }
+                if cmd == Cmd::Join {
+                    self.join();
+                } else {
+                    self.toggle_maximize();
+                }
+            }
+            Cmd::ResetLayout => self.reset_layout(),
+            Cmd::LayoutMenu => self.open_layout_menu(target),
             Cmd::ResetPlacement => {
                 if let Some(found) = self.panels().tab(tab).cloned() {
                     self.panels_mut().placement.remove(&found.view.key());
@@ -919,7 +951,23 @@ impl App {
             (rect.x + 2, rect.y + 2)
         });
         let selected = commands.iter().position(|cmd| self.check(*cmd, &target).is_ok()).unwrap_or(0);
-        self.open_overlay(Overlay::Context(ContextMenu { target, commands, selected, at, top: 0 }));
+        self.open_overlay(Overlay::Context(ContextMenu { target, title: None, commands, selected, at, top: 0 }));
+    }
+
+    /// The Layout button's menu, raised over the button, or by the focused
+    /// group when the status line has no room for it.
+    pub fn open_layout_menu(&mut self, target: Target) {
+        let at = self.hit_rect(&Hit::Layout).map_or_else(
+            || {
+                let rect = self.arranged().rect(self.focus()).unwrap_or(self.panels_area());
+                (rect.x + 2, rect.y + 2)
+            },
+            |rect| (rect.x, rect.y),
+        );
+        let commands = LAYOUT.to_vec();
+        let selected = commands.iter().position(|cmd| self.check(*cmd, &target).is_ok()).unwrap_or(0);
+        let title = Some("Layout".to_string());
+        self.open_overlay(Overlay::Context(ContextMenu { target, title, commands, selected, at, top: 0 }));
     }
 
     fn project_picker(&mut self, target: Target) {

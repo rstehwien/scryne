@@ -367,7 +367,9 @@ impl App {
     /// with one cell between them, each its icon, name and close button;
     /// the group's name right-aligned, marked when the selected view is
     /// stale. Tabs that do not fit scroll between `‹` and `›` caps, which
-    /// take the margin and the last cell, and the name gives way.
+    /// take the margin and the last cell, and the name gives way. A
+    /// maximized group's strip ends in its restore mark, before the last
+    /// cell.
     fn draw_strip(
         &mut self,
         group: &str,
@@ -379,6 +381,18 @@ impl App {
     ) {
         let styles = self.styles().clone();
         buf.set_style(strip, styles.of(Role::SurfaceStrip));
+        let mut strip = strip;
+        if self.maximized() == Some(group) && strip.width >= 6 {
+            let mark = Rect { x: strip.right() - 2, width: 1, ..strip };
+            let style = if self.hovering(mark) {
+                styles.of(Role::SurfaceHover).patch(styles.of(Role::TextAccent))
+            } else {
+                styles.of(Role::TextAccent)
+            };
+            buf.set_string(mark.x, mark.y, self.glyphs().get(Glyph::Restore), style);
+            self.record([(mark, Hit::Restore { group: group.to_string() })]);
+            strip.width -= 2;
+        }
         let faces: Vec<TabFace> = tabs.iter().map(|tab| self.tab_face(tab)).collect();
         let widths: Vec<u16> = faces.iter().map(TabFace::width).collect();
         let index = selected.and_then(|id| tabs.iter().position(|tab| tab.id == id));
@@ -608,7 +622,11 @@ impl App {
         if let Some(overlay) = self.overlay() {
             return match overlay {
                 Overlay::Picker(picker, target) => format!("{} · target {}", picker.title, self.breadcrumb(target)),
-                Overlay::Context(menu) => format!("Context actions · target {}", self.breadcrumb(&menu.target)),
+                Overlay::Context(menu) => format!(
+                    "{} · target {}",
+                    menu.title.as_deref().unwrap_or("Context actions"),
+                    self.breadcrumb(&menu.target)
+                ),
                 other => other.name().into(),
             };
         }
@@ -793,15 +811,17 @@ impl App {
         right.join(" · ")
     }
 
-    /// The status line on `surface.strip`: its text, then the indicators
-    /// and the keycaps at the right.
+    /// The status line on `surface.strip`: its text, then the indicators,
+    /// the Layout button and the keycaps at the right.
     fn draw_status(&mut self, status: Rect, buf: &mut Buffer) {
         let styles = self.styles().clone();
         buf.set_style(status, styles.of(Role::SurfaceStrip));
         let right = self.indicators();
         let mut end = status.right();
-        // The keycaps go first when space is short; the indicators stay.
+        // When space is short the Layout button goes first, then the
+        // keycaps; the indicators stay.
         let keycaps: u16 = KEYCAPS.iter().map(|(key, label, _)| chrome::keycap_width(key, label) + 2).sum();
+        let button = format!(" {} Layout ", self.glyphs().get(Glyph::Layout));
         let indicators = if right.is_empty() { 0 } else { cells(&right) + 2 };
         if status.width >= keycaps + indicators + 30 {
             // Two cells between keycaps, one after the last.
@@ -812,6 +832,15 @@ impl App {
                 chrome::keycap(buf, rect, key, label, self.hovering(rect), &styles);
                 self.record([(rect, hit)]);
                 x += rect.width + 2;
+            }
+            // Two cells before the first keycap, as the mockup draws it.
+            let width = cells(&button);
+            if status.width >= keycaps + width + 2 + indicators + 30 {
+                let rect = Rect { x: end + 1 - 2 - width, y: status.y, width, height: 1 };
+                let role = if self.hovering(rect) { Role::ButtonHover } else { Role::Button };
+                buf.set_stringn(rect.x, rect.y, &button, usize::from(width), styles.of(role));
+                self.record([(rect, Hit::Layout)]);
+                end = rect.x;
             }
         }
         if indicators > 0 && end >= status.x + indicators + 10 {
@@ -881,7 +910,7 @@ impl App {
                 }
             }
             Overlay::Context(menu) => {
-                let crumb = self.breadcrumb(&menu.target);
+                let crumb = menu.title.clone().unwrap_or_else(|| self.breadcrumb(&menu.target));
                 let target = menu.target.clone();
                 let available = |cmd| self.check(cmd, &target);
                 let pointer = self.overlay_pointer();
@@ -948,7 +977,7 @@ pub fn help_lines(styles: &Styles) -> Vec<Line<'static>> {
         Line::from(
             "Mouse: click a tab or view to focus it; click Source, Preview or Diff in a document's header to switch; drag a tab onto a group to move it, onto a group's tabs to place it among them, onto a group's right or bottom edge to split it; click a tab's × to close it, and ‹ › to scroll tabs that do not fit; drag a divider to resize; click a scrollbar's track to page and drag its thumb to scroll; the horizontal wheel scrolls sideways what has a bar along its bottom; right-click selects the row or block under the pointer and opens its context actions.",
         ),
-        Line::from("Every drag has a command: Move panel to group, Split group right or down, Resize split."),
+        Line::from("Every drag has a command: Move panel to group, Split right or down, Resize split."),
     ];
     for category in Category::ALL {
         lines.push(Line::from(""));

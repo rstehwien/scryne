@@ -13,7 +13,7 @@ capture menu-unavailable-hover
 key Esc
 key Ctrl+P
 type "layout"
-wait "› Switch layout"
+wait "› Layout…"
 capture palette-match
 key Esc
 right-click "atlas"

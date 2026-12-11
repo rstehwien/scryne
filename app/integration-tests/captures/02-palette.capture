@@ -4,7 +4,7 @@ key Ctrl+P
 wait "› Find file"
 capture palette
 type "layout"
-wait "› Switch layout"
+wait "› Layout…"
 capture filtered
 key Esc
 key Ctrl+P

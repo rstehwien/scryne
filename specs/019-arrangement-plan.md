@@ -149,18 +149,18 @@ areas per project); questions 01, 5 (an emptied group joins away).
 Goal: Join, Maximize, Reset layout, Close area and the Layout menu are commands, reached from a `⊞ Layout` button in the status line.
 
 ### Tasks
-- [ ] `commands.rs`: `view.join`, `view.maximize`, `view.reset-layout`,
+- [x] `commands.rs`: `view.join`, `view.maximize`, `view.reset-layout`,
       `view.layout` (Layout…); Hide area's label becomes Close area, ID
       kept. Join disabled on the navigator with its reason.
-- [ ] Layout menu: Switch layout…, Split right, Split down, Join,
+- [x] Layout menu: Switch layout…, Split right, Split down, Join,
       Maximize, Reset layout, a raised menu over the button; the
       `ContextMenu` machinery with a fixed command list.
-- [ ] `screen.rs` `draw_status`: `⊞ Layout` (`button`, `button.hover`,
+- [x] `screen.rs` `draw_status`: `⊞ Layout` (`button`, `button.hover`,
       `Hit::Layout`) before the keycaps, placed as the v3.1 mockup does;
       it goes first when space is short. `glyphs.rs` gains `layout`.
-- [ ] A maximized group's strip draws a restore mark in `text.accent`
+- [x] A maximized group's strip draws a restore mark in `text.accent`
       (`glyphs.rs` `restore`); clicking it runs Maximize.
-- [ ] `tests/arrangement.rs`: Join from the Layout button; dragging a
+- [x] `tests/arrangement.rs`: Join from the Layout button; dragging a
       group's last tab out joins it; Maximize and both exits; Close area
       and its return when a file routes there.
 
@@ -177,6 +177,67 @@ Goal: Join, Maximize, Reset layout, Close area and the Layout menu are commands,
 
 ### Notes
 - The ascii set's `layout` and `restore` glyphs are single-width ASCII.
+
+### Evidence
+
+Implemented 2026-12-10 (implement-spec, Phase 02 subagent). Drafts used:
+questions 03, 1 (Join on any group but the navigator's, its reason) and 4
+(Close area per project; Hide area renamed, ID kept).
+
+- Modules changed: `tui/commands.rs` (`Join` `view.join` w j, `Maximize`
+  `view.maximize` w a, `ResetLayout` `view.reset-layout` w v,
+  `LayoutMenu` `view.layout` Layout… w y; `LAYOUT`, the menu's fixed
+  list; labels Switch layout…, Split right, Split down, Close area);
+  `tui/actions.rs` (`check`: Join disabled on the navigator and with no
+  neighbour, Maximize on the navigator, each with its reason; `run`;
+  `open_layout_menu`, raised over the button; the Close area picker's
+  title); `tui/menus.rs` (`ContextMenu::title`); `tui/glyphs.rs`
+  (`layout` ⊞ ⊞ `#`, `restore` nf-md-window_restore ⊟ `^`, both chrome
+  icons); `tui/screen.rs` (`draw_status`: ` ⊞ Layout ` in `button` /
+  `button.hover`, two cells before the keycaps, dropped before them when
+  short; the restore mark in `text.accent` before a maximized strip's
+  last cell; a titled context menu's title and destination);
+  `tui/app/mouse.rs` (`Hit::Layout`, `Hit::Restore`, their names and
+  clicks; `hit_rect`); `tui/app/focus.rs` (`maximized` no longer
+  test-only).
+- Tests added: `commands::tests::the_layout_menu_lists_the_arrangement_commands_and_close_area_keeps_its_id`;
+  `app::tests::the_status_line_ends_with_the_layout_button_then_the_keycaps_and_drops_the_button_first`
+  (172 and 80 columns, maximized; at 80 in the default arrangement the
+  compact indicators stay and both go; at 70 the button goes first),
+  `the_layout_button_opens_the_layout_menu_whose_join_and_maximize_name_their_reasons`,
+  `maximize_from_the_layout_menu_marks_the_strip_whose_restore_mark_restores`
+  (the mark's hit, place and role; no `Command::Resize`),
+  `join_from_the_layout_menu_joins_the_focused_group_into_its_neighbour`;
+  `tests/arrangement.rs` `join_from_the_layout_button_merges_documents_into_terminals`,
+  `dragging_out_a_groups_last_tab_joins_the_group_away`,
+  `maximize_fills_all_but_the_navigator_until_restored_or_focus_moves`,
+  `a_closed_area_returns_when_a_file_routes_there`.
+- Test count: 934 before, 943 after.
+- Checks: `cargo fmt --check` pass; `cargo clippy --workspace
+  --all-targets -D warnings` pass; `cargo test --workspace` pass (943);
+  both wasm32 builds pass; Windows cross clippy and build pass; `cargo
+  audit` pass (warnings only); `cargo deny check licenses` pass.
+- Existing tests changed, each because a row or the status line changed:
+  `app::tests` `the_palette_matches_shows_keys_and_runs_with_the_captured_target`,
+  `the_menu_shows_its_hints_after_the_delay_and_names_the_target` and
+  `ctrl_p_opens_the_palette_with_its_prompt_and_deleting_it_finds_files`
+  (Switch layout…, Split right); `tests/tui.rs`
+  `ctrl_p_opens_the_palette_which_filters_and_runs_a_command` (`layout`
+  now ranks Layout… first; Down reaches Switch layout…) and
+  `go_to_attention_focuses_the_panel_with_nothing_selected_until_down`
+  (the Layout button leaves the destination cut to `Input → shell ask`);
+  captures 02 and 19 wait for `› Layout…`. Shortcut help's drag line
+  says Split right or down.
+- Deviations: Layout… and the new commands' Ctrl+K letters (j, a, v, y)
+  are not in the spec; they were the Views letters free. The Layout menu
+  is a `ContextMenu` with the title `Layout` (destination `Layout ·
+  target …`). Join and Maximize act on the target's group, focusing it
+  first. At 80 columns the default arrangement's compact indicators leave
+  no room for the button or the keycaps, as 017 drops keycaps before
+  indicators; the button shows at 80 when nothing is compact. The nerd
+  `layout` glyph is the mockup's ⊞, not a Nerd Font class.
+- Developer observations added to Phase 11: none (the ⊞ and restore
+  glyph observation is already listed).
 
 ## Phase 03 - Tabs, Go to tab and Go to attention
 

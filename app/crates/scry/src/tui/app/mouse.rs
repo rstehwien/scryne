@@ -115,6 +115,11 @@ pub enum Hit {
     /// The status line's buttons.
     Commands,
     Palette,
+    Layout,
+    /// A maximized group's restore mark, in its strip.
+    Restore {
+        group: String,
+    },
     /// A dialog's choice button, by its key; `\n` is Enter, `\u{1b}` Escape.
     Choice(char),
     /// A row of a document: a Preview row, or a Source line with the
@@ -152,6 +157,8 @@ impl Hit {
                 | Self::Presentation { .. }
                 | Self::Commands
                 | Self::Palette
+                | Self::Layout
+                | Self::Restore { .. }
                 | Self::Menu(_)
                 | Self::Picker(_)
                 | Self::Context(_)
@@ -272,6 +279,10 @@ impl Hit {
             }
             Self::Commands => Some("Click: the commands menu, as Ctrl+K opens it".into()),
             Self::Palette => Some("Click: the command palette, as Ctrl+P opens it".into()),
+            Self::Layout => Some("Click: the Layout menu: switch, split, join, maximize or reset the layout".into()),
+            Self::Restore { group } => {
+                Some(format!("Click: restore the arrangement; {} is maximized", app.live().label(group)))
+            }
             _ => None,
         }
     }
@@ -421,6 +432,11 @@ impl App {
     /// target, so drawing again would change nothing; reading clears it.
     pub fn take_quiet(&mut self) -> bool {
         std::mem::take(&mut self.pointing.quiet)
+    }
+
+    /// Where a hit was last drawn.
+    pub(in crate::tui) fn hit_rect(&self, hit: &Hit) -> Option<Rect> {
+        self.hits.iter().rev().find(|(_, drawn)| drawn == hit).map(|(rect, _)| *rect)
     }
 
     /// The topmost recorded hit at a cell.
@@ -679,6 +695,13 @@ impl App {
             Some(Hit::Palette) => {
                 let target = self.capture();
                 self.open_palette(target, None);
+            }
+            Some(Hit::Layout) => {
+                let target = self.capture();
+                self.open_layout_menu(target);
+            }
+            Some(Hit::Restore { group }) => {
+                return self.invoke(Cmd::Maximize, Target { item: Item::None, tab: None, group: Some(group) });
             }
             Some(Hit::Tab { group, tab }) => {
                 self.set_focus(Point { group, tab: Some(tab) });

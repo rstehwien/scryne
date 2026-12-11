@@ -369,13 +369,13 @@ fn the_palette_matches_shows_keys_and_runs_with_the_captured_target() {
     keys(&mut app, "f1");
     let Some(Overlay::Picker(picker, target)) = &app.overlay else { panic!("no palette") };
     assert_eq!(app.breadcrumb(target), "alpha › atlas › fixture agent");
-    assert_eq!(picker.current().unwrap().label, "Switch layout", "the most recent command first");
+    assert_eq!(picker.current().unwrap().label, "Switch layout…", "the most recent command first");
     keys(&mut app, "s,p,l,i,t,space,r,i,g,h,t");
     let Some(Overlay::Picker(picker, _)) = &app.overlay else { panic!("no palette") };
-    assert_eq!(picker.labels()[0], "Split group right");
+    assert_eq!(picker.labels()[0], "Split right");
     assert_eq!(picker.current().unwrap().hint, "Ctrl+K w r");
     let all = shown(&mut app);
-    assert!(all.contains("Target: alpha › atlas › fixture agent") && all.contains("Split group right"), "{all}");
+    assert!(all.contains("Target: alpha › atlas › fixture agent") && all.contains("Split right"), "{all}");
     press(&mut app, KeyCode::Enter);
     assert_eq!(group_of(&app, &session_resource("s1")).as_deref(), Some("split-1"));
     assert!(app.live.def.nodes["screen"].children.contains(&"split-1".to_string()));
@@ -465,7 +465,7 @@ fn the_menu_shows_its_hints_after_the_delay_and_names_the_target() {
     assert!(all.contains("Arrows: move focus · Enter: browse commands") && all.contains("Target: beta"), "{all}");
     keys(&mut app, "w");
     let all = shown(&mut app);
-    assert!(all.contains("r  Split group right") && all.contains("m  Move panel to group"), "{all}");
+    assert!(all.contains("r  Split right") && all.contains("m  Move panel to group"), "{all}");
 }
 
 #[test]
@@ -1352,7 +1352,7 @@ fn ctrl_p_opens_the_palette_with_its_prompt_and_deleting_it_finds_files() {
     assert_eq!((title, query), ("Command palette", ">"));
     assert!(shown(&mut app).contains("Search: >▏"), "the prompt shows the >");
     keys(&mut app, "s,p,l,i,t,space,r,i,g,h,t");
-    assert_eq!(picker_of(&app).2[0], "Split group right", "matched without the >");
+    assert_eq!(picker_of(&app).2[0], "Split right", "matched without the >");
     for _ in 0.."split right".len() {
         press(&mut app, KeyCode::Backspace);
     }
@@ -2676,4 +2676,139 @@ fn a_selected_or_hovered_session_row_names_where_it_runs() {
     mouse(&mut app, MouseEventKind::Moved, row.x + 3, row.y);
     let status = text(&redraw(&mut app))[39].clone();
     assert!(status.contains("/s/atlas/src"), "{status}");
+}
+
+/// The status line at `width` by 40, with its buffer.
+fn status_at(app: &mut App, width: u16) -> (String, ratatui::buffer::Buffer) {
+    let mut terminal = Terminal::new(TestBackend::new(width, 40)).unwrap();
+    terminal.draw(|frame| app.render(frame)).unwrap();
+    let buf = terminal.backend().buffer().clone();
+    (text(&buf)[39].clone(), buf)
+}
+
+#[test]
+fn the_status_line_ends_with_the_layout_button_then_the_keycaps_and_drops_the_button_first() {
+    let (mut app, _) = drawn(GlyphSet::Unicode, "documents");
+    let styles = app.styles().clone();
+    // At 80 columns the compact indicators stay, and the button and the
+    // keycaps go.
+    let (row, _) = status_at(&mut app, 80);
+    assert!(row.ends_with("Compact: navigation hidden · ? 1 need you"), "{row}");
+    assert!(!row.contains("Layout") && !row.contains("Ctrl+K"), "{row}");
+    // Maximized, nothing is compact and nothing needs you unseen.
+    app.toggle_maximize();
+    for width in [172, 80] {
+        let (row, buf) = status_at(&mut app, width);
+        assert!(row.ends_with(" ⊞ Layout    Ctrl+K  Commands   Ctrl+P  Palette"), "{width}: {row}");
+        let button = hit_rect(&app, |hit| *hit == Hit::Layout);
+        assert_eq!(buf[(button.x + 1, 39)].symbol(), "⊞");
+        assert_eq!(buf[(button.x, 39)].bg, styles.of(Paint::Button).bg.unwrap(), "the button's own cells");
+        assert_eq!(button.right() + 2, hit_rect(&app, |hit| *hit == Hit::Commands).x, "two cells to the keycaps");
+    }
+    // Too narrow for all three: the button goes, the keycaps stay.
+    let (row, _) = status_at(&mut app, 70);
+    assert!(!row.contains("Layout") && row.ends_with(" Ctrl+K  Commands   Ctrl+P  Palette"), "{row}");
+    assert!(!app.hits.iter().any(|(_, hit)| *hit == Hit::Layout));
+    let (row, _) = status_at(&mut app, 60);
+    assert!(!row.contains("Ctrl+K"), "{row}");
+    // Hovered, it lights up and says what a click does.
+    status_at(&mut app, 172);
+    let button = hit_rect(&app, |hit| *hit == Hit::Layout);
+    mouse(&mut app, MouseEventKind::Moved, button.x + 3, 39);
+    let (row, buf) = status_at(&mut app, 172);
+    assert_eq!(buf[(button.x + 3, 39)].bg, styles.of(Paint::ButtonHover).bg.unwrap());
+    assert!(row.starts_with(" Click: the Layout menu"), "{row}");
+}
+
+#[test]
+fn the_layout_button_opens_the_layout_menu_whose_join_and_maximize_name_their_reasons() {
+    let (mut app, _) = drawn(GlyphSet::Unicode, "projects");
+    status_at(&mut app, 172);
+    let button = hit_rect(&app, |hit| *hit == Hit::Layout);
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), button.x + 2, 39);
+    let Some(Overlay::Context(menu)) = app.overlay() else { panic!("the Layout menu") };
+    assert_eq!(menu.title.as_deref(), Some("Layout"));
+    assert_eq!(menu.commands, crate::tui::commands::LAYOUT);
+    let target = menu.target.clone();
+    let (_, buf) = status_at(&mut app, 172);
+    let all = text(&buf).join("\n");
+    for label in ["Layout", "Switch layout…", "Split right", "Split down", "Join", "Maximize", "Reset layout"] {
+        assert!(all.contains(label), "{label}:\n{all}");
+    }
+    assert!(all.contains("Input → Layout · target"), "{all}");
+    // Raised over the button: above the status line, reaching its column.
+    let rows: Vec<Rect> =
+        app.hits.iter().filter(|(_, hit)| matches!(hit, Hit::Context(_))).map(|(rect, _)| *rect).collect();
+    assert_eq!(rows.len(), 6);
+    assert!(rows.iter().all(|row| row.bottom() < 39 && row.right() > button.x), "{rows:?} over {button:?}");
+    // On the navigator, Join and Maximize are disabled with their reasons.
+    let join = app.check(Cmd::Join, &target).unwrap_err();
+    assert!(join.contains("navigator stays"), "{join}");
+    assert!(app.check(Cmd::Maximize, &target).unwrap_err().contains("navigator"));
+    let row = rows[3];
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), row.x + 2, row.y);
+    assert!(matches!(app.overlay(), Some(Overlay::Context(_))), "a disabled row leaves the menu open");
+    assert!(app.notice().is_some_and(|notice| notice.contains("navigator stays")));
+    assert!(app.live.is_group("attention") && app.live.is_group("projects"));
+    // Ctrl+K w y opens it too.
+    app.close_overlay();
+    keys(&mut app, "ctrl+k,w,y");
+    assert!(matches!(app.overlay(), Some(Overlay::Context(menu)) if menu.title.as_deref() == Some("Layout")));
+}
+
+#[test]
+fn maximize_from_the_layout_menu_marks_the_strip_whose_restore_mark_restores() {
+    let (mut app, _) = drawn(GlyphSet::Unicode, "agents");
+    let styles = app.styles().clone();
+    status_at(&mut app, 172);
+    let button = hit_rect(&app, |hit| *hit == Hit::Layout);
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), button.x + 2, 39);
+    status_at(&mut app, 172);
+    let maximize = hit_rect(&app, |hit| *hit == Hit::Context(Cmd::Maximize));
+    let effects = mouse(&mut app, MouseEventKind::Down(MouseButton::Left), maximize.x + 2, maximize.y);
+    assert!(resizes(&effects).is_empty(), "nothing is resized");
+    assert_eq!(app.maximized(), Some("agents"));
+    let (_, buf) = status_at(&mut app, 172);
+    assert_eq!(groups_shown(&app), ["attention", "projects", "agents"]);
+    let strip = app.arranged.rect("agents").unwrap();
+    let mark = hit_rect(&app, |hit| matches!(hit, Hit::Restore { group } if group == "agents"));
+    assert_eq!((mark.x, mark.y), (strip.right() - 2, strip.y), "before the strip's last cell");
+    assert_eq!(buf[(mark.x, mark.y)].symbol(), "⊟");
+    assert_eq!(buf[(mark.x, mark.y)].fg, styles.of(Paint::TextAccent).fg.unwrap());
+    assert!(text(&buf)[usize::from(strip.y)].contains("Agents ⊟"), "{}", text(&buf)[usize::from(strip.y)]);
+    // Hovered, it names what a click does; clicked, it restores.
+    mouse(&mut app, MouseEventKind::Moved, mark.x, mark.y);
+    let (row, _) = status_at(&mut app, 172);
+    assert!(row.starts_with(" Click: restore the arrangement; Agents is maximized"), "{row}");
+    let effects = mouse(&mut app, MouseEventKind::Down(MouseButton::Left), mark.x, mark.y);
+    assert!(resizes(&effects).is_empty(), "nothing is resized");
+    assert_eq!(app.maximized(), None);
+    status_at(&mut app, 172);
+    assert_eq!(groups_shown(&app).len(), 5);
+    assert!(!app.hits.iter().any(|(_, hit)| matches!(hit, Hit::Restore { .. })), "no mark once restored");
+}
+
+#[test]
+fn join_from_the_layout_menu_joins_the_focused_group_into_its_neighbour() {
+    let (mut app, _) = drawn(GlyphSet::Unicode, "terminals");
+    status_at(&mut app, 172);
+    let button = hit_rect(&app, |hit| *hit == Hit::Layout);
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), button.x + 2, 39);
+    status_at(&mut app, 172);
+    let join = hit_rect(&app, |hit| *hit == Hit::Context(Cmd::Join));
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), join.x + 2, join.y);
+    assert!(app.overlay().is_none());
+    assert!(!app.live.is_group("terminals"));
+    assert_eq!(app.focus, "documents");
+    // Reset layout brings it back.
+    keys(&mut app, "ctrl+k,w,v");
+    assert!(app.live.is_group("terminals"));
+    // The last group beside nothing is refused with its reason.
+    let target = Target { item: Item::None, tab: None, group: Some("documents".into()) };
+    for group in ["terminals", "agents"] {
+        app.focus_group(group);
+        app.join();
+    }
+    let reason = app.check(Cmd::Join, &target).unwrap_err();
+    assert_eq!(reason, "Documents has no group beside it to join");
 }

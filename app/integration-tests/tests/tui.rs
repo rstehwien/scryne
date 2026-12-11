@@ -1478,7 +1478,11 @@ fn ctrl_p_opens_the_palette_which_filters_and_runs_a_command() {
     assert!(shot.contains("Target: alpha") && shot.contains("Save  select an open document first"), "{}", shot.text());
     tty.type_text("layout");
     tty.wait_for("Search: >layout");
-    tty.wait_for("› Switch layout");
+    // Layout… (019) ranks first, Switch layout… after it.
+    tty.wait_for("› Layout…");
+    tty.wait_for("  Switch layout…");
+    tty.key(Key::Down);
+    tty.wait_for("› Switch layout…");
     tty.key(Key::Enter);
     tty.wait_for("Named layouts");
     tty.wait_for("› Documents centered  documents-centered · current");
@@ -2177,8 +2181,9 @@ fn go_to_attention_focuses_the_panel_with_nothing_selected_until_down() {
     tty.wait_for("Input → Attention");
     tty.keys(&[Key::Down, Key::Enter]);
     tty.wait_for("asker");
-    // A shell the daemon saw ask a question: still a shell.
-    tty.wait_for("Input → shell asker · atlas");
+    // A shell the daemon saw ask a question: still a shell. The notice
+    // and the Layout button leave the destination cut short.
+    tty.wait_for("Input → shell ask");
 }
 
 /// 014 Phase 09, Scenarios 3.2 and 6.1: a right-click on a task in
