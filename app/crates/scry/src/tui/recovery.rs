@@ -4,10 +4,10 @@
 //! of typing.
 //!
 //! A record holds the document's workspace, its place (a host path and,
-//! once known, its location; or, for a draft with no location, a name and
-//! a project), the line separator, the encoding, the base's bytes and
-//! version, the draft's text and generation, and any pending save with
-//! its submitted bytes. Each is one file, `records/<ID>.record`, written
+//! once known, its location; for a draft with no location, a name and a
+//! project; or the workspace daemon's settings file), the line separator,
+//! the encoding, the base's bytes and version, the draft's text and
+//! generation, and any pending save with its submitted bytes. Each is one file, `records/<ID>.record`, written
 //! whole to a private temporary file and renamed over the last one, so a
 //! crash leaves the last checkpoint or the new one.
 //!
@@ -84,6 +84,10 @@ pub enum Place {
     /// It has no base or revision and is restored without Review.
     #[serde(rename_all = "camelCase")]
     Unsaved { name: String, project: String },
+    /// The settings file of the record's workspace's daemon, reached
+    /// through `daemon.settingsFile` and `daemon.saveSettings`; its base
+    /// holds the revision read.
+    Settings,
 }
 
 /// A save sent and not known to have ended.
@@ -171,6 +175,7 @@ impl Record {
         match &self.place {
             Place::File { path, .. } => (self.workspace.clone(), path.clone()),
             Place::Unsaved { name, project } => (self.workspace.clone(), document::scratch_path(project, name)),
+            Place::Settings => (self.workspace.clone(), document::SETTINGS.to_string()),
         }
     }
 
@@ -675,6 +680,7 @@ impl App {
             let (home, role) = match &record.place {
                 Place::File { home, .. } => (home.clone(), Role::Document),
                 Place::Unsaved { project, .. } => (Some(project.clone()), Role::Scratch),
+                Place::Settings => (None, Role::Document),
             };
             // A scratch closed last time stays in its Scratch group, untold.
             let hidden = record.hidden && role == Role::Scratch;
@@ -771,6 +777,7 @@ impl App {
             seen.insert(id.clone());
             let place = match &doc.scratch {
                 Some(scratch) => Place::Unsaved { name: scratch.name.clone(), project: scratch.project.clone() },
+                None if document::is_settings(&key.1) => Place::Settings,
                 None => Place::File { path: key.1.clone(), location: doc.location.clone(), home },
             };
             let mut record = Record {

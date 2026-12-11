@@ -145,7 +145,7 @@ mod tests {
         let mut beta = Workspace::new("beta", id("w2"), false);
         beta.apply(Update::Daemon(info("0.0.2")), now);
         beta.apply(Update::Link(Link::Disconnected { reason: "gone".into(), retry: None }), now);
-        beta.apply(Update::Git(None), now);
+        beta.apply(Update::Settings(Box::default()), now);
         let gamma = Workspace::new("gamma", id("w3"), false);
         let glyphs = Glyphs::new(GlyphSet::Ascii, &BTreeMap::new()).0;
         let text: Vec<String> = lines(&[alpha, beta, gamma], &glyphs, &Stats::default(), &Styles::terminal(false))

@@ -337,37 +337,42 @@ fn the_rows_context_menu_and_a_focused_terminal_offer_the_session_commands() {
     assert_eq!(choice("End agent or shell…").as_deref(), Some("it is not running: it exited"));
 }
 
+/// New agent here's last row runs Edit workspace settings… (spec Settings
+/// file 7), naming the settings file `daemon.settingsFile` gave, or where
+/// it usually is before that is known.
 #[test]
-fn new_agent_lists_every_agent_profile_and_last_how_to_add_one() {
+fn new_agent_lists_every_agent_profile_and_last_edit_workspace_settings() {
     let mut app = app();
     let project = Target { item: Item::Project("alpha".into(), id("p1")), tab: None, group: None };
     assert!(no_change(&app.invoke(Cmd::NewAgentHere, project.clone())), "one agent profile still lists");
     let Some(Overlay::Picker(picker, _)) = app.overlay() else { panic!("no picker") };
     assert_eq!(picker.labels(), ["Fixture agent", "Add an agent"]);
-    let how = picker.choices[1].disabled.clone().unwrap();
+    assert_eq!(picker.choices[1].disabled, None, "it runs Edit workspace settings…");
     assert_eq!(
-        how,
-        "add a launch profile with agent = true to scryned's settings file on alpha's host \
-         (~/.config/scryned/settings.toml)"
+        picker.choices[1].detail,
+        "Edit workspace settings…: a profile with agent = true in ~/.config/scryned/settings.toml on alpha's host"
     );
     app.key(plain(KeyCode::Down));
-    assert!(no_change(&app.key(plain(KeyCode::Enter))), "the last row starts nothing");
-    assert!(matches!(app.overlay(), Some(Overlay::Picker(..))), "the picker stays");
-    assert!(screen(&mut app).contains("Add an agent: add a launch profile"));
+    assert!(no_change(&app.key(plain(KeyCode::Enter))), "it opens a tab; the read follows the draw");
+    let settings = Resource::File { workspace: "alpha".into(), path: crate::tui::document::SETTINGS.into() };
+    assert!(app.panels().find(&settings).is_some(), "alpha's settings file is open");
 
     // A shell profile alone still starts without asking.
-    app.close_overlay();
     let effects = app.invoke(Cmd::NewShellHere, project.clone());
     assert!(effects.iter().any(|effect| matches!(effect, Effect::Link(0, Command::Create(_)))), "{effects:?}");
 
     assert_eq!(settings_file("windows"), r"%APPDATA%\scryned\settings.toml");
-    let unknown = add_agent_choice("beta", None).disabled.unwrap();
-    assert!(unknown.ends_with("on beta's host (its settings.toml)"), "{unknown}");
+    let unknown = add_agent_choice("beta", None, None).detail;
+    assert!(unknown.ends_with("in its settings.toml on beta's host"), "{unknown}");
+    let read = add_agent_choice("beta", Some("/home/b/.config/scryned/settings.toml"), Some("linux")).detail;
+    assert!(read.contains("in /home/b/.config/scryned/settings.toml on beta's host"), "{read}");
 }
 
-/// Spec Context menus 3: with no launch profile of a kind, New shell here
-/// and New agent here run and open a dialog naming the settings file on
-/// the workspace's host and an example entry, which Enter copies.
+/// Spec Context menus 3 and Settings file 7: with no launch profile of a
+/// kind, New shell here and New agent here run and open a dialog naming
+/// the settings file on the workspace's host, as `daemon.settingsFile`
+/// gives it, and an example entry: Enter opens Edit workspace settings…,
+/// Y copies the example.
 #[test]
 fn with_no_profile_of_a_kind_new_shell_or_new_agent_says_how_to_add_one() {
     let mut spaces = workspaces();
@@ -383,12 +388,24 @@ fn with_no_profile_of_a_kind_new_shell_or_new_agent_says_how_to_add_one() {
     assert!(shown.contains("alpha has no shell launch profile"), "{shown}");
     assert!(shown.contains("~/.config/scryned/settings.toml"), "the file on alpha's Linux host:\n{shown}");
     assert!(shown.contains("[profiles.shell]") && shown.contains(r#"kind = "shell""#), "the example:\n{shown}");
-    assert!(shown.contains("Copy example") && shown.contains("Close"), "{shown}");
-    let copied = app.key(plain(KeyCode::Enter));
+    assert!(shown.contains("Edit workspace settings…") && shown.contains("Copy example"), "{shown}");
+    assert!(shown.contains("Close") && !shown.contains("restart"), "a saved file applies at once:\n{shown}");
+    let copied = app.key(plain(KeyCode::Char('y')));
     let example = example_profile(false).to_string();
     let copy = crate::tui::host::Action::Copy { text: example, what: "the example entry".into() };
     assert!(copied.contains(&Effect::Host(copy)), "{copied:?}");
     assert!(app.overlay().is_none(), "copied, it closes");
+
+    // Read at connect, the file's own path is named; Enter edits it.
+    let file = "/home/a/.config/scryned/settings.toml".to_string();
+    let read = crate::tui::model::DaemonSettings { file: Some(file.clone()), ..Default::default() };
+    app.apply(Message { workspace: 0, update: Update::Settings(Box::new(read)) });
+    app.invoke(Cmd::NewShellHere, project.clone());
+    let shown = screen(&mut app);
+    assert!(shown.contains(&file), "the path daemon.settingsFile gave:\n{shown}");
+    assert!(no_change(&app.key(plain(KeyCode::Enter))));
+    let settings = Resource::File { workspace: "alpha".into(), path: crate::tui::document::SETTINGS.into() };
+    assert!(app.panels().find(&settings).is_some(), "Enter opened alpha's settings file");
 
     app.invoke(Cmd::NewAgentHere, project);
     let Some(Overlay::Ask(ask)) = app.overlay() else { panic!("no dialog: {:?}", app.overlay()) };
@@ -399,11 +416,14 @@ fn with_no_profile_of_a_kind_new_shell_or_new_agent_says_how_to_add_one() {
     assert!(app.overlay().is_none());
 
     // The host's platform names its file; unknown, both are named.
-    let (before, after) = how_to_lines("beta", Some("windows"), true);
+    let (before, after) = how_to_lines("beta", None, Some("windows"), true);
     assert!(before[1].contains(r"%APPDATA%\scryned\settings.toml"), "{before:?}");
-    assert_eq!(after, [""], "no default Shell to keep beside it: {after:?}");
-    let (before, _) = how_to_lines("beta", None, false);
+    assert_eq!(after[0], "", "no default Shell to keep beside it: {after:?}");
+    assert!(after[1].starts_with("Edit workspace settings… opens that file here"), "{after:?}");
+    let (before, _) = how_to_lines("beta", None, None, false);
     assert!(before[1].contains("~/.config/scryned/settings.toml on Linux and macOS"), "{before:?}");
+    let (before, _) = how_to_lines("beta", Some(r"C:\Users\b\AppData\Roaming\scryned\settings.toml"), None, false);
+    assert!(before[1].ends_with(r"host, C:\Users\b\AppData\Roaming\scryned\settings.toml:"), "{before:?}");
 }
 
 /// Spec Context menus 2: New file, New agent and New shell from an agent
@@ -598,6 +618,18 @@ fn copy_settings_entry_copies_the_whole_entry_the_settings_read_back() {
     assert!(shell.starts_with("[profiles.shell]\n"), "{shell}");
     let reread = scryned::settings::Settings::parse(&shell).unwrap();
     assert_eq!(reread.profiles[0].1.name, "Shell");
+
+    // Spec Settings file 7: beside it, the profile's menu offers Edit
+    // workspace settings… on the profile's workspace, where the entry goes.
+    let profile = Item::Profile { workspace: "alpha".into(), profile: id("claude") };
+    let menu = crate::tui::commands::context(crate::tui::commands::Kind::Profile, &profile);
+    assert_eq!(menu, [vec![Cmd::CopySettingsEntry, Cmd::WorkspaceSettings]]);
+    let mut app = with_detected();
+    let target = Target { item: profile, tab: None, group: None };
+    assert_eq!(app.check(Cmd::WorkspaceSettings, &target), Ok(()));
+    app.invoke(Cmd::WorkspaceSettings, target);
+    let settings = Resource::File { workspace: "alpha".into(), path: crate::tui::document::SETTINGS.into() };
+    assert!(app.panels().find(&settings).is_some(), "alpha's settings file is open");
 }
 
 /// Copy settings entry runs on a profile only; New agent's last row and

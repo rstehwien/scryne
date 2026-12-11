@@ -15,7 +15,7 @@ use scryne_client::backoff::Backoff;
 use scryne_client::connection::{Config, Lost};
 use scryne_client::sync::{Applied, View};
 use scryne_protocol::events::DaemonEvent;
-use scryne_protocol::methods::{GitProgram, GitStatusItem, Ready, RowsPage, Settings, Subscribed};
+use scryne_protocol::methods::{GitStatusItem, Ready, RowsPage, Settings, Subscribed};
 use scryne_protocol::rows::KINDS;
 use scryne_protocol::types::{Id, Page, Row, VERSION};
 use scryned::paths::Paths;
@@ -26,8 +26,9 @@ use tokio::time::Instant;
 
 pub use super::attachments::{Command, Create};
 use super::attachments::{Ended, Reporter, Terminals};
+use super::fetch::Fetched;
 use super::fetch::Files;
-use super::model::{ChangedFile, Changes, DaemonInfo, Link, Message, Update, display};
+use super::model::{ChangedFile, Changes, DaemonInfo, DaemonSettings, Link, Message, Update, display};
 use super::save::Saves;
 use crate::native::{Endpoint, OpenError, Session, Woke, describe};
 use crate::profiles::{Profile, Route};
@@ -173,8 +174,8 @@ async fn attempt(worker: &mut Worker, view: &mut View, backoff: &mut Backoff, el
         Err(error @ OpenError::Url(_)) => return Ended::Refused(error.to_string()),
         Err(error) => return Ended::Lost(error.to_string()),
     };
-    let git = match git_of(&mut session).await {
-        Ok(git) => git,
+    let settings = match settings_of(&mut session, true).await {
+        Ok(settings) => settings,
         Err(ended) => return ended,
     };
     let initialized = session.initialized();
@@ -186,9 +187,9 @@ async fn attempt(worker: &mut Worker, view: &mut View, backoff: &mut Backoff, el
         workspace_id: initialized.workspace_id.clone(),
         connection_id: initialized.connection_id.clone(),
         credential_id: initialized.credential_id.clone(),
-        git,
+        git: settings.git.clone(),
     };
-    if !worker.send(Update::Daemon(info)) {
+    if !worker.send(Update::Daemon(info)) || !worker.send(Update::Settings(Box::new(settings))) {
         return Ended::Quit;
     }
     // Earlier saves are looked up before anything else; none is replayed.
@@ -203,14 +204,55 @@ async fn attempt(worker: &mut Worker, view: &mut View, backoff: &mut Backoff, el
     ended
 }
 
-/// The Git program the daemon runs, from `daemon.settings`; `None` when it
-/// found none or the reply says nothing readable.
-async fn git_of(session: &mut Session) -> Result<Option<GitProgram>, Ended> {
-    match session.call("daemon.settings", json!({})).await {
-        Ok(Ok(value)) => Ok(serde_json::from_value::<Settings>(value).ok().and_then(|settings| settings.git)),
-        Ok(Err(_)) => Ok(None),
-        Err(lost) => Err(Ended::Lost(describe(&lost))),
+/// What `daemon.settings` says: the Git program the daemon runs, the
+/// settings file's error and what waits for a restart; nothing when the
+/// reply says nothing readable. With `file`, the settings file's path too,
+/// from `daemon.settingsFile`, which a daemon with no settings file
+/// refuses.
+async fn settings_of(session: &mut Session, file: bool) -> Result<DaemonSettings, Ended> {
+    let lost = |lost| Ended::Lost(describe(&lost));
+    let mut settings = match session.call("daemon.settings", json!({})).await.map_err(lost)? {
+        Ok(value) => serde_json::from_value::<Settings>(value).map_or_else(
+            |_| DaemonSettings::default(),
+            |settings| DaemonSettings {
+                git: settings.git,
+                error: settings.error,
+                pending_restart: settings.pending_restart,
+                file: None,
+            },
+        ),
+        Err(_) => DaemonSettings::default(),
+    };
+    if file && let Ok(value) = session.call(scryne_client::settings::READ, json!({})).await.map_err(lost)? {
+        settings.file = scryne_client::settings::file(value).ok().map(|file| file.path);
     }
+    Ok(settings)
+}
+
+/// Reads the daemon's settings file for the document read `request`, as
+/// a file read reports: its text as a version a document's base holds, or
+/// the digest the TUI has. A missing file reads as the daemon's commented
+/// example with no revision.
+async fn read_settings(
+    out: &Reporter<'_>,
+    session: &mut Session,
+    request: u64,
+    known: Option<scryne_protocol::types::Digest>,
+) -> Result<(), Ended> {
+    let workspace = session.initialized().workspace_id.clone();
+    let outcome = match session.call(scryne_client::settings::READ, json!({})).await {
+        Ok(Ok(value)) => scryne_client::settings::file(value).map(|file| {
+            let version = super::document::settings_version(&workspace, file.revision.as_ref(), file.text.as_bytes());
+            if known == Some(version.sha256) {
+                Fetched::Same(version)
+            } else {
+                Fetched::Bytes(version, file.text.into_bytes())
+            }
+        }),
+        Ok(Err(error)) => Err(error.message),
+        Err(lost) => return Err(Ended::Lost(describe(&lost))),
+    };
+    out.send(Update::Read { request, outcome })
 }
 
 async fn query<T: DeserializeOwned>(session: &mut Session, method: &str, params: Value) -> Result<T, Ended> {
@@ -386,8 +428,14 @@ async fn follow_terminals(
                 Woke::Other(None) => return Err(Ended::Quit),
                 Woke::Other(Some(Command::Files(command))) => files.command(&out, session, command).await?,
                 Woke::Other(Some(Command::Save(request))) => worker.saves.save(&out, session, request).await?,
-                Woke::Other(Some(Command::Lookup { operation, sent_ms })) => {
-                    worker.saves.lookup(&out, session, operation, sent_ms).await?;
+                Woke::Other(Some(Command::Lookup { operation, sent_ms, settings })) => {
+                    worker.saves.lookup(&out, session, operation, sent_ms, settings).await?;
+                }
+                Woke::Other(Some(Command::ReadSettings { request, known })) => {
+                    read_settings(&out, session, request, known).await?;
+                }
+                Woke::Other(Some(Command::SaveSettings(request))) => {
+                    worker.saves.save_settings(&out, session, request).await?;
                 }
                 Woke::Other(Some(Command::Revoke(credential))) => revoke(&out, session, &credential).await?,
                 Woke::Other(Some(command)) => terminals.command(&out, session, view, command).await?,
@@ -412,7 +460,9 @@ async fn follow_terminals(
                             }
                         },
                         DaemonEvent::File(event) => files.event(&out, &event)?,
-                        DaemonEvent::SettingsChanged(_) => out.send(Update::Git(git_of(session).await?))?,
+                        DaemonEvent::SettingsChanged(_) => {
+                            out.send(Update::Settings(Box::new(settings_of(session, false).await?)))?;
+                        }
                         DaemonEvent::ResyncRequired(resync) if files.owns(&resync.subscription_id) => {
                             files.resync(&out, &resync.subscription_id, resync.reason)?;
                         }

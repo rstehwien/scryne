@@ -1321,22 +1321,22 @@ Developer observations added to Phase 16: none.
 Goal: a workspace daemon's settings open, edit and save from `scry tui` with the draft protection of any file, and their errors show on the band.
 
 ### Tasks
-- [ ] `tui/recovery.rs` gains `Place::Settings { workspace }`. The
+- [x] `tui/recovery.rs` gains `Place::Settings` (the record names its workspace). The
       document (`document.rs`, `docview.rs`) reads through
       `daemon.settingsFile` and its revision, in Source. On
       `event.settingsChanged` it reads again, and a draft meets the change
       as a file's draft does.
-- [ ] Save (`save.rs`) sends `daemon.saveSettings` with the revision
+- [x] Save (`save.rs`) sends `daemon.saveSettings` with the revision
       read. A `conflict` opens Review, as for a file. An invalid save
       keeps the draft and shows its reason with line and column.
-- [ ] `workspaces/manage.rs`, `commands.rs` and the palette: Edit
+- [x] `workspaces/manage.rs`, `commands.rs` and the palette: Edit
       workspace settings… becomes available, where it was unavailable
       since 018. Open configuration stays the client's own files.
-- [ ] Copy settings entry and the no-profile dialog
+- [x] Copy settings entry and the no-profile dialog
       (`sessions.rs` `how_to_add_profile`) offer Edit workspace
       settings…. The dialog shows the path `daemon.settingsFile` returns
       and no longer says to restart `scryned`.
-- [ ] The band (`workspaces.rs`, `navigator.rs`) shows
+- [x] The band (`workspaces.rs`, `navigator.rs`) shows
       `daemon.settings.error` with line and column, and names the
       `pendingRestart` keys.
 
@@ -1366,6 +1366,110 @@ Goal: a workspace daemon's settings open, edit and save from `scry tui` with the
 ### Notes
 - The settings file stays outside every root and is reached only
   through these methods.
+
+### Evidence
+
+Modules changed:
+- `scry` `tui/model.rs`: `DaemonSettings` (Git, `error`, `pendingRestart`,
+  the file's path); `Update::Settings` replaces `Update::Git`;
+  `Workspace.settings`.
+- `tui/link.rs`: `settings_of` reads `daemon.settings` at connect and on
+  `event.settingsChanged`, and `daemon.settingsFile`'s path at connect;
+  `read_settings` answers a document read as `Update::Read`;
+  `Command::ReadSettings` and `Command::SaveSettings` reach the worker.
+- `tui/attachments.rs`: `Command::ReadSettings`, `Command::SaveSettings`,
+  `Command::Lookup.settings`.
+- `tui/save.rs`: `SettingsRequest`, `SaveOutcome::Invalid`,
+  `Saves::save_settings` (recorded in the pending store, judged by
+  `SaveCall`), lookups and connect-time settling of `daemon.saveSettings`
+  records with their text.
+- `tui/document.rs`: `SETTINGS` (`settings:/settings.toml`, the key's
+  path), `is_settings`, `settings_version` and `settings_revision` (the
+  base's version holds the settings revision; a missing file's is
+  `no-file`, saved with a null revision), `Document.refused`.
+- `tui/docview.rs`: settings documents read through `ReadSettings`, again
+  on each connection and on `settings_changed`; the state line names
+  `WORKSPACE's daemon settings: PATH` last and `not saved: line L, column
+  C: …` after an invalid save.
+- `tui/editing.rs`: Save of a settings document sends
+  `daemon.saveSettings` with its revision; `Invalid` keeps the draft;
+  Save as refused; `Answer::EditSettings`; lookups say which method.
+- `tui/recovery.rs`: `Place::Settings`.
+- `tui/commands.rs`, `tui/actions.rs`, `tui/workspaces/manage.rs`
+  (`edit_settings`): Edit workspace settings… needs a workspace and opens
+  the document; a profile's menu offers it beside Copy settings entry; a
+  settings document's menus leave out path, New … here, Save as and Show
+  changes, and path commands refuse it; its breadcrumb is
+  `WORKSPACE › settings.toml`.
+- `tui/sessions.rs`: the no-profile dialog names `daemon.settingsFile`'s
+  path, says nothing of a restart, and offers Edit workspace settings…
+  (Enter), Copy example (Y) and Close; New agent's Add an agent row runs
+  Edit workspace settings….
+- `tui/navigator.rs`: `settings_notes` on a connected band.
+- `tui/saveas.rs`, `tui/app/connection.rs`, `tui/about.rs`, `tui/mod.rs`.
+- `integration-tests`: `tests/protocol.rs`, `tests/arrangement.rs`,
+  `captures/25-workspace-dialogs.capture`.
+
+Tests added:
+- `editing/tests.rs`:
+  `edit_workspace_settings_reads_the_file_and_save_sends_its_revision`,
+  `an_invalid_settings_save_keeps_the_draft_and_shows_line_and_column`,
+  `a_settings_conflict_offers_review_as_for_a_file`.
+- `recovery/tests.rs` `a_settings_draft_is_recorded_and_restored_at_launch`
+  (the record's round trip with its base, and restore at launch).
+- `navigator.rs`
+  `a_band_shows_the_settings_error_and_what_waits_for_a_restart`.
+- `tests/protocol.rs`:
+  `edit_workspace_settings_on_beta_saves_a_profile_that_new_agent_then_lists`,
+  `an_invalid_save_of_betas_settings_keeps_the_draft_and_shows_line_and_column`,
+  `an_invalid_settings_file_written_outside_shows_its_error_on_betas_band`
+  (shown within five seconds, cleared by a valid file).
+
+Test count: 1173 before, 1181 after (`cargo test --workspace`, Linux).
+
+Expected text changed, each because the behaviour changed:
+- `manage/tests.rs`: renamed
+  `a_band_offers_the_workspace_commands_and_edit_workspace_settings`;
+  the command is available.
+- `sessions/tests.rs`: renamed
+  `new_agent_lists_every_agent_profile_and_last_edit_workspace_settings`
+  (the last row runs the command);
+  `with_no_profile_of_a_kind_new_shell_or_new_agent_says_how_to_add_one`
+  (Y copies, Enter edits, the read path shown);
+  `copy_settings_entry_copies_the_whole_entry_the_settings_read_back`
+  gains the profile menu's Edit workspace settings….
+- `app/tests.rs`
+  `unavailable_commands_are_found_with_their_reason_and_never_run`: its
+  unavailable command is Copy settings entry, as no command is listed for
+  later any more.
+- `tests/arrangement.rs` `new_shell_with_no_shell_profile_says_how_to_add_one`:
+  the sandbox's settings path, the three offers, no restart.
+- `captures/25-workspace-dialogs.capture`: hovering Edit workspace
+  settings… shows its description, not a reason.
+- `about.rs` test: `Update::Settings` for `Update::Git`.
+
+Checks: `cargo fmt --check` pass; `cargo clippy` (pedantic, `-D
+warnings`) pass; `cargo test --workspace` pass (1181); wasm32
+`scryne-protocol` pass; wasm32 `scryne-client` pass; Windows clippy
+pass; Windows build pass; `cargo audit` pass (8 allowed warnings);
+`cargo deny check licenses` pass.
+
+Drafts used: questions 04, 2 as built in Phase 03 (`limits` among the
+`pendingRestart` keys the band names); nothing new.
+
+Deviations:
+- `Place::Settings` carries nothing: the record's own `workspace` names
+  whose settings file it is.
+- A conflict does not raise the Review overlay by itself: as for a file,
+  the draft is kept, marked changed, the server's text read, and Review
+  changes offered.
+- The no-profile dialog's Enter is now Edit workspace settings…; Copy
+  example moved to Y.
+- Earlier `daemon.saveSettings` records are looked up at connect, as
+  `file.save` ones are.
+- `Needs::Later` is kept in the registry with no command using it.
+
+Developer observations added to Phase 16: none.
 
 ## Phase 11 - Routes and connection workers
 

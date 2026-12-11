@@ -394,20 +394,24 @@ fn the_palette_matches_shows_keys_and_runs_with_the_captured_target() {
 #[test]
 fn unavailable_commands_are_found_with_their_reason_and_never_run() {
     let mut app = app();
-    keys(&mut app, "ctrl+shift+p,e,d,i,t,space,w,o,r,k,s,p,a,c,e");
+    keys(&mut app, "ctrl+shift+p,c,o,p,y,space,s,e,t,t,i,n,g,s,space,e,n,t,r,y");
     let Some(Overlay::Picker(picker, _)) = &app.overlay else { panic!("no palette") };
-    assert_eq!(picker.current().unwrap().label, "Edit workspace settings…");
-    let reason = "opens the daemon's settings file once protocol 0.3 (021) serves it";
+    assert_eq!(picker.current().unwrap().label, "Copy settings entry");
+    let reason = "choose a profile first: right-click it in New agent here or New shell here";
     assert_eq!(picker.current().unwrap().disabled.as_deref(), Some(reason));
     press(&mut app, KeyCode::Enter);
     assert!(app.overlay.is_some(), "the palette stays open");
-    assert_eq!(app.notice, Some(format!("Edit workspace settings…: {reason}")));
+    assert_eq!(app.notice, Some(format!("Copy settings entry: {reason}")));
     press(&mut app, KeyCode::Esc);
     // In the progressive menu, too: the menu stays with the reason.
     app.notice = None;
-    keys(&mut app, "ctrl+k,p,s");
-    assert_eq!(app.menu, Some(Menu::Category { category: super::super::commands::Category::Projects, selected: 0 }));
-    assert_eq!(app.notice, Some(format!("Edit workspace settings…: {reason}")));
+    keys(&mut app, "ctrl+k,a,y");
+    assert!(
+        matches!(app.menu, Some(Menu::Category { category: super::super::commands::Category::Agents, .. })),
+        "{:?}",
+        app.menu
+    );
+    assert_eq!(app.notice, Some(format!("Copy settings entry: {reason}")));
     keys(&mut app, "esc");
     app.notice = None;
     assert_eq!(keys(&mut app, "ctrl+s"), Vec::new(), "the direct binding says why, too");

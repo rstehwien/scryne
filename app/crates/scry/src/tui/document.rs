@@ -516,6 +516,9 @@ pub struct Document {
     pub scratch: Option<Scratch>,
     /// The view's find bar, while it is open.
     pub find: Option<super::find::Find>,
+    /// Why the daemon refused the last save of its settings file, with the
+    /// line and column; cleared by the next save.
+    pub refused: Option<String>,
 }
 
 /// A draft with no location yet, as a scratch is: a name in a project.
@@ -552,6 +555,54 @@ pub fn scratch_of(path: &str) -> Option<(&str, &str)> {
 /// Whether a [`DocKey`]'s path is a scratch's rather than a file's.
 pub fn is_scratch(path: &str) -> bool {
     scratch_of(path).is_some()
+}
+
+/// The path in the [`DocKey`] of a workspace daemon's settings file: one
+/// per workspace. No host path starts with `settings:`, so it never meets
+/// a file's, and [`super::editing::name_of`] gives `settings.toml`. The
+/// file is outside every root and reached only through
+/// `daemon.settingsFile` and `daemon.saveSettings`.
+pub const SETTINGS: &str = "settings:/settings.toml";
+
+/// Whether a [`DocKey`]'s path is a daemon settings file's.
+pub fn is_settings(path: &str) -> bool {
+    path == SETTINGS
+}
+
+/// The revision a settings document's version holds when the file is
+/// missing: `daemon.settingsFile` gave its commented example and a null
+/// revision, so a save creates the file only where there is none. The
+/// daemon's revisions are `sf` and a digest, never this.
+const NO_FILE: &str = "no-file";
+
+/// A daemon settings file's text as a version a document's base can hold:
+/// its revision (`None` when the file is missing), its length and digest,
+/// in the workspace `workspace_id` under no root.
+pub fn settings_version(workspace_id: &Id, revision: Option<&Id>, bytes: &[u8]) -> FileVersion {
+    use scryne_protocol::types::{Consistency, Digest, EncodingHint, FileKind, U64};
+    FileVersion {
+        file: Location {
+            workspace_id: workspace_id.clone(),
+            root_id: Id::new("settings").expect("an ID"),
+            segments: Vec::new(),
+        },
+        revision: revision.cloned().unwrap_or_else(|| Id::new(NO_FILE).expect("an ID")),
+        length: U64(u64::try_from(bytes.len()).unwrap_or(u64::MAX)),
+        sha256: Digest::of(bytes),
+        modified_at: None,
+        media_type: "application/toml".into(),
+        kind: FileKind::Text,
+        encoding_hint: EncodingHint::Utf8,
+        line_endings: None,
+        native_id: None,
+        consistency: Consistency::Checked,
+    }
+}
+
+/// The revision a save of a settings document is checked against: the
+/// one its base was read or saved at, `None` when the file was missing.
+pub fn settings_revision(version: &FileVersion) -> Option<Id> {
+    (version.revision.as_str() != NO_FILE).then(|| version.revision.clone())
 }
 
 impl Document {

@@ -33,7 +33,7 @@ use super::host::Action;
 use super::link::Command;
 use super::markdown::{Kind, Rendered};
 use super::panels::Resource;
-use super::save::{SaveOutcome, SaveRequest};
+use super::save::{SaveOutcome, SaveRequest, SettingsRequest};
 use super::scrollbar::{Bar, Extent};
 use super::style::{Role, Styles};
 use crate::run::wall_ms;
@@ -105,6 +105,8 @@ pub enum Answer {
     },
     /// Delete a scratch for good.
     DiscardScratch(DocKey),
+    /// Edit workspace settings… on the workspace.
+    EditSettings(String),
 }
 
 /// A question with choices, such as closing an unsaved draft.
@@ -760,6 +762,28 @@ impl App {
             self.notify(format!("Saving {}: reading it again first…", name_of(&key.1)));
             return Vec::new();
         }
+        // A daemon's settings file is saved through its own method, checked
+        // against the revision its draft started from.
+        if document::is_settings(&key.1) {
+            let (Some(content), Some(buffer)) = (&doc.content, &doc.buffer) else { return Vec::new() };
+            let expected = document::settings_revision(&content.version);
+            let text = buffer.text().clone();
+            let operation = scryned::server::new_id();
+            doc.refused = None;
+            doc.saving = Some(Saving {
+                operation: operation.clone(),
+                generation: doc.generation,
+                bytes: Arc::new(text.as_bytes().to_vec()),
+                sent_ms: wall_ms(),
+                unknown: None,
+                looking: false,
+                close,
+                to: None,
+            });
+            self.notify(format!("Saving {}'s {}…", key.0, name_of(&key.1)));
+            let request = SettingsRequest { operation, text, expected, deadline_ms: SAVE_DEADLINE_MS };
+            return vec![Effect::Link(index, Command::SaveSettings(request))];
+        }
         let (Some(location), Some(buffer)) = (&doc.location, &doc.buffer) else {
             return Vec::new();
         };
@@ -882,6 +906,11 @@ impl App {
                 doc.recheck = true;
                 format!("{file} changed on the server, so nothing was written; your draft is kept · Review changes")
             }
+            SaveOutcome::Invalid(error) => {
+                let reason = error.to_string();
+                doc.refused = Some(reason.clone());
+                format!("{file} was not saved: {reason}; your draft is kept")
+            }
             SaveOutcome::Failed(reason) => format!("{file} was not saved: {reason}; your draft is kept"),
             SaveOutcome::NotRun(reason) => format!("{file}: {reason}; your draft is kept, and Save sends it again"),
             SaveOutcome::Unknown { lookup: true, message } => {
@@ -931,6 +960,7 @@ impl App {
         let ended = match &outcome {
             SaveOutcome::Saved(_) => "it was saved".to_string(),
             SaveOutcome::Conflict(_) => "it conflicted; nothing was written".to_string(),
+            SaveOutcome::Invalid(error) => format!("nothing was written ({error})"),
             SaveOutcome::Failed(reason) | SaveOutcome::NotRun(reason) => format!("nothing was written ({reason})"),
             SaveOutcome::Unknown { message, .. } => format!("its outcome is unknown ({message})"),
         };
@@ -959,7 +989,7 @@ impl App {
             }
             effects.extend(self.save_document(&key, queued.close));
         }
-        for ((workspace, _), doc) in self.documents_mut().iter_mut() {
+        for ((workspace, path), doc) in self.documents_mut().iter_mut() {
             let Some(saving) = doc.saving.as_mut() else { continue };
             // Save as's is looked up where it was sent.
             let Some(index) = names.iter().position(|name| name == saving.workspace(workspace)) else { continue };
@@ -970,7 +1000,11 @@ impl App {
                 saving.looking = true;
                 effects.push(Effect::Link(
                     index,
-                    Command::Lookup { operation: saving.operation.clone(), sent_ms: saving.sent_ms },
+                    Command::Lookup {
+                        operation: saving.operation.clone(),
+                        sent_ms: saving.sent_ms,
+                        settings: document::is_settings(path),
+                    },
                 ));
             }
         }
@@ -1232,6 +1266,10 @@ impl App {
                 self.discard_scratch(&key);
                 Vec::new()
             }
+            Answer::EditSettings(workspace) => {
+                self.edit_settings(&workspace);
+                Vec::new()
+            }
         }
     }
 
@@ -1379,6 +1417,9 @@ impl App {
         let presentation = self.presentation_of(&resource);
         let preview = presentation == Presentation::Preview && document::format_of(&key.1) == Format::Markdown;
         match cmd {
+            Cmd::SaveAs if document::is_settings(&key.1) => {
+                return Err("a daemon's settings file is saved in place, through its daemon".into());
+            }
             // A scratch's Save is Save as.
             Cmd::Save | Cmd::SaveAs if cmd == Cmd::SaveAs || doc.scratch.is_some() => self.check_save_as(key)?,
             Cmd::Save => {

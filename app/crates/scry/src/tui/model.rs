@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use scryne_client::terminal::Replica;
 use scryne_protocol::events::{Action, RowChange};
-use scryne_protocol::methods::GitProgram;
+use scryne_protocol::methods::{GitProgram, SettingsError};
 use scryne_protocol::screen::{RowData, Update as ScreenUpdate};
 use scryne_protocol::types::{Id, Location, Row, Size, Version};
 use serde_json::Value;
@@ -56,6 +56,23 @@ pub struct DaemonInfo {
     pub credential_id: Id,
     /// The Git program the daemon runs; `None` when it found none.
     pub git: Option<GitProgram>,
+}
+
+/// What `daemon.settings` says of the daemon's settings file, read at
+/// connect and again on `event.settingsChanged`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DaemonSettings {
+    /// The Git program the daemon runs; `None` when it found none.
+    pub git: Option<GitProgram>,
+    /// Why the file on disk is not applied, with its line and column.
+    pub error: Option<SettingsError>,
+    /// The settings changed in the file that wait for the daemon's next
+    /// start.
+    pub pending_restart: Vec<String>,
+    /// The file's native path on the daemon's host, as
+    /// `daemon.settingsFile` says it; read at connect, `None` when the
+    /// daemon serves no settings file or it was not read this time.
+    pub file: Option<String>,
 }
 
 /// One changed file of a repository, as `git.status` lists it.
@@ -105,8 +122,9 @@ pub enum Term {
 pub enum Update {
     Link(Link),
     Daemon(DaemonInfo),
-    /// The daemon's Git program, read again after its settings changed.
-    Git(Option<GitProgram>),
+    /// The daemon's settings as `daemon.settings` reports them, read at
+    /// connect and again after they changed.
+    Settings(Box<DaemonSettings>),
     /// A complete view replacing every row.
     Snapshot(Vec<Row>),
     /// One journal event's changes.
@@ -299,6 +317,8 @@ pub struct Workspace {
     /// Counts changes to its launch profile rows: an open New agent here or
     /// New shell here lists them again when it moves.
     pub profiles_seen: u64,
+    /// The daemon's settings file, its error and what waits for a restart.
+    pub settings: DaemonSettings,
 }
 
 fn text<'a>(row: &'a Row, key: &str) -> Option<&'a str> {
@@ -342,6 +362,7 @@ impl Workspace {
             files_seen: 0,
             no_desktop: None,
             profiles_seen: 0,
+            settings: DaemonSettings::default(),
         }
     }
 
@@ -394,10 +415,12 @@ impl Workspace {
                 self.link = link;
             }
             Update::Daemon(info) => self.daemon = Some(info),
-            Update::Git(git) => {
+            Update::Settings(settings) => {
                 if let Some(daemon) = &mut self.daemon {
-                    daemon.git = git;
+                    daemon.git.clone_from(&settings.git);
                 }
+                let file = settings.file.clone().or_else(|| self.settings.file.take());
+                self.settings = DaemonSettings { file, ..*settings };
             }
             Update::Snapshot(rows) => {
                 self.profiles_seen += 1;

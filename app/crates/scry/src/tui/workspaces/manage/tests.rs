@@ -125,10 +125,10 @@ fn routes_match_by_where_they_reach() {
 
 /// Spec Management: the band's context menu lists Add workspace…, Rename,
 /// Remove, Forget and revoke…, Reconnect and Edit workspace settings…,
-/// which waits for protocol 0.3 with its reason (questions 03, 4), and
-/// New project… in the workspace, in spec 019's groups.
+/// which protocol 0.3 makes available (021 Settings file 6), and New
+/// project… in the workspace, in spec 019's groups.
 #[test]
-fn a_band_offers_the_workspace_commands_and_settings_waits_for_021() {
+fn a_band_offers_the_workspace_commands_and_edit_workspace_settings() {
     let app = app();
     assert_eq!(
         context(Kind::Workspace, &on("alpha").item),
@@ -142,8 +142,9 @@ fn a_band_offers_the_workspace_commands_and_settings_waits_for_021() {
         assert_eq!(app.check(cmd, &on("beta")), Ok(()), "{cmd:?} works disconnected too");
         assert!(app.check(cmd, &Target::none()).is_err(), "{cmd:?} needs a workspace");
     }
-    let why = app.check(Cmd::WorkspaceSettings, &on("alpha")).unwrap_err();
-    assert!(why.contains("settings file") && why.contains("protocol 0.3 (021)"), "{why}");
+    assert_eq!(app.check(Cmd::WorkspaceSettings, &on("alpha")), Ok(()));
+    assert_eq!(app.check(Cmd::WorkspaceSettings, &on("beta")), Ok(()), "read once connected");
+    assert!(app.check(Cmd::WorkspaceSettings, &Target::none()).is_err(), "it needs a workspace");
 }
 
 /// Spec Management 2 and acceptance 2: Remove says what stays, then hides

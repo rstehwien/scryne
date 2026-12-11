@@ -145,6 +145,10 @@ impl App {
                     .map_or_else(|_| project.to_string(), |project| self.project_label(workspace, &project));
                 vec![workspace.clone(), project, name.to_string()]
             }
+            // A daemon's settings file, by its file's name.
+            Item::File { workspace, path } if super::document::is_settings(path) => {
+                vec![workspace.clone(), super::editing::name_of(path).to_string()]
+            }
             // An open file under its project, as a file row names it; under
             // no root, by its path.
             Item::File { workspace, path } => match self.place(&target.item) {
@@ -237,6 +241,11 @@ impl App {
                     && super::document::is_scratch(path)
                 {
                     return Err("a scratch has no file yet, so no path".into());
+                }
+                if let Item::File { path, .. } = &target.item
+                    && super::document::is_settings(path)
+                {
+                    return Err("a daemon's settings file is outside every root; it is reached only here".into());
                 }
                 if !matches!(
                     target.item,
@@ -837,7 +846,11 @@ impl App {
                     self.ask_discard_scratch(&key);
                 }
             }
-            Cmd::WorkspaceSettings => {}
+            Cmd::WorkspaceSettings => {
+                if let Some(workspace) = target.item.workspace().map(str::to_string) {
+                    self.edit_settings(&workspace);
+                }
+            }
         }
         Vec::new()
     }

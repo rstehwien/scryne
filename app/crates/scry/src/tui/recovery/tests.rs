@@ -770,3 +770,73 @@ fn save_as_releases_an_edited_originals_record_and_a_scratchs_record_becomes_the
     assert_eq!(&*kept[0].draft, "Plan. More.");
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// Phase 10: a daemon settings file's draft is recorded with the settings
+/// file as its place and its base's revision; the record round-trips, and
+/// at launch it is restored in Editing draft, its tab open, and read again
+/// through `daemon.settingsFile` against the base's digest.
+#[test]
+fn a_settings_draft_is_recorded_and_restored_at_launch() {
+    let base = "[env]\nA = \"1\"\n";
+    let revision = Id::new("sf1").unwrap();
+    let version = document::settings_version(&Id::new("w1").unwrap(), Some(&revision), base.as_bytes());
+    let mut settings = record(Place::Settings, "[env]\nA = \"2\"\n");
+    settings.base = Some((version.clone(), Arc::new(base.as_bytes().to_vec())));
+    assert_eq!(Record::decode(&settings.encode()).unwrap(), settings);
+    assert_eq!(settings.key(), ("alpha".to_string(), document::SETTINGS.to_string()));
+    assert!(String::from_utf8_lossy(&settings.encode()).contains(r#""place":{"kind":"settings"}"#));
+
+    let dir = state("settings");
+    let key: DocKey = ("alpha".into(), document::SETTINGS.into());
+    let mut first = app();
+    first.open_recovery(held(&dir, BUDGET), true);
+    first.invoke(Cmd::WorkspaceSettings, Target { item: Item::Workspace("alpha".into()), tab: None, group: None });
+    let effects = settle(&mut first);
+    let [request] = &effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Link(0, Command::ReadSettings { request, .. }) => Some(*request),
+            _ => None,
+        })
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("{effects:?}")
+    };
+    let read = crate::tui::fetch::Fetched::Bytes(version.clone(), base.as_bytes().to_vec());
+    update(&mut first, Update::Read { request: *request, outcome: Ok(read) });
+    settle(&mut first);
+    first.key(KeyEvent::new(KeyCode::End, KeyModifiers::CONTROL));
+    typed(&mut first, "B = \"2\"\n");
+    first.checkpoint(true);
+    let kept = on_disk(&dir);
+    assert_eq!(kept.len(), 1);
+    assert_eq!(
+        (&kept[0].place, kept[0].base.as_ref().map(|(version, _)| &version.revision)),
+        (&Place::Settings, Some(&revision))
+    );
+    drop(first);
+
+    let mut app = app();
+    app.open_recovery(held(&dir, BUDGET), true);
+    assert!(
+        app.notice().unwrap().starts_with("Restored a draft from the last run: settings.toml"),
+        "{:?}",
+        app.notice()
+    );
+    let doc = &app.docs()[&key];
+    assert_eq!((doc.state, doc.restored), (State::Editing, true));
+    assert_eq!(doc.text().unwrap().as_ref(), format!("{base}B = \"2\"\n"));
+    let resource = Resource::File { workspace: "alpha".into(), path: document::SETTINGS.into() };
+    assert!(app.panels().find(&resource).is_some(), "its tab is open");
+    let effects = settle(&mut app);
+    let known: Vec<_> = effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Link(0, Command::ReadSettings { known, .. }) => Some(*known),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(known, [Some(version.sha256)]);
+    assert!(draw(&mut app).contains("Editing draft · restored from the last run"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}

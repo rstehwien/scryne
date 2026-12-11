@@ -469,23 +469,34 @@ pub fn example_profile(agent: bool) -> &'static str {
     }
 }
 
-/// What the how-to dialog says, before its example entry and after it.
-fn how_to_lines(workspace: &str, platform: Option<&str>, agent: bool) -> (Vec<String>, Vec<String>) {
+/// What the how-to dialog says, before its example entry and after it:
+/// `file` is the settings file's path as `daemon.settingsFile` gave it;
+/// unknown, the host's `platform` names where it usually is.
+fn how_to_lines(
+    workspace: &str,
+    file: Option<&str>,
+    platform: Option<&str>,
+    agent: bool,
+) -> (Vec<String>, Vec<String>) {
     let (kind, command) = if agent { ("agent", "New agent here") } else { ("shell", "New shell here") };
-    let file = platform.map_or_else(
-        || format!("{} on Linux and macOS, {} on Windows", settings_file("linux"), settings_file("windows")),
-        |platform| settings_file(platform).to_string(),
-    );
+    let file = match (file, platform) {
+        (Some(file), _) => file.to_string(),
+        (None, Some(platform)) => settings_file(platform).to_string(),
+        (None, None) => {
+            format!("{} on Linux and macOS, {} on Windows", settings_file("linux"), settings_file("windows"))
+        }
+    };
     let before = vec![
         format!("{workspace} has no {kind} launch profile, so {command} has nothing to start."),
-        format!(
-            "Add a table like this one to scryned's settings file on {workspace}'s host, \
-             {file} (or the file SCRYNED_CONFIG names there), then restart scryned there:"
-        ),
+        format!("Add a table like this one to scryned's settings file on {workspace}'s host, {file}:"),
         String::new(),
     ];
     // The daemon's defaults define no profiles, so a new table replaces none.
-    (before, vec![String::new()])
+    let after = vec![
+        String::new(),
+        "Edit workspace settings… opens that file here; once saved, the daemon applies it.".to_string(),
+    ];
+    (before, after)
 }
 
 impl App {
@@ -495,14 +506,19 @@ impl App {
     pub(in crate::tui) fn how_to_add_profile(&mut self, workspace: &str, agent: bool) {
         let Some(space) = self.workspace(workspace) else { return };
         let platform = space.daemon.as_ref().map(|daemon| daemon.platform.as_str());
-        let (before, after) = how_to_lines(workspace, platform, agent);
+        let (before, after) = how_to_lines(workspace, space.settings.file.as_deref(), platform, agent);
         let example = example_profile(agent);
         let lines = [before, example.lines().map(String::from).collect(), after].concat();
         let copy = Answer::Copy { text: example.to_string(), what: "the example entry".into() };
+        let edit = Answer::EditSettings(workspace.to_string());
         self.open_overlay(Overlay::Ask(Box::new(Ask {
             title: if agent { "Add an agent profile" } else { "Add a shell profile" }.into(),
             lines,
-            choices: vec![('\n', "Copy example".into(), copy), ('c', "Close".into(), Answer::Cancel)],
+            choices: vec![
+                ('\n', "Edit workspace settings…".into(), edit),
+                ('y', "Copy example".into(), copy),
+                ('c', "Close".into(), Answer::Cancel),
+            ],
         })));
     }
 }
@@ -565,7 +581,7 @@ impl App {
             .collect();
         if agent {
             let platform = space.daemon.as_ref().map(|daemon| daemon.platform.as_str());
-            choices.push(add_agent_choice(&place.workspace, platform));
+            choices.push(add_agent_choice(&place.workspace, space.settings.file.as_deref(), platform));
         }
         choices
     }
@@ -618,14 +634,14 @@ impl App {
     }
 }
 
-/// New agent here's last row: how to add an agent profile on `workspace`'s
-/// host, whose daemon runs on `platform` when known.
-pub fn add_agent_choice(workspace: &str, platform: Option<&str>) -> Choice<Pick> {
-    let file = platform.map_or("its settings.toml", settings_file);
+/// New agent here's last row: Edit workspace settings… on `workspace`, to
+/// add an agent profile to its daemon's settings file, `file` as
+/// `daemon.settingsFile` gave it; unknown, where it usually is on a host
+/// of `platform`.
+pub fn add_agent_choice(workspace: &str, file: Option<&str>, platform: Option<&str>) -> Choice<Pick> {
+    let file = file.map_or_else(|| platform.map_or("its settings.toml", settings_file).to_string(), str::to_string);
     let mut choice = Choice::new("Add an agent", Pick::Command(Cmd::WorkspaceSettings));
-    choice.disabled = Some(format!(
-        "add a launch profile with agent = true to scryned's settings file on {workspace}'s host ({file})"
-    ));
+    choice.detail = format!("Edit workspace settings…: a profile with agent = true in {file} on {workspace}'s host");
     choice
 }
 

@@ -393,6 +393,7 @@ impl App {
             SaveOutcome::Failed(reason) | SaveOutcome::NotRun(reason) => {
                 format!("Not saved as {path}: {reason}; nothing changed")
             }
+            SaveOutcome::Invalid(error) => format!("Not saved as {path}: {error}; nothing changed"),
             SaveOutcome::Unknown { lookup: true, message } => {
                 // Looked up on reconnecting, where it was sent.
                 let workspace = target.workspace.clone();

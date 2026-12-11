@@ -94,11 +94,22 @@ pub enum Command {
     Files(super::fetch::FileCommand),
     /// A document's light save, which [`super::save::Saves`] carries.
     Save(super::save::SaveRequest),
-    /// Look up a save whose outcome went unknown, first sent at `sent_ms`.
+    /// Look up a save whose outcome went unknown, first sent at `sent_ms`;
+    /// `settings`: a save of the daemon's settings file.
     Lookup {
         operation: Id,
         sent_ms: u64,
+        settings: bool,
     },
+    /// Read the daemon's settings file (`daemon.settingsFile`) for the
+    /// document read `request`; `known`: the digest of the text the TUI
+    /// has, which it is not sent again.
+    ReadSettings {
+        request: u64,
+        known: Option<scryne_protocol::types::Digest>,
+    },
+    /// Save the daemon's settings file (`daemon.saveSettings`).
+    SaveSettings(super::save::SettingsRequest),
     /// Revoke this connection's own token (`credential.revoke`); once it
     /// is revoked the worker stops instead of reconnecting.
     Revoke(Id),
@@ -303,8 +314,13 @@ impl Terminals {
     ) -> Result<(), Ended> {
         match command {
             // The worker gives file commands to its files and saves to its saves.
-            Command::Reconnect | Command::Files(_) | Command::Save(_) | Command::Lookup { .. } | Command::Revoke(_) => {
-            }
+            Command::Reconnect
+            | Command::Files(_)
+            | Command::Save(_)
+            | Command::Lookup { .. }
+            | Command::ReadSettings { .. }
+            | Command::SaveSettings(_)
+            | Command::Revoke(_) => {}
             Command::Attach(id) => self.attach(out, session, &id).await?,
             Command::Detach(id) => {
                 if let Some(mut old) = self.attached.remove(&id) {

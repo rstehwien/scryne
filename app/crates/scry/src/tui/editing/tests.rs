@@ -1590,3 +1590,166 @@ fn a_scratchs_save_is_save_as_and_a_name_in_use_offers_replace_or_another_name()
     assert_eq!(tab.role, crate::tui::layout::Role::Document);
     assert!(!crate::tui::scratch::is_scratch_view(&tab.view), "no longer italic");
 }
+
+/// The document key of alpha's daemon settings file.
+fn settings_key() -> DocKey {
+    ("alpha".into(), document::SETTINGS.into())
+}
+
+fn settings_doc(app: &App) -> &Document {
+    &app.docs()[&settings_key()]
+}
+
+/// The settings file reads an effect list asks for: request and known digest.
+fn settings_reads(effects: &[Effect]) -> Vec<(u64, Option<Digest>)> {
+    effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Link(0, Command::ReadSettings { request, known }) => Some((*request, *known)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn settings_saves(effects: &[Effect]) -> Vec<SettingsRequest> {
+    effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Link(0, Command::SaveSettings(request)) => Some(request.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Answers a settings file read with `text` at `revision`, none when the
+/// file is missing, as the worker reports `daemon.settingsFile`.
+fn settings_read(app: &mut App, request: u64, text: &str, revision: Option<&str>) {
+    let revision = revision.map(|revision| Id::new(revision).unwrap());
+    let version = document::settings_version(&Id::new("w1").unwrap(), revision.as_ref(), text.as_bytes());
+    update(app, Update::Read { request, outcome: Ok(Fetched::Bytes(version, text.as_bytes().to_vec())) });
+}
+
+const SETTINGS_TEXT: &str = "[profiles.shell]\nname = \"Shell\"\nkind = \"shell\"\n";
+
+/// Edit workspace settings… on alpha, its file read at `revision`, in
+/// Source with the cursor at the end.
+fn settings_app(text: &str, revision: Option<&str>) -> App {
+    let mut app = app();
+    let alpha = CmdTarget { item: Item::Workspace("alpha".into()), tab: None, group: None };
+    assert_eq!(app.invoke(Cmd::WorkspaceSettings, alpha), Vec::<Effect>::new());
+    let effects = settle(&mut app);
+    let [(request, None)] = &settings_reads(&effects)[..] else { panic!("{effects:?}") };
+    assert!(reads(&effects).is_empty(), "never read as a file under a root: {effects:?}");
+    settings_read(&mut app, *request, text, revision);
+    settle(&mut app);
+    app.key(KeyEvent::new(KeyCode::End, KeyModifiers::CONTROL));
+    app
+}
+
+/// Spec Settings file 6, Phase 10: Edit workspace settings… opens the
+/// daemon's settings file as a Source document read through
+/// `daemon.settingsFile`; Save sends `daemon.saveSettings` with the
+/// revision read, and a confirmed save follows the file. The daemon's
+/// `event.settingsChanged` reads it again, against the digest it has.
+#[test]
+fn edit_workspace_settings_reads_the_file_and_save_sends_its_revision() {
+    let mut app = settings_app(SETTINGS_TEXT, Some("sf1"));
+    let resource = key_resource(&settings_key());
+    assert_eq!(app.presentation_of(&resource), Presentation::Source);
+    assert_eq!(app.view_label(&resource), "settings.toml");
+    let shown = draw(&mut app);
+    assert!(shown.contains("[profiles.shell]") && shown.contains("Following file"), "{shown}");
+    assert!(shown.contains("alpha's daemon settings"), "{shown}");
+    assert_eq!(settings_doc(&app).location, None, "outside every root");
+
+    typed(&mut app, "icon = \"shell\"\n");
+    assert_eq!(settings_doc(&app).state, State::Editing);
+    let effects = ctrl(&mut app, KeyCode::Char('s'));
+    let [save] = &settings_saves(&effects)[..] else { panic!("{effects:?}") };
+    assert_eq!(save.expected.as_ref().map(Id::as_str), Some("sf1"));
+    assert_eq!(&*save.text, format!("{SETTINGS_TEXT}icon = \"shell\"\n"));
+    assert!(saves(&effects).is_empty(), "never a file save");
+    let saved =
+        document::settings_version(&Id::new("w1").unwrap(), Some(&Id::new("sf2").unwrap()), save.text.as_bytes());
+    update(&mut app, Update::Saved { operation: save.operation.clone(), outcome: SaveOutcome::Saved(Box::new(saved)) });
+    assert_eq!(settings_doc(&app).state, State::Following);
+    assert_eq!(app.notice(), Some("Saved settings.toml"));
+
+    // The daemon says its settings changed: the file is read again.
+    update(&mut app, Update::Settings(Box::default()));
+    let effects = settle(&mut app);
+    let [(_, Some(known))] = &settings_reads(&effects)[..] else { panic!("{effects:?}") };
+    assert_eq!(*known, Digest::of(save.text.as_bytes()));
+
+    // A missing file reads as the daemon's example; its save creates it.
+    let mut app = settings_app("# [profiles.shell]\n", None);
+    typed(&mut app, "[env]\n");
+    let [save] = &settings_saves(&ctrl(&mut app, KeyCode::Char('s')))[..] else { panic!("a save") };
+    assert_eq!(save.expected, None, "created only where there is no file");
+}
+
+/// Spec Settings file 6: an invalid save keeps the draft and shows the
+/// daemon's reason with its line and column, on the notice and the
+/// document's state line, until the next save.
+#[test]
+fn an_invalid_settings_save_keeps_the_draft_and_shows_line_and_column() {
+    let mut app = settings_app(SETTINGS_TEXT, Some("sf1"));
+    typed(&mut app, "kind = 3\n");
+    let draft = settings_doc(&app).text().unwrap().to_string();
+    let [save] = &settings_saves(&ctrl(&mut app, KeyCode::Char('s')))[..] else { panic!("a save") };
+    let error = scryne_protocol::methods::SettingsError {
+        message: "duplicate key `kind` in table `profiles.shell`".into(),
+        line: 4,
+        column: 1,
+    };
+    update(&mut app, Update::Saved { operation: save.operation.clone(), outcome: SaveOutcome::Invalid(error) });
+    let doc = settings_doc(&app);
+    assert_eq!((doc.state, doc.text().unwrap().to_string()), (State::Editing, draft));
+    assert!(doc.saving.is_none());
+    assert_eq!(
+        app.notice(),
+        Some(
+            "settings.toml was not saved: line 4, column 1: duplicate key `kind` in table `profiles.shell`; your \
+             draft is kept"
+        )
+    );
+    assert!(draw(&mut app).contains("not saved: line 4, column 1"));
+    let [again] = &settings_saves(&ctrl(&mut app, KeyCode::Char('s')))[..] else { panic!("saved again") };
+    assert_eq!(again.expected.as_ref().map(Id::as_str), Some("sf1"));
+    assert!(settings_doc(&app).refused.is_none(), "a new save clears it");
+}
+
+/// Spec Settings file 6: a stale revision's `conflict` keeps the draft
+/// and offers Review changes with the server's text, as for a file; Keep
+/// my draft saves against the revision reviewed.
+#[test]
+fn a_settings_conflict_offers_review_as_for_a_file() {
+    let mut app = settings_app(SETTINGS_TEXT, Some("sf1"));
+    typed(&mut app, "icon = \"mine\"\n");
+    let draft = settings_doc(&app).text().unwrap().to_string();
+    let [save] = &settings_saves(&ctrl(&mut app, KeyCode::Char('s')))[..] else { panic!("a save") };
+    let conflict = SaveOutcome::Conflict(Some(Id::new("sf3").unwrap()));
+    update(&mut app, Update::Saved { operation: save.operation.clone(), outcome: conflict });
+    assert_eq!(settings_doc(&app).state, State::Editing);
+    assert!(app.notice().unwrap().contains("changed on the server, so nothing was written"));
+    let effects = settle(&mut app);
+    let [(request, Some(_))] = &settings_reads(&effects)[..] else { panic!("read again: {effects:?}") };
+    settings_read(&mut app, *request, "[env]\nEDITOR = \"vi\"\n", Some("sf3"));
+    let shown = draw(&mut app);
+    assert!(shown.contains("File changed on server · Review changes"), "{shown}");
+    assert_eq!(settings_doc(&app).text().unwrap().to_string(), draft, "the draft is never replaced");
+
+    let target = CmdTarget {
+        item: Item::File { workspace: "alpha".into(), path: document::SETTINGS.into() },
+        tab: app.panels().find(&key_resource(&settings_key())),
+        group: None,
+    };
+    app.invoke(Cmd::ReviewChanges, target);
+    assert!(matches!(app.overlay(), Some(Overlay::Review { .. })));
+    let shown = draw(&mut app);
+    assert!(shown.contains("Base · sf1") && shown.contains("Server · sf3"), "{shown}");
+    assert!(shown.contains("EDITOR = \"vi\""), "{shown}");
+    press(&mut app, KeyCode::Char('k'));
+    let [save] = &settings_saves(&ctrl(&mut app, KeyCode::Char('s')))[..] else { panic!("a save") };
+    assert_eq!(save.expected.as_ref().map(Id::as_str), Some("sf3"), "checked against the text reviewed");
+}

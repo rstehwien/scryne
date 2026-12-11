@@ -36,7 +36,7 @@
 //! | [`find`] | A document view's find bar: the query, case and regular expressions, matches in the text shown, Replace and Replace all | 020/05 |
 //! | [`goto`] | Go to line, the palette's `:` mode, and Set language, kept per file; the presentation row's position and language chip | 020/06 |
 //! | [`infiles`] | Find in files: the dialog, the search job's hits in a project's results tab, opening a hit at its line and column | 020/07 |
-//! | [`save`] | A worker's light saves, the pending-operation store, lookups after reconnecting | 05 |
+//! | [`save`] | A worker's light saves and daemon settings saves, the pending-operation store, lookups after reconnecting | 05, 021/10 |
 //! | [`scripted`] | Labeled scripted dialogs for what the prototype does not do; never any effect | 05, 020/09 |
 //! | [`browse`] | Folder listings for the navigator's Files, Git status and the more-entries row; the Changed and name filters; Find file's name matches | 07, 018/05, 018/06, 020/09 |
 //! | [`newfile`] | New file here: the name prompt, the folder check, the new file's draft | 07, 020/09 |
@@ -50,7 +50,7 @@
 //! | [`chrome`] | Title rows, dividers with the focused group's heavy edges, keycaps, session footers, drop zones and insert marks; fitting text, `...` and `>` in `ascii` | 017/07, 019/04, 019/10 |
 //! | [`tabstrip`] | Which tabs fit a strip, its scrolling and `‹` `›` caps, revealing a chosen tab | 017/09, 019/03 |
 //! | [`scrollbar`] | Scrollbars: thumb size and place, track paging, thumb dragging, drawing | 017/11, 017/12 |
-//! | [`workspaces`] | Add workspace… and Connect to this machine: the dialog, the login job and its news; Rename, Remove, Forget and revoke… | 018/02, 018/03, 018/04 |
+//! | [`workspaces`] | Add workspace… and Connect to this machine: the dialog, the login job and its news; Rename, Remove, Forget and revoke…, Edit workspace settings… | 018/02, 018/03, 018/04, 021/10 |
 //! | [`suspend`] | Handing the terminal to `ssh`: the input thread's gate, leaving and taking back the terminal's modes | 018/03 |
 //! | [`projects`] | New project…, Add folder…, Rename, Remove and Remove from project: the dialog, its path field's completion, the question; the worker's calls | 018/07 |
 //! | [`sessions`] | An agent's or shell's Rename, Move to project…, End, Resume and Remove: what each state offers, the prompt, the question; the worker's calls; how to add a missing launch profile | 018/08, 019/07, 020/02 |

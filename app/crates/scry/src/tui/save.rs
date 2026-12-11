@@ -9,6 +9,11 @@
 //! after reconnecting and never sends the save again by itself. At connect,
 //! before anything else, earlier `file.save` records are looked up as the
 //! CLI looks them up; other operations' records are left for the CLI.
+//!
+//! A daemon's settings file is saved the same way, through
+//! `daemon.saveSettings` with the revision its draft started from; its
+//! records are looked up like a file's, and invalid text is refused with
+//! its line and column.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -18,10 +23,11 @@ use scryne_client::files::{LightSave, Outcome, judge, submitted};
 use scryne_client::pending::{
     EntryCall, EntryOutcome, MemoryStore, Pending, PendingStore, Verdict, may_have_run, reconcile,
 };
+use scryne_client::settings::{SaveCall, SaveOutcome as SettingsOutcome};
 use scryne_protocol::events::DaemonEvent;
-use scryne_protocol::methods::{Accepted, FileMkdir, OperationResult};
+use scryne_protocol::methods::{Accepted, FileMkdir, OperationResult, SettingsError};
 use scryne_protocol::types::{FileVersion, Id, Location, Object, Operation, OperationState, Revision};
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::time::Instant;
 
 use super::attachments::{Ended, Reporter};
@@ -51,10 +57,24 @@ pub struct SaveRequest {
     pub deadline_ms: u32,
 }
 
+/// A save of a daemon's settings file the TUI asks for: the operation ID
+/// it chose, the text, and the revision the draft started from (`None`
+/// writes only where there is no file).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SettingsRequest {
+    pub operation: Id,
+    pub text: Arc<str>,
+    pub expected: Option<Revision>,
+    pub deadline_ms: u32,
+}
+
 /// How a save ended, as the TUI acts on it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SaveOutcome {
     Saved(Box<FileVersion>),
+    /// The daemon refused a settings file's text, where it says; nothing
+    /// was written.
+    Invalid(SettingsError),
     /// The file is not at the revision the draft started from; nothing
     /// was written. Its revision now, when the daemon said.
     Conflict(Option<Revision>),
@@ -89,6 +109,33 @@ impl SaveOutcome {
             }
         }
     }
+}
+
+/// A settings save's outcome as the TUI acts on it; a saved one's version
+/// is made of the text sent, `bytes`, in the workspace `workspace`.
+fn settings_outcome(workspace: &Id, bytes: &[u8], outcome: SettingsOutcome) -> SaveOutcome {
+    match outcome {
+        SettingsOutcome::Saved(revision) => {
+            SaveOutcome::Saved(Box::new(super::document::settings_version(workspace, Some(&revision), bytes)))
+        }
+        SettingsOutcome::Invalid(error) => SaveOutcome::Invalid(error),
+        SettingsOutcome::Conflict(current) => SaveOutcome::Conflict(current),
+        SettingsOutcome::Failed(error) => SaveOutcome::Failed(error.message),
+        SettingsOutcome::Unknown(operation) => SaveOutcome::Unknown {
+            lookup: false,
+            message: operation
+                .error
+                .map_or_else(|| "the daemon does not know whether it was written".into(), |error| error.message),
+        },
+        SettingsOutcome::Running => {
+            SaveOutcome::Unknown { lookup: true, message: "the save is still running on the daemon".into() }
+        }
+    }
+}
+
+/// The text a settings save's record submitted.
+fn settings_text(record: &Pending) -> Option<&str> {
+    record.params.get("text").and_then(Value::as_str)
 }
 
 /// Where pending records are kept: Scry's file in the client state
@@ -213,6 +260,57 @@ impl Saves {
         Ok((SaveOutcome::of(save.settle(&mut self.store, &workspace, &operation)), None))
     }
 
+    /// Saves a daemon's settings file and reports how it ended. The record
+    /// is kept until the outcome is known, as a file's save's is.
+    pub async fn save_settings(
+        &mut self,
+        out: &Reporter<'_>,
+        session: &mut Session,
+        request: SettingsRequest,
+    ) -> Result<(), Ended> {
+        let workspace = session.initialized().workspace_id.clone();
+        let operation = request.operation.clone();
+        let bytes = request.text.as_bytes().to_vec();
+        let call = SaveCall::new(request.operation, request.deadline_ms, request.text.to_string(), request.expected);
+        if let Err(error) = self.store.put(&call.record(&workspace, wall_ms())) {
+            out.send(Update::Notice(format!("{} ({error})", scryne_client::files::NOT_DURABLE)))?;
+        }
+        let (outcome, ended) = match session.call(SaveCall::METHOD, Value::Object(call.params())).await {
+            Err(lost) => {
+                let reason = describe(&lost);
+                let message =
+                    format!("the connection went during the save ({reason}); it is looked up on reconnecting");
+                (SaveOutcome::Unknown { lookup: true, message }, Some(reason))
+            }
+            Ok(Err(error)) if may_have_run(&error) => {
+                let message = format!("{}; it is looked up before anything else", error.message);
+                (SaveOutcome::Unknown { lookup: true, message }, None)
+            }
+            Ok(Err(error)) => {
+                self.store.remove(&workspace, &operation);
+                (settings_outcome(&workspace, &bytes, SaveCall::refused(&error)), None)
+            }
+            Ok(Ok(value)) => match serde_json::from_value::<Accepted>(value) {
+                Ok(accepted) => {
+                    let judged = SaveCall::judge(&accepted.operation);
+                    if judged != SettingsOutcome::Running {
+                        self.store.remove(&workspace, &operation);
+                    }
+                    (settings_outcome(&workspace, &bytes, judged), None)
+                }
+                Err(error) => {
+                    let message = format!("an unreadable reply to the save: {error}");
+                    (SaveOutcome::Unknown { lookup: true, message }, None)
+                }
+            },
+        };
+        out.send(Update::Saved { operation, outcome })?;
+        match ended {
+            Some(reason) => Err(Ended::Lost(reason)),
+            None => Ok(()),
+        }
+    }
+
     /// Makes a new file's folder, and any missing above it, before its
     /// save; why nothing was saved when that did not happen. Making a
     /// folder that exists changes nothing, so the save may be sent again.
@@ -255,22 +353,27 @@ impl Saves {
     }
 
     /// Looks up a save whose outcome went unknown, as the TUI asks after
-    /// reconnecting; `sent_ms` is when it was first sent.
+    /// reconnecting; `sent_ms` is when it was first sent, and `settings`
+    /// says it saved the daemon's settings file.
     pub async fn lookup(
         &mut self,
         out: &Reporter<'_>,
         session: &mut Session,
         operation: Id,
         sent_ms: u64,
+        settings: bool,
     ) -> Result<(), Ended> {
         let workspace = session.initialized().workspace_id.clone();
-        let record = Pending {
+        // The stored record has what the save sent; a settings save's
+        // version is made of its text.
+        let stored = self.store.list(&workspace).into_iter().find(|record| record.operation_id == operation);
+        let record = stored.unwrap_or_else(|| Pending {
             workspace_id: workspace.clone(),
             operation_id: operation.clone(),
-            method: "file.save".into(),
+            method: if settings { SaveCall::METHOD } else { "file.save" }.into(),
             params: Object::new(),
             sent_ms,
-        };
+        });
         let outcome = self.settle_one(session, &record).await?;
         out.send(Update::Saved { operation, outcome })
     }
@@ -303,6 +406,10 @@ impl Saves {
                     message: "the save is still running on the daemon; it is looked up again on reconnecting".into(),
                 });
             }
+            Verdict::Done(operation) if record.method == SaveCall::METHOD => {
+                let bytes = settings_text(record).unwrap_or_default().as_bytes();
+                settings_outcome(&record.workspace_id, bytes, SaveCall::judge(&operation))
+            }
             Verdict::Done(operation) => outcome_of(&operation),
             Verdict::Resend => SaveOutcome::NotRun("the save never reached the daemon; nothing was written".into()),
             Verdict::Unknown => SaveOutcome::Unknown {
@@ -314,13 +421,14 @@ impl Saves {
         Ok(outcome)
     }
 
-    /// At connect: looks up every earlier `file.save` record before
-    /// anything else, reports each outcome, and keeps the submitted bytes
-    /// of one still unknown in a file for the user.
+    /// At connect: looks up every earlier `file.save` and
+    /// `daemon.saveSettings` record before anything else, reports each
+    /// outcome, and keeps the submitted bytes of one still unknown in a
+    /// file for the user.
     pub async fn settle(&mut self, out: &Reporter<'_>, session: &mut Session) -> Result<(), Ended> {
         let workspace = session.initialized().workspace_id.clone();
         for record in self.store.list(&workspace) {
-            if record.method != "file.save" {
+            if record.method != "file.save" && record.method != SaveCall::METHOD {
                 continue;
             }
             let outcome = self.settle_one(session, &record).await?;
@@ -336,7 +444,7 @@ impl Saves {
     /// Writes an earlier save's submitted bytes where the user can find
     /// them; never saves them again by itself.
     fn keep(&self, record: &Pending) -> Option<PathBuf> {
-        let bytes = submitted(record)?;
+        let bytes = submitted(record).or_else(|| settings_text(record).map(|text| text.as_bytes().to_vec()))?;
         let dir = self.kept.as_ref()?;
         let path = dir.join(format!("{}.submitted", record.operation_id.as_str()));
         scryned::platform::private_dir(dir).and_then(|()| scryned::platform::write_private(&path, &bytes)).ok()?;

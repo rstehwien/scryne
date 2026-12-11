@@ -446,9 +446,11 @@ fn new_agent_here_from_a_documents_right_click_starts_in_its_folder() {
     assert!(status(&shot).contains("atlas"), "in atlas:\n{}", shot.text());
 }
 
-/// Spec Context menus 3, acceptance 2: with no shell launch profile, New
-/// shell here from a document opens a dialog naming the settings file on
-/// the workspace's host and an example entry to copy; Esc closes it.
+/// Spec Context menus 3 and Settings file 7, acceptance 2: with no shell
+/// launch profile, New shell here from a document opens a dialog naming
+/// the settings file `daemon.settingsFile` gives on the workspace's host
+/// and an example entry, offering Edit workspace settings… and Copy
+/// example; Esc closes it.
 #[test]
 fn new_shell_with_no_shell_profile_says_how_to_add_one() {
     let sandbox = Sandbox::without_a_shell();
@@ -458,11 +460,13 @@ fn new_shell_with_no_shell_profile_says_how_to_add_one() {
     let shot = tty.wait_for("New shell here");
     tty.click(menu_entry(&shot, "New shell here"));
     let shot = tty.wait_for("Add a shell profile");
-    let file = if cfg!(windows) { r"%APPDATA%\scryned\settings.toml" } else { "~/.config/scryned/settings.toml" };
-    assert!(shot.contains(file), "the settings file on alpha's host:\n{}", shot.text());
+    let file = sandbox.alpha.paths.settings.display().to_string();
+    assert!(shot.contains(&file), "the settings file on alpha's host, {file}:\n{}", shot.text());
     let example = shot.contains("[profiles.shell]") && shot.contains(r#"kind = "shell""#);
     assert!(example, "an example table:\n{}", shot.text());
-    assert!(shot.contains("Copy example") && shot.contains("Close"), "{}", shot.text());
+    let offers = ["Edit workspace settings…", "Copy example", "Close"];
+    assert!(offers.iter().all(|offer| shot.contains(offer)), "{}", shot.text());
+    assert!(!shot.contains("restart"), "a saved file applies at once:\n{}", shot.text());
     tty.key(Key::Esc);
     tty.wait_gone("Add a shell profile");
     tty.wait_for("Input → document design.md");

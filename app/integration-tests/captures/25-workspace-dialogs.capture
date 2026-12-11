@@ -1,6 +1,6 @@
 # The workspace and project dialogs (018 Phase 10). Add workspace… on each
 # route, and a WSS login that fails, keeping its values; the band's
-# context menu, with Edit workspace settings… unavailable; Rename
+# context menu, with Edit workspace settings… available (021); Rename
 # workspace…, Remove workspace… and Forget and revoke…; New project… and
 # Add folder… completing a path from the folders alpha's daemon lists
 # (021 Phase 08), each candidate indented under the field; Rename
@@ -32,7 +32,7 @@ key Esc
 right-click "▣ beta" +2,0
 wait "Edit workspace settings…"
 hover "Edit workspace settings…"
-wait "   opens the daemon's settings"
+wait "   Open the daemon's settings"
 capture workspace-menu
 key Esc
 click "▣ beta" +2,0

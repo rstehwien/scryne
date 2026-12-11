@@ -1,6 +1,12 @@
 //! A workspace's own commands: Rename, Remove, showing a removed one again,
-//! and Forget and revoke…. Edit workspace settings… waits for protocol 0.3
-//! (021) and is listed unavailable in the registry.
+//! Forget and revoke…, and Edit workspace settings….
+//!
+//! Edit workspace settings… opens the workspace daemon's settings file as a
+//! Source document with the draft protection of any file: it is read
+//! through `daemon.settingsFile`, read again when the daemon says its
+//! settings changed, and saved through `daemon.saveSettings` against the
+//! revision the draft started from. The file stays outside every root.
+//! Open configuration opens only this client's own files.
 //!
 //! Removing hides a workspace: its worker stops and the navigator draws it
 //! no more, while its daemon, projects and sessions, its connection profile
@@ -96,6 +102,19 @@ impl App {
         let resource =
             super::super::panels::Resource::File { workspace: workspace.to_string(), path: path.to_string() };
         super::super::document::is_scratch(path) && self.panels().find(&resource).is_none()
+    }
+
+    /// Edit workspace settings…: the workspace daemon's settings file in
+    /// a Source tab, read once the workspace is connected.
+    pub(in crate::tui) fn edit_settings(&mut self, workspace: &str) {
+        let resource = super::super::panels::Resource::File {
+            workspace: workspace.to_string(),
+            path: super::super::document::SETTINGS.to_string(),
+        };
+        self.open_resource(resource, super::super::layout::Role::Document, None, None);
+        if !self.workspace(workspace).is_some_and(Workspace::live) {
+            self.notify(format!("{workspace} is not connected; its settings file is read once it is"));
+        }
     }
 
     /// Why a workspace command cannot run on `name` now.

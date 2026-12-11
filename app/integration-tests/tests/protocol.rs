@@ -4,9 +4,12 @@
 //! other workspace, the local configuration and drafts stay usable; and
 //! Show in file manager and Open in default app asked of a workspace's own
 //! daemon (`host.open`), whose opener seam (`SCRYNED_TEST_OPENER`) records
-//! them and opens nothing. Every daemon here is a test's own.
+//! them and opens nothing; and Edit workspace settings… on beta, whose
+//! saves go through `daemon.saveSettings` and whose errors show with their
+//! line and column. Every daemon here is a test's own, its settings file in
+//! the test's temporary world.
 
-use scryne_integration_tests::{ChildDaemon, Key, Sandbox, World, err};
+use scryne_integration_tests::{ChildDaemon, Key, Sandbox, Shot, Tty, World, err};
 use scryne_protocol::types::VERSION;
 
 /// What `scry` says, given a daemon speaking 0.4 and this client 0.3.
@@ -114,4 +117,107 @@ fn show_in_file_manager_on_beta_reaches_betas_opener_and_open_on_a_program_asks_
     tty.wait_for(&format!("Opened {program}"));
     let opened = serde_json::json!({"mode": "default", "path": native(&beacon.join(program))});
     assert_eq!(sandbox.beta.opened(), [shown, opened]);
+}
+
+/// The navigator's column of the rows under `workspace`'s band, up to its
+/// project `project`, joined: the band's note.
+fn band_note(shot: &Shot, workspace: &str, project: &str) -> String {
+    let lines = shot.lines();
+    let band = lines.iter().position(|line| line.contains(&format!("▣ {workspace}"))).expect("the band");
+    lines[band + 1..]
+        .iter()
+        .map(|line| line.split(['┃', '│', '┠']).next().unwrap_or_default().trim().to_string())
+        .take_while(|line| !line.contains(project))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Edit workspace settings… from beta's band: its daemon's settings file in
+/// Source, the cursor at its start.
+fn edit_betas_settings(sandbox: &Sandbox) -> Tty {
+    let tty = sandbox.started(140, 32);
+    tty.right_click(tty.shot().locate("▣ beta"));
+    tty.click(tty.wait_for("Edit workspace settings…").locate("Edit workspace settings…"));
+    let shot = tty.wait_for("[profiles.shell]");
+    assert!(shot.contains("Following file · beta's daemon"), "beta's settings file:\n{}", shot.text());
+    tty
+}
+
+/// Types `lines`, each ended by Enter.
+fn type_lines(tty: &Tty, lines: &[&str]) {
+    for line in lines {
+        tty.type_text(line);
+        tty.key(Key::Enter);
+    }
+}
+
+/// Spec Settings file 6 and acceptance 2: Edit workspace settings… on beta
+/// opens beta's daemon's settings file; a new agent profile typed into it
+/// and saved is written by beta's daemon, which applies it, and New agent
+/// here in beacon lists it.
+#[test]
+fn edit_workspace_settings_on_beta_saves_a_profile_that_new_agent_then_lists() {
+    let sandbox = Sandbox::new();
+    let tty = edit_betas_settings(&sandbox);
+    type_lines(
+        &tty,
+        &[
+            "[profiles.helper]",
+            "name = \"Helper agent\"",
+            "kind = \"program\"",
+            "program = [\"helper\"]",
+            "agent = true",
+            "",
+        ],
+    );
+    tty.wait_for("Editing draft");
+    tty.key(Key::Ctrl('s'));
+    tty.wait_for("Saved settings.toml");
+    let written = std::fs::read_to_string(&sandbox.beta.paths.settings).unwrap();
+    assert!(written.starts_with("[profiles.helper]\nname = \"Helper agent\""), "{written}");
+    assert!(written.contains("[profiles.shell]"), "the rest is kept: {written}");
+
+    tty.right_click(tty.shot().locate("beacon"));
+    tty.click(tty.wait_for("New agent here").locate("New agent here"));
+    let shot = tty.wait_for("Helper agent");
+    assert!(shot.contains("› beacon"), "the picker is beacon's:\n{}", shot.text());
+}
+
+/// Spec Settings file 5 and 6, acceptance 2: an invalid save to beta's
+/// settings file keeps the draft and shows the daemon's reason with its
+/// line and column; the file on disk is unchanged.
+#[test]
+fn an_invalid_save_of_betas_settings_keeps_the_draft_and_shows_line_and_column() {
+    let sandbox = Sandbox::new();
+    let before = std::fs::read_to_string(&sandbox.beta.paths.settings).unwrap();
+    let tty = edit_betas_settings(&sandbox);
+    type_lines(&tty, &["= broken"]);
+    tty.key(Key::Ctrl('s'));
+    let shot = tty.wait_for("not saved: line 1, column 1");
+    assert!(shot.contains("= broken") && shot.contains("Editing draft"), "the draft is kept:\n{}", shot.text());
+    assert_eq!(std::fs::read_to_string(&sandbox.beta.paths.settings).unwrap(), before, "nothing was written");
+    sandbox.wait_for_draft("= broken");
+}
+
+/// Spec Settings file 3, acceptance 2: an invalid settings file written
+/// outside `scry tui` shows its error, with line and column, on beta's band
+/// within five seconds; a valid one clears it.
+#[test]
+fn an_invalid_settings_file_written_outside_shows_its_error_on_betas_band() {
+    let sandbox = Sandbox::new();
+    let tty = sandbox.started(140, 32);
+    let valid = std::fs::read_to_string(&sandbox.beta.paths.settings).unwrap();
+    let written = std::time::Instant::now();
+    std::fs::write(&sandbox.beta.paths.settings, format!("{valid}\n[profiles\n")).unwrap();
+    let shot = tty.wait_until("beta's band to show the settings error", |shot| {
+        band_note(shot, "beta", "beacon").contains("Settings not applied: line")
+    });
+    assert!(written.elapsed() < std::time::Duration::from_secs(5), "shown after {:?}", written.elapsed());
+    let note = band_note(&shot, "beta", "beacon");
+    let line = valid.lines().count() + 2;
+    assert!(note.contains(&format!("Settings not applied: line {line}, column ")), "{note}");
+    assert!(band_note(&shot, "alpha", "atlas").is_empty(), "alpha's band says nothing");
+
+    std::fs::write(&sandbox.beta.paths.settings, valid).unwrap();
+    tty.wait_until("beta's band to clear", |shot| band_note(shot, "beta", "beacon").is_empty());
 }

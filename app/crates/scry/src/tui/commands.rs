@@ -971,8 +971,8 @@ impl Cmd {
                     "Edit workspace settings…",
                     Projects,
                     's',
-                    Needs::Later("opens the daemon's settings file once protocol 0.3 (021) serves it"),
-                    "The daemon's settings file: launch profiles, agents",
+                    Needs::Workspace,
+                    "Open the daemon's settings file: launch profiles, agents, environment",
                 )
             },
             Self::Reconnect => Meta {
@@ -1670,7 +1670,7 @@ pub fn context_more(kind: Kind, item: &Item) -> Vec<Cmd> {
         ShowAreas, ShowChanges, ShowHiddenFiles, ShowInFileManager, UseGroup, WorkspaceSettings,
     };
     let text = [NewFileHere, NewAgentHere, NewShellHere];
-    match kind {
+    let mut commands = match kind {
         Kind::File => [&[Open, OpenToSide, ShowChanges][..], &NEW, &PATH].concat(),
         Kind::Folder => [&NEW[..], &PATH].concat(),
         Kind::ProjectFolder => {
@@ -1724,8 +1724,16 @@ pub fn context_more(kind: Kind, item: &Item) -> Vec<Cmd> {
         Kind::Filter => vec![ShowAllFiles, ShowChanges, ShowHiddenFiles, NewFileHere, NewFolder],
         Kind::Result => [&[Open, OpenToSide, ShowChanges][..], &PATH].concat(),
         Kind::Scratch => vec![Open, Cmd::DiscardScratch],
-        Kind::Profile => vec![Cmd::CopySettingsEntry],
+        Kind::Profile => vec![Cmd::CopySettingsEntry, WorkspaceSettings],
+    };
+    // A daemon's settings file is outside every root: it has no path or
+    // folder here, starts nothing, and saves only in place.
+    if let Item::File { path, .. } = item
+        && super::document::is_settings(path)
+    {
+        commands.retain(|cmd| !PATH.contains(cmd) && !text.contains(cmd) && !matches!(cmd, Cmd::SaveAs | ShowChanges));
     }
+    commands
 }
 
 /// Whether a command applies to a target: a context menu and its More…
@@ -1789,7 +1797,7 @@ pub fn context(kind: Kind, item: &Item) -> Vec<Vec<Cmd>> {
         Kind::Filter => vec![vec![ShowAllFiles, ShowChanges, ShowHiddenFiles], vec![NewFileHere, NewFolder]],
         Kind::Result => vec![vec![Open, OpenToSide], vec![CopyPath, RevealInFiles]],
         Kind::Scratch => vec![vec![Open], vec![DiscardScratch]],
-        Kind::Profile => vec![vec![Cmd::CopySettingsEntry]],
+        Kind::Profile => vec![vec![Cmd::CopySettingsEntry, WorkspaceSettings]],
     };
     let more = context_more(kind, item);
     groups

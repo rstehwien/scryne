@@ -567,6 +567,28 @@ impl App {
                 doc.read_only.clone_from(&read_only);
                 doc
             });
+            // A daemon's settings file is read through its own method, again
+            // on every connection and when the daemon says it changed.
+            if document::is_settings(&key.1) {
+                if !live {
+                    continue;
+                }
+                if !doc.watched {
+                    doc.watched = true;
+                    doc.recheck = true;
+                }
+                if doc.reading.is_some() || !doc.recheck {
+                    continue;
+                }
+                doc.recheck = false;
+                let known = doc.content.as_ref().map(|content| content.version.sha256);
+                let request = self.request(Pending::Document(key.clone()));
+                if let Some(doc) = self.documents_mut().get_mut(&key) {
+                    doc.reading = Some(request);
+                }
+                effects.push(Effect::Link(index, Command::ReadSettings { request, known }));
+                continue;
+            }
             // A draft with no location has no file to find.
             if doc.location.is_none() && doc.scratch.is_none() {
                 match located {
@@ -964,6 +986,15 @@ impl App {
         }
     }
 
+    /// A workspace daemon's settings changed, or were read at connect: its
+    /// settings file's document is read again. A draft meets the change as
+    /// a file's draft does, the server's text kept for Review.
+    pub(super) fn settings_changed(&mut self, workspace: &str) {
+        if let Some(doc) = self.documents_mut().get_mut(&(workspace.to_string(), document::SETTINGS.to_string())) {
+            doc.recheck = true;
+        }
+    }
+
     /// A workspace's connection went: its watches and reads went with it.
     /// Revisions read on it may not hold on the next one, and a Save
     /// waiting for a read is dropped, the draft kept.
@@ -1198,6 +1229,9 @@ impl App {
         if doc.scratch.is_some() {
             parts.push("no file yet".into());
         }
+        if let Some(refused) = &doc.refused {
+            parts.push(format!("not saved: {refused}"));
+        }
         if doc.new_file {
             parts.push("new file: Save creates it if nothing has its name".into());
         }
@@ -1240,6 +1274,15 @@ impl App {
                 parts.push("Preview renders Markdown and images; this is Source".into());
             }
             _ => {}
+        }
+        // Last, as it says only what the document is.
+        if document::is_settings(&key.1) {
+            let file = self.workspace(&key.0).and_then(|space| space.settings.file.clone());
+            parts.push(format!(
+                "{}'s daemon settings{}",
+                key.0,
+                file.map(|file| format!(": {file}")).unwrap_or_default()
+            ));
         }
         parts.join(" · ")
     }

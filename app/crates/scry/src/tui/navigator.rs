@@ -36,7 +36,7 @@ use serde_json::Value;
 use super::commands::Cmd;
 use super::glyphs::{Glyph, GlyphSet, Glyphs};
 use super::icons;
-use super::model::{Branch, Link, Workspace, field};
+use super::model::{Branch, DaemonSettings, Link, Workspace, field};
 use super::scratch::{Listed, Scratches};
 use super::scrollbar::Extent;
 use super::style::{Role, Styles};
@@ -774,19 +774,19 @@ impl Navigator {
         );
         entry.ground = Some(Role::SurfaceStrip);
         entry.gap = gap;
-        let note = match &workspace.link {
-            Link::Connected | Link::Connecting => None,
-            Link::Refused(reason) => Some(format!("Refused: {reason}")),
-            Link::Incompatible { client, server } => Some(incompatible(*client, *server)),
+        let notes = match &workspace.link {
+            Link::Connected | Link::Connecting => settings_notes(&workspace.settings),
+            Link::Refused(reason) => vec![format!("Refused: {reason}")],
+            Link::Incompatible { client, server } => vec![incompatible(*client, *server)],
             Link::Disconnected { reason, .. } => {
                 let retry = workspace.retry_at.map(|at| at.saturating_duration_since(look.now).as_secs());
-                Some(match retry {
+                vec![match retry {
                     Some(seconds) => format!("{reason} · retry in {} s", seconds.max(1)),
                     None => reason.clone(),
-                })
+                }]
             }
         };
-        for row in note.iter().flat_map(|note| wrap(note, width.saturating_sub(2))) {
+        for row in notes.iter().flat_map(|note| wrap(note, width.saturating_sub(2))) {
             entry.lines.push(Line::styled(format!("  {row}"), styles.of(Role::TextMuted)));
         }
         entries.push(entry);
@@ -1306,6 +1306,20 @@ fn accent_name(line: &Line<'_>, name: usize, row: Rect, buf: &mut Buffer, accent
     let x = row.x.saturating_add(x);
     let width = width.min(row.right().saturating_sub(x));
     buf.set_style(Rect { x, width, ..row }, accent);
+}
+
+/// What a connected workspace's band says of its daemon's settings: why
+/// the file on disk is not applied, with its line and column, and the
+/// settings that wait for the daemon's next start.
+pub fn settings_notes(settings: &DaemonSettings) -> Vec<String> {
+    let mut notes = Vec::new();
+    if let Some(error) = &settings.error {
+        notes.push(format!("Settings not applied: {error} · Edit workspace settings…"));
+    }
+    if !settings.pending_restart.is_empty() {
+        notes.push(format!("Waiting for scryned's next start: {}", settings.pending_restart.join(", ")));
+    }
+    notes
 }
 
 /// A note row at `lead` cells, in `text.muted`.
@@ -2476,6 +2490,36 @@ mod tests {
             "this scry speaks protocol 0.3 and the daemon protocol 0.4: install a scry and scryned that speak the \
              same protocol version"
         );
+    }
+
+    /// Spec Settings file 3 and 4: a connected workspace's band shows its
+    /// daemon's settings error with line and column, and names the
+    /// settings waiting for the next start.
+    #[test]
+    fn a_band_shows_the_settings_error_and_what_waits_for_a_restart() {
+        let mut workspaces = workspaces();
+        let now = Instant::now();
+        let error = scryne_protocol::methods::SettingsError { message: "expected `=`".into(), line: 3, column: 7 };
+        let settings = DaemonSettings {
+            error: Some(error),
+            pending_restart: vec!["listeners".into(), "limits".into()],
+            ..DaemonSettings::default()
+        };
+        workspaces[0].apply(Update::Settings(Box::new(settings)), now);
+        let glyphs = glyphs();
+        let shown = texts(&Navigator::default().entries(
+            &workspaces,
+            Look { glyphs: &glyphs, styles: &Styles::terminal(false), now, focused: false },
+            60,
+        ));
+        let note =
+            shown[1..].iter().take_while(|line| line.starts_with("  ")).map(|line| line.trim()).collect::<Vec<_>>();
+        assert_eq!(
+            note.join(" "),
+            "Settings not applied: line 3, column 7: expected `=` · Edit workspace settings… Waiting for scryned's \
+             next start: listeners, limits"
+        );
+        assert_eq!(settings_notes(&DaemonSettings::default()), Vec::<String>::new(), "nothing to say");
     }
 
     #[test]
