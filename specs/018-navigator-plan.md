@@ -1228,3 +1228,29 @@ Goal: the developer records the observations no test can make.
 
 ### Notes
 - Review captures: `SCRYNE_CAPTURES` per `captures/README.md`.
+
+## Phase 13 - Findings from Phase 11
+
+Runs before Phase 12, which stays deferred. Takes the Phase 11 findings
+that are 018's own.
+
+Goal: the navigator and its dialogs behave as the walkthrough describes.
+
+### Tasks
+- [ ] An untracked folder shows `±` in All, and Changed draws it as a
+      folder.
+- [ ] In Add workspace…, a name the user edits stops following the route.
+- [ ] A wrapped failure reason grows the dialog and never draws over its
+      buttons.
+- [ ] Ending an agent or shell on purpose shows it as ended, with no
+      error mark on the project and no Attention error.
+- [ ] The `ascii` glyph set draws no ambiguous-width characters in the
+      navigator (`▸`, `▾`, `›`).
+
+### Acceptance criteria
+- One test per task, red before the fix.
+
+### Out of scope
+- Focus mode's ← on the active project (questions-03 question 6).
+- A two-cell glyph override's notice being overwritten (routed to a later
+  spec).

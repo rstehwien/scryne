@@ -101,3 +101,18 @@ no sessions draws no Shells group.
    registers `~` as a folder and puts the whole home in the name index.
 
    **Draft in use:** Phase 09.
+
+## Focus mode and ←
+
+Checked: `specs/018-navigator-spec.md` Structure and Focus mode, and
+`tui/app/keys.rs`. In Focus mode, ← on the active project selects its
+workspace band rather than collapsing the project. The spec does not say
+which is right.
+
+6. What does ← do on the active project in Focus mode?
+
+   **Recommendation:** keep the current behaviour (it selects the band).
+   Collapsing the only project shown would leave an empty navigator. If
+   wrong: ← collapses the project as it does outside Focus mode.
+
+   **Draft in use:** none; current behaviour unchanged.
