@@ -15,10 +15,10 @@ key Ctrl+K a n
 wait "Add an agent"
 key Enter
 wait "Continue? [y/n]"
-click "atlas  main"
+click "atlas  "
 key Ctrl+K a t
 wait "Shell · atlas"
-click "atlas  main"
+click "atlas  "
 key Ctrl+K p a
 key Ctrl+P Backspace
 type "routes.rs"

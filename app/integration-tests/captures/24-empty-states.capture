@@ -1,0 +1,31 @@
+# The navigator's empty states (018 Phase 10), from a sandbox with no
+# connection profiles, projects or roots: no workspaces, with Add
+# workspace…; a connected workspace with no projects, with New project…;
+# a new project without sessions, with New agent here and New shell here
+# above its Files; and, once the workspace is removed from the navigator
+# while its daemon still answers, Connect to this machine as well.
+themes tokyo-night catppuccin-latte terminal
+size 120 32
+empty
+file "first/plan.md" "# Plan"
+wait "Add workspace…"
+capture no-workspaces
+click "Add workspace…"
+wait "asks nothing"
+key Enter
+wait "+ New project…"
+capture no-projects
+click "+ New project…"
+wait "In workspace local, for every client"
+type "first"
+key Tab
+type "~/work/first"
+key Enter
+wait "+ New shell here"
+capture project-without-sessions
+click "▣ local" +2,0
+key Ctrl+K p x
+wait "Remove workspace local?"
+key r
+wait "Connect to this machine"
+capture daemon-answers

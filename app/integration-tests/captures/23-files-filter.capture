@@ -1,0 +1,53 @@
+# The Files tree and its filter bar (018 Phase 10): All, with folders
+# first, one expanded, Git status letters, change marks, hidden entries
+# and an ignored file; Changed; the name filter; Show hidden files off;
+# the bar while the navigator is not focused; a project of two folders,
+# each a row with its branch; and a folder past 2000 entries.
+themes tokyo-night catppuccin-latte terminal
+size 120 44
+file "atlas/.env" "SECRET=1"
+file "atlas/.gitignore" "*.log"
+file "atlas/build.log" "built"
+files "notes/many" 2005
+click "atlas"
+key Ctrl+K p a
+wait "· build.log"
+click "▸ docs" +2,0
+key Right
+wait "· design.md"
+capture all
+click "Changed"
+capture changed
+click "⌕ filter"
+type "design"
+wait "⌕ design"
+capture name-filter
+key Esc
+wait "⌕ filter"
+click "All"
+wait "▸ images"
+hover "Documents is empty."
+key Ctrl+K f i
+wait "Hidden files not shown"
+capture hidden-off
+key Ctrl+K f i
+wait "· .env"
+click "Documents is empty."
+wait "Input → Documents"
+capture unfocused
+click "◇ atlas" +2,0
+key Ctrl+K p d
+wait "Project atlas in workspace alpha"
+type "~/work/notes"
+key Enter
+wait "▸ notes"
+capture several-folders
+click "▸ notes" +2,0
+key Right
+wait "▸ many"
+click "▸ many" +2,0
+key Right
+wait "entry-0000.md"
+key End
+wait "5 more entries"
+capture many

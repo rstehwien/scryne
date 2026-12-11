@@ -1,0 +1,35 @@
+# The agent and shell dialogs (018 Phase 10): New agent here listing the
+# fixture agent with its last row saying how to add an agent profile;
+# then, on a shell's row, Rename agent or shell…, Move to project…, End's
+# question while it runs, and the row's context menu.
+themes tokyo-night catppuccin-latte terminal
+size 120 36
+agent
+click "atlas"
+key Ctrl+K a n
+wait "Add an agent"
+capture new-agent
+key Enter
+wait "Continue? [y/n]"
+click "atlas  main"
+key Ctrl+K a t
+wait "Input → shell Shell · atlas"
+click "atlas  main"
+click "❯ Shell  atlas"
+wait "Input → Projects navigator"
+key Ctrl+K a r
+wait "Rename agent or shell"
+capture rename-session
+key Esc
+key Ctrl+K a m
+wait "notes"
+capture move-to-project
+key Esc
+key Ctrl+K a e
+wait "End Shell?"
+capture end-session
+key c
+right-click "❯ Shell  atlas"
+wait "Move to project…"
+capture session-menu
+key Esc

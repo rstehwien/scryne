@@ -32,7 +32,7 @@ use scryne_protocol::types::{Id, Row};
 use serde_json::Value;
 
 use super::commands::Cmd;
-use super::glyphs::{Glyph, Glyphs};
+use super::glyphs::{Glyph, GlyphSet, Glyphs};
 use super::icons;
 use super::model::{Branch, Link, Workspace, field};
 use super::scrollbar::Extent;
@@ -675,7 +675,7 @@ impl Navigator {
         let offers = [Cmd::AddWorkspace].into_iter().chain(self.local_daemon.then_some(Cmd::ConnectThisMachine));
         for (index, cmd) in offers.enumerate() {
             let line = Line::from(vec![
-                Span::styled("+ ", look.styles.of(Role::TextAccent)),
+                Span::styled(format!("{} ", look.glyphs.get(Glyph::Plus)), look.styles.of(Role::TextAccent)),
                 Span::styled(cmd.meta().label, look.styles.of(Role::Text)),
             ]);
             let mut entry = Entry::new(Key::Offer(cmd), vec![line]);
@@ -814,7 +814,7 @@ impl Navigator {
             }
             let key = Key::Action(name.clone(), Some(id.clone()), Cmd::AddFolder);
             let line = Line::styled(
-                format!("{}+ {}", spaces(ROOT_LEAD), Cmd::AddFolder.meta().label),
+                format!("{}{} {}", spaces(ROOT_LEAD), look.glyphs.get(Glyph::Plus), Cmd::AddFolder.meta().label),
                 styles.of(Role::TextMuted),
             );
             entries.push(Entry::new(key, vec![line]));
@@ -1207,7 +1207,7 @@ fn offer_entry(key: Key, lead: usize, look: Look<'_>) -> Entry {
     };
     let line = Line::from(vec![
         Span::raw(spaces(lead)),
-        Span::styled("+ ", look.styles.of(Role::TextAccent)),
+        Span::styled(format!("{} ", look.glyphs.get(Glyph::Plus)), look.styles.of(Role::TextAccent)),
         Span::styled(label, look.styles.of(Role::Text)),
     ]);
     Entry::new(key, vec![line])
@@ -1265,7 +1265,7 @@ fn filter_bar(workspace: &str, project: &Id, filter: &FilesFilter, look: Look<'_
         Span::styled(separator, ground.patch(styles.of(Role::TextMuted))),
         Span::styled("Changed", if filter.changed { chosen } else { other }),
         Span::raw("   "),
-        Span::styled(format!("{} ", look.glyphs.get(Glyph::Search)), styles.of(Role::TextMuted)),
+        Span::styled(format!("{} ", look.glyphs.get(Glyph::Filter)), styles.of(Role::TextMuted)),
         field,
     ]);
     Entry::new(Key::Filter(workspace.to_string(), project.clone()), vec![line])
@@ -1431,9 +1431,15 @@ fn fits(left: &[Span<'_>], extra: &Span<'_>, right: &[Span<'_>], width: usize) -
     used <= width.saturating_sub(MARGIN + if right.is_empty() { 0 } else { right_width + 1 })
 }
 
-/// A branch as a row shows it: `main ↑1 ↓2`, counts of none left out.
+/// A branch as a row shows it: `main ↑1 ↓2`, counts of none left out;
+/// in the nerd set after the branch icon, as the v3.1 mockup draws it
+/// there (its unicode screens draw none).
 fn branch_text(glyphs: &Glyphs, branch: &Branch) -> String {
-    let mut parts = vec![branch.head.clone()];
+    let mut parts = Vec::new();
+    if glyphs.set() == GlyphSet::Nerd {
+        parts.push(glyphs.get(Glyph::Branch).to_string());
+    }
+    parts.push(branch.head.clone());
     for (glyph, count) in [(Glyph::Ahead, branch.ahead), (Glyph::Behind, branch.behind)] {
         if count > 0 {
             let sign = glyphs.get(glyph);
@@ -1546,7 +1552,11 @@ fn badges(workspace: &Workspace, project: &Id, glyphs: &Glyphs, styles: &Styles)
 fn label(workspace: &str, project: Option<&Id>, group: Group, look: Look<'_>, width: usize) -> Entry {
     let muted = look.styles.of(Role::TextMuted);
     let left = vec![Span::raw("  "), Span::styled(group.label(), muted.add_modifier(Modifier::BOLD))];
-    let right = if project.is_some() { vec![Span::styled("+", muted)] } else { Vec::new() };
+    let right = if project.is_some() {
+        vec![Span::styled(look.glyphs.get(Glyph::Plus).to_string(), muted)]
+    } else {
+        Vec::new()
+    };
     Entry::row(Key::Group(workspace.to_string(), project.cloned(), group), aligned(left, right, width), 1)
 }
 
@@ -1665,7 +1675,6 @@ mod tests {
     use serde_json::json;
 
     use super::super::app::text;
-    use super::super::glyphs::GlyphSet;
     use super::super::model::fixtures::*;
     use super::super::model::{Branch, ChangedFile, Changes, RouteKind, Update};
     use super::super::style;
@@ -1803,6 +1812,30 @@ mod tests {
         devbox.apply(Update::Snapshot(vec![project("p8", "kernel", &[])]), now);
         devbox.apply(Update::Link(Link::Disconnected { reason: "unreachable".into(), retry: None }), now);
         vec![archology, host, devbox]
+    }
+
+    /// The nerd set draws Nerd Font icons where the v3.1 mockup's nerd
+    /// screens do: `nf-md-plus` for a label's `+` and Add folder…,
+    /// `nf-md-filter` in the filter bar, and `nf-dev-git_branch` before a
+    /// branch.
+    #[test]
+    fn the_nerd_set_draws_the_mockups_plus_filter_and_branch_icons() {
+        let workspaces = mockup();
+        let mut nav = Navigator::default();
+        nav.activate("archology", &id("p1"));
+        let nerd = Glyphs::new(GlyphSet::Nerd, &BTreeMap::new()).0;
+        let shown = texts(&nav.entries(&workspaces, look(&nerd), 34));
+        let row =
+            |start: &str| shown.iter().find(|row| row.trim_start().starts_with(start)).cloned().unwrap_or_default();
+        assert_eq!(row("AGENTS"), "  AGENTS                        \u{f0415}");
+        assert_eq!(row("FILES"), "  FILES                         \u{f0415}");
+        assert_eq!(row("All"), "    All │ Changed   \u{f0232} filter");
+        assert_eq!(row("\u{f0415} Add folder…"), "   \u{f0415} Add folder…");
+        assert!(row("▸ \u{f024b} scryne").ends_with("\u{e725} main \u{f005d}1"), "{shown:#?}");
+        let unicode = texts(&nav.entries(&workspaces, look(&glyphs()), 34));
+        assert!(unicode.contains(&"   ▸ scryne               main ↑1".to_string()), "{unicode:#?}");
+        assert!(unicode.contains(&"    All │ Changed   ⌕ filter".to_string()), "{unicode:#?}");
+        assert!(unicode.contains(&"   + Add folder…".to_string()), "{unicode:#?}");
     }
 
     #[test]

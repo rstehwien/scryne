@@ -70,10 +70,15 @@ impl Sandbox {
     /// alpha's directories, which may start alpha's daemon (`SCRYNED_BIN`
     /// names the built `scryned`), once its empty state is drawn.
     pub fn started_empty(&self, cols: u16, rows: u16, env: &[(&str, &str)]) -> Tty {
+        self.started_empty_with(cols, rows, "unicode", env)
+    }
+
+    /// [`Sandbox::started_empty`] with the glyph set `glyphs`.
+    pub fn started_empty_with(&self, cols: u16, rows: u16, glyphs: &str, env: &[(&str, &str)]) -> Tty {
         let scryned = programs::scryned().to_string_lossy().into_owned();
         let mut all = vec![("SCRYNED_BIN", scryned.as_str())];
         all.extend_from_slice(env);
-        let tty = self.tui_with(cols, rows, &["--glyphs", "unicode"], &all);
+        let tty = self.tui_with(cols, rows, &["--glyphs", glyphs], &all);
         tty.wait_for("No workspaces.");
         tty
     }

@@ -41,6 +41,11 @@ scripts! {
     menus_palette_and_dialogs => "19-overlays",
     scrollbars => "20-scrollbars",
     sideways_scrolling => "21-sideways",
+    navigator_workspaces_projects_and_groups => "22-navigator",
+    files_filter_modes => "23-files-filter",
+    navigator_empty_states => "24-empty-states",
+    workspace_and_project_dialogs => "25-workspace-dialogs",
+    session_dialogs => "26-session-dialogs",
 }
 
 #[test]
@@ -49,14 +54,15 @@ fn every_script_in_captures_is_a_test() {
 }
 
 /// The themes every widget state has review captures in (spec 017
-/// acceptance 5).
+/// acceptance 5, spec 018 acceptance 6).
 const THEMES: [&str; 3] = ["tokyo-night", "catppuccin-latte", "terminal"];
 
 /// A widget state and the script and capture that show it.
 type Shown = (&'static str, &'static str, &'static str);
 
-/// Each widget of spec 017's Values table, by its name there, with each of
-/// its states and the script and capture that show it.
+/// Each widget of spec 017's Values table, then each row of spec 018's,
+/// by its name there, with each of its states and the script and capture
+/// that show it.
 const WIDGETS: &[(&str, &[Shown])] = &[
     (
         "Panel",
@@ -161,6 +167,124 @@ const WIDGETS: &[(&str, &[Shown])] = &[
             ("mode", "08-hover", "divider-drag"),
         ],
     ),
+    ("Title", &[("Focus mode on", "22-navigator", "workspaces"), ("Focus mode off", "22-navigator", "focus-mode-off")]),
+    (
+        "Workspace",
+        &[
+            ("connected", "22-navigator", "workspaces"),
+            ("stale", "22-navigator", "stale"),
+            ("unreachable", "22-navigator", "stale"),
+        ],
+    ),
+    (
+        "Project",
+        &[
+            ("collapsed, with its branch and badges", "22-navigator", "workspaces"),
+            ("expanded and active", "22-navigator", "one-row-groups"),
+            ("attention count", "22-navigator", "labelled-groups"),
+            ("several folders, no branch", "23-files-filter", "several-folders"),
+        ],
+    ),
+    ("Group", &[("label with +", "22-navigator", "labelled-groups")]),
+    (
+        "Agent, shell",
+        &[
+            ("in its group label's place", "22-navigator", "one-row-groups"),
+            ("under its group label", "22-navigator", "labelled-groups"),
+            ("running", "22-navigator", "labelled-groups"),
+            ("input", "22-navigator", "labelled-groups"),
+            ("error", "22-navigator", "labelled-groups"),
+            ("in No project", "22-navigator", "no-project"),
+        ],
+    ),
+    (
+        "Filter bar",
+        &[
+            ("All in the focused group", "23-files-filter", "all"),
+            ("Changed in the focused group", "23-files-filter", "changed"),
+            ("name filter", "23-files-filter", "name-filter"),
+            ("unfocused", "23-files-filter", "unfocused"),
+        ],
+    ),
+    (
+        "Project folder",
+        &[
+            ("collapsed, with its branch", "23-files-filter", "several-folders"),
+            ("expanded", "23-files-filter", "many"),
+        ],
+    ),
+    (
+        "Folder, file",
+        &[
+            ("folders first, collapsed and expanded", "23-files-filter", "all"),
+            ("Git status letters and change marks", "23-files-filter", "all"),
+            ("hidden", "23-files-filter", "all"),
+            ("ignored", "23-files-filter", "all"),
+            ("hidden left out", "23-files-filter", "hidden-off"),
+            ("past 2000 entries", "23-files-filter", "many"),
+        ],
+    ),
+    ("Add folder", &[("normal", "23-files-filter", "all")]),
+    ("Selected row", &[("selected", "22-navigator", "one-row-groups")]),
+    ("Navigator area", &[("normal", "22-navigator", "workspaces")]),
+];
+
+/// What spec 018's acceptance 6 asks review captures to show, the navigator
+/// with several workspaces, the filter modes and each empty state, and the
+/// dialogs 018 adds, each with the script and capture that show it.
+const NAVIGATOR: &[(&str, &[Shown])] = &[
+    ("Several workspaces", &[("connected", "22-navigator", "workspaces"), ("one stale", "22-navigator", "stale")]),
+    (
+        "Filter modes",
+        &[
+            ("All", "23-files-filter", "all"),
+            ("Changed", "23-files-filter", "changed"),
+            ("name filter", "23-files-filter", "name-filter"),
+            ("Show hidden files off", "23-files-filter", "hidden-off"),
+        ],
+    ),
+    (
+        "Empty states",
+        &[
+            ("no workspaces", "24-empty-states", "no-workspaces"),
+            ("no workspaces, a local daemon answering", "24-empty-states", "daemon-answers"),
+            ("a workspace with no projects", "24-empty-states", "no-projects"),
+            ("a project without sessions", "24-empty-states", "project-without-sessions"),
+        ],
+    ),
+    (
+        "Workspace dialogs",
+        &[
+            ("Add workspace… for this machine", "25-workspace-dialogs", "add-this-machine"),
+            ("Add workspace… over SSH", "25-workspace-dialogs", "add-ssh"),
+            ("Add workspace… for a container", "25-workspace-dialogs", "add-container"),
+            ("Add workspace… over WSS, failed", "25-workspace-dialogs", "add-wss-failed"),
+            ("the band's menu", "25-workspace-dialogs", "workspace-menu"),
+            ("Rename workspace…", "25-workspace-dialogs", "rename-workspace"),
+            ("Remove workspace…", "25-workspace-dialogs", "remove-workspace"),
+            ("Forget and revoke…", "25-workspace-dialogs", "forget-and-revoke"),
+        ],
+    ),
+    (
+        "Project dialogs",
+        &[
+            ("New project…", "25-workspace-dialogs", "new-project"),
+            ("Add folder…", "25-workspace-dialogs", "add-folder"),
+            ("Rename project…", "25-workspace-dialogs", "rename-project"),
+            ("Remove project… with sessions", "25-workspace-dialogs", "remove-project-with-sessions"),
+            ("Remove from project refused", "25-workspace-dialogs", "last-folder"),
+        ],
+    ),
+    (
+        "Agent and shell dialogs",
+        &[
+            ("New agent here", "26-session-dialogs", "new-agent"),
+            ("Rename agent or shell…", "26-session-dialogs", "rename-session"),
+            ("Move to project…", "26-session-dialogs", "move-to-project"),
+            ("End agent or shell…", "26-session-dialogs", "end-session"),
+            ("the row's menu", "26-session-dialogs", "session-menu"),
+        ],
+    ),
 ];
 
 /// States no screen draws today, so no capture can show them, with why;
@@ -170,43 +294,62 @@ const NOT_DRAWN: &[(&str, &str, &str)] = &[
     ("Session footer", "held elsewhere", "a capture script drives one client, and only a second one holds control"),
 ];
 
-/// The first column of the Values table in spec 017.
-fn values_table_widgets() -> Vec<String> {
-    let path = scryne_integration_tests::programs::repo_root().join("specs").join("017-visual-design-spec.md");
+/// The first column of the Values table in `spec`, whose header starts
+/// with `header`.
+fn values_table(spec: &str, header: &str) -> Vec<String> {
+    let path = scryne_integration_tests::programs::repo_root().join("specs").join(spec);
     let spec = std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
     let table = spec.split("## Values").nth(1).expect("the spec's Values section");
     table
         .lines()
-        .skip_while(|line| !line.starts_with("| Element"))
+        .skip_while(|line| !line.starts_with(header))
         .skip(2)
         .take_while(|line| line.starts_with('|'))
         .map(|line| line.trim_start_matches('|').split('|').next().unwrap_or_default().trim().to_string())
         .collect()
 }
 
-#[test]
-fn every_widget_state_has_review_captures_in_three_themes() {
-    let widgets: Vec<&str> = WIDGETS.iter().map(|(widget, _)| *widget).collect();
-    assert_eq!(values_table_widgets(), widgets, "each widget of 017's Values table is mapped to its captures");
+/// Each state of `shown` whose script does not run under every theme of
+/// [`THEMES`] or takes no such capture, said.
+fn uncovered(shown: &[(&str, &[Shown])]) -> Vec<String> {
     let mut missing = Vec::new();
-    for (widget, states) in WIDGETS {
+    for (what, states) in shown {
         for (state, name, shot) in *states {
             let script = capture::load(name);
             let themes: Vec<&str> =
                 THEMES.iter().copied().filter(|theme| !script.setup.themes.iter().any(|t| t == theme)).collect();
             if !themes.is_empty() {
-                missing.push(format!("{widget} {state}: {name} does not run under {}", themes.join(", ")));
+                missing.push(format!("{what} {state}: {name} does not run under {}", themes.join(", ")));
             }
             if !script.captures().any(|taken| taken == *shot) {
-                missing.push(format!("{widget} {state}: {name} has no capture {shot}"));
+                missing.push(format!("{what} {state}: {name} has no capture {shot}"));
             }
         }
     }
+    missing
+}
+
+#[test]
+fn every_widget_state_has_review_captures_in_three_themes() {
+    let widgets: Vec<&str> = WIDGETS.iter().map(|(widget, _)| *widget).collect();
+    let mut tables = values_table("017-visual-design-spec.md", "| Element");
+    tables.extend(values_table("018-navigator-spec.md", "| Row"));
+    assert_eq!(tables, widgets, "each widget of 017's Values table and each row of 018's is mapped to its captures");
+    let missing = uncovered(WIDGETS);
     for (widget, state, _) in NOT_DRAWN {
         assert!(widgets.contains(widget), "{widget} is a Values-table widget");
         let captured = WIDGETS.iter().any(|(w, states)| w == widget && states.iter().any(|(s, ..)| s == state));
         assert!(!captured, "{widget} {state} is both captured and listed as not drawn");
     }
+    assert!(missing.is_empty(), "{}", missing.join("\n"));
+}
+
+/// Spec 018 acceptance 6: review captures show the navigator with several
+/// workspaces, the filter modes and each empty state, in three themes; so
+/// do 018's dialogs.
+#[test]
+fn the_navigators_workspaces_filters_empty_states_and_dialogs_have_review_captures() {
+    let missing = uncovered(NAVIGATOR);
     assert!(missing.is_empty(), "{}", missing.join("\n"));
 }
 

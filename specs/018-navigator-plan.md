@@ -1014,13 +1014,13 @@ Goal: `--empty` sandboxes start with no profiles, projects or roots, and a test 
 Goal: captures show the navigator with several workspaces, the filter modes, each empty state and the new dialogs in three themes, and the coverage test lists 018's rows.
 
 ### Tasks
-- [ ] Scripts `22-navigator` (alpha, beta and a stale workspace; one-row
+- [x] Scripts `22-navigator` (alpha, beta and a stale workspace; one-row
       groups, labelled groups, `No project`), `23-files-filter` (All,
       Changed, name filter, hidden off, the 2000 row), `24-empty-states`,
       `25-workspace-dialogs` (Add workspace…, Remove, Remove project with
       sessions); each in `tests/captures.rs`.
-- [ ] `WIDGETS` gains the Values rows with their states in `THEMES`.
-- [ ] `16-documents-focused` draws the new navigator; fix differences
+- [x] `WIDGETS` gains the Values rows with their states in `THEMES`.
+- [x] `16-documents-focused` draws the new navigator; fix differences
       from the mockup in 018's rows.
 
 ### Acceptance criteria
@@ -1034,6 +1034,83 @@ Goal: captures show the navigator with several workspaces, the filter modes, eac
 
 ### Notes
 - `SCRYNE_CAPTURES` per `captures/README.md`.
+
+### Evidence
+
+- **Modules changed.** `integration-tests/src/capture.rs` (leading steps
+  `empty`, a run from `Sandbox::empty` whose daemon Add workspace… starts
+  is stopped by a `Detached` guard, refused with `agent`, `stop beta` or
+  `restart`; `file "PATH" "TEXT"` and `files "FOLDER" COUNT`, written
+  into alpha's work folder before `scry tui` starts; `Setup.empty`,
+  `Setup.writes`, `Write`); `integration-tests/src/sandbox.rs`
+  (`Sandbox::started_empty_with`, a glyph set); `captures/README.md` (the
+  three steps); `tests/captures.rs` (`WIDGETS` gains 018's eleven Values
+  rows, the test reading both specs' tables; `NAVIGATOR`, spec acceptance
+  6 and 018's dialogs; `uncovered` shared); `fixtures/fixture-agent.sh`
+  and `.ps1` (answered `n`, the agent reports `error` and waits in error
+  until ended; `y` and the resume rule's `resumed` are unchanged);
+  `tui/glyphs.rs` (`plus`, `nf-md-plus` / `+` / `+`, a chrome icon;
+  `filter`'s unicode form is `⌕`); `tui/navigator.rs` (a label's `+`, Add
+  folder… and the empty states' offers draw `plus`; the filter bar's field
+  draws `filter`, not `search`; in the nerd set a branch follows
+  `nf-dev-git_branch`); `docs/tui-design.md` glyph table and
+  `docs/tui-walkthrough.md`'s glyph check sample (`plus`, `filter` as
+  `⌕`).
+- **Captures added.** `22-navigator` (workspaces, one-row-groups,
+  labelled-groups, no-project, focus-mode-off, stale), `23-files-filter`
+  (all, changed, name-filter, hidden-off, unfocused, several-folders,
+  many), `24-empty-states` (no-workspaces, no-projects,
+  project-without-sessions, daemon-answers), `25-workspace-dialogs`
+  (add-this-machine, add-ssh, add-container, add-wss-failed,
+  workspace-menu, rename-workspace, remove-workspace, forget-and-revoke,
+  new-project, add-folder, rename-project, remove-project-with-sessions,
+  last-folder), `26-session-dialogs` (new-agent, rename-session,
+  move-to-project, end-session, session-menu); each in tokyo-night,
+  catppuccin-latte and terminal, and checked for no RGB colour under
+  16 colours and `NO_COLOR`.
+- **Tests added.** captures: `navigator_workspaces_projects_and_groups`,
+  `files_filter_modes`, `navigator_empty_states`,
+  `workspace_and_project_dialogs`, `session_dialogs`,
+  `the_navigators_workspaces_filters_empty_states_and_dialogs_have_review_captures`
+  (spec acceptance 6); navigator:
+  `the_nerd_set_draws_the_mockups_plus_filter_and_branch_icons` (fails
+  with the literal `+`, the `search` icon or no branch icon). capture's
+  parser tests gained `empty`, `file` and `files` and their refusals;
+  `every_widget_state_has_review_captures_in_three_themes` now also maps
+  018's rows.
+- **Test count.** 907 before, 914 after.
+- **Checks.** All nine pass: fmt, clippy, test (914 passed), both wasm
+  builds, Windows clippy and build, `cargo audit` (warnings only),
+  `cargo deny check licenses`. `shellcheck` passes on the fixture agent.
+- **Existing tests changed.** No navigator text changed in the unicode
+  or ascii sets apart from the ascii filter field's icon (`/` to `=`),
+  which no test names. `16-documents-focused` clicks `"atlas  "`, not
+  `"atlas  main"`: in the nerd set the branch icon now comes between.
+  glyphs' sample and icon tests count the `plus` icon (31 cells).
+- **Mockup differences fixed** (`16-documents-focused` against
+  `scry-v3-documents-focused-nerd.txt`): a label's `+` and `+ Add folder…`
+  draw `nf-md-plus`, the filter field `nf-md-filter`, and a branch leads
+  with `nf-dev-git_branch`, as the nerd screens draw them; the unicode
+  screens are unchanged (`+`, `⌕`, no branch mark). These reverse Phase
+  01's literal `+` and Phase 06's `search` icon. Left: the navigator is 38
+  columns, the mockup's 34 (the layout's, 019); a group of one draws at
+  its label's place with its last folder, as the spec says, where the
+  mockup draws two labelled groups.
+- **Deviations.** A fifth script, `26-session-dialogs`, holds the
+  agent and shell dialogs Phase 08 left to this phase, so
+  `25-workspace-dialogs` stays the workspace and project dialogs. A
+  "stale workspace" is beta once its daemon stops (the sandbox has two).
+  The error state comes from the fixture agent answered `n`, which works
+  the same with `sh` and PowerShell. A project with no folders or sessions
+  ("No folders, agents or shells") cannot be reached from `scry tui`, as
+  New project… needs a folder (questions 03, 5), so no capture shows it;
+  navigator tests cover it. The refusal of a last folder shows as the
+  Ctrl+K p menu's reason. Captures with a temporary path in the status
+  line vary between runs.
+- **Drafts used.** Questions 03, 5 (empty state 3 is a project without
+  sessions).
+- **Developer observations.** None added; Phase 12 already compares the
+  018 captures with the mockup per theme.
 
 ## Phase 11 - Walkthrough and docs
 

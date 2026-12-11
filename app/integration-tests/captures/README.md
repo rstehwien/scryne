@@ -20,7 +20,7 @@ captures grouped by theme. A relative `SCRYNE_CAPTURES` is taken from
 Every script starts `scry tui --glyphs unicode` (or the set `glyphs`
 names) against a new TUI sandbox (workspace `alpha` with projects `atlas`
 and `notes`, workspace `beta` with `beacon`, built from `../fixtures/`) once
-the navigator shows both workspaces. `NO_COLOR` and `COLORTERM` are empty
+the navigator shows both workspaces (or, with `empty`, none). `NO_COLOR` and `COLORTERM` are empty
 unless `env` sets them, so with no `theme` a script draws in 16 colours.
 
 Each script also runs under the `terminal` theme, with no theme and
@@ -34,7 +34,7 @@ makes is not repeated. Only the script's own runs are written to the page.
 One step per line. Blank lines and lines starting with `#` are ignored.
 Text goes in double quotes and cannot hold a double quote. Leading steps
 come before every step that drives `scry tui`, in any order, each once
-(`env` once per name); a theme's name is lowercase letters, digits and
+(`env` once per name, `file` and `files` any number of times); a theme's name is lowercase letters, digits and
 hyphens.
 
 | Step | What it does |
@@ -45,6 +45,9 @@ hyphens.
 | `env NAME VALUE` | Leading: sets the variable for `scry tui`; a value with spaces, or an empty one, goes in double quotes |
 | `glyphs SET` | Leading: starts `scry tui --glyphs SET`, `nerd`, `unicode` or `ascii` |
 | `agent` | Leading: alpha's daemon also offers the fixture agent's launch profile, Fixture agent (`../fixtures/fixture-agent.sh`, `.ps1` on Windows), so New agent here starts it |
+| `empty` | Leading: starts from a sandbox with no connection profiles, projects or roots, once `scry tui` shows `No workspaces.`; alpha's daemon does not run until Add workspace… starts it, and it is stopped when the run ends. Not with `agent`, `stop beta` or `restart` |
+| `file "PATH" "TEXT"` | Leading, any number: writes the text to PATH in alpha's work folder (`atlas/.env`; `atlas` and `notes` are its projects' folders), making its folders |
+| `files "FOLDER" COUNT` | Leading, any number: writes COUNT empty files, `entry-0000.md` on, into FOLDER in alpha's work folder |
 | `key KEY ...` | Keys pressed one after another |
 | `type "TEXT"` | Text typed in one write |
 | `click TARGET` | A left click |

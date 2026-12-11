@@ -1,0 +1,79 @@
+# The workspace and project dialogs (018 Phase 10). Add workspace… on each
+# route, and a WSS login that fails, keeping its values; the band's
+# context menu, with Edit workspace settings… unavailable; Rename
+# workspace…, Remove workspace… and Forget and revoke…; New project… and
+# Add folder… completing a path from the home; Rename project…; Remove
+# project… of a project with a shell, offering Keep running; and Remove
+# from project refused for a project's last folder.
+themes tokyo-night catppuccin-latte terminal
+size 120 36
+key Ctrl+K p n
+wait "asks nothing"
+capture add-this-machine
+key Right
+wait "user@host"
+capture add-ssh
+key Right
+wait "the container's name"
+capture add-container
+key Right Right
+wait "wss://host:port/rpc"
+key Tab
+type "wss://127.0.0.1:9/rpc"
+key Tab
+type "ws-sandbox"
+key Tab Tab
+type "secret"
+key Enter
+wait "Not added:"
+capture add-wss-failed
+key Esc
+right-click "▣ beta" +2,0
+wait "Edit workspace settings…"
+hover "Edit workspace settings…"
+wait "protocol 0.3"
+capture workspace-menu
+key Esc
+click "▣ beta" +2,0
+key Ctrl+K p m
+wait "Rename workspace"
+type "-2"
+capture rename-workspace
+key Esc
+key Ctrl+K p x
+wait "Remove workspace beta?"
+capture remove-workspace
+key c
+key Ctrl+K p v
+wait "Forget and revoke beta?"
+capture forget-and-revoke
+key c
+click "atlas"
+key Ctrl+K p p
+wait "In workspace alpha, for every client"
+type "drafts"
+key Tab
+type "~/work/"
+capture new-project
+key Esc
+key Ctrl+K p d
+wait "Project atlas in workspace alpha"
+type "~/work/n"
+key Tab
+capture add-folder
+key Esc
+key Ctrl+K p e
+wait "Rename project"
+capture rename-project
+key Esc
+key Ctrl+K a t
+wait "Input → shell Shell · atlas"
+click "◇ atlas" +2,0
+key Ctrl+K p o
+wait "Remove project atlas?"
+capture remove-project-with-sessions
+key c
+key Ctrl+K p u
+wait "last folder"
+capture last-folder
+key Esc

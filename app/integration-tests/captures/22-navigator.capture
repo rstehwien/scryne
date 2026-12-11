@@ -1,0 +1,63 @@
+# The navigator (018 Phase 10): workspaces as bands with their route and
+# connection mark, projects as sub-headers with their branch and badges,
+# all collapsed; atlas with one agent and one shell, each in its group
+# label's place; then two of each under AGENTS and SHELLS labels, one
+# agent asking (`? input`), the other in error (`✗`, answered `n`) and a
+# row hovered; a shell left in `No project` once notes is
+# removed with Keep running; Focus mode off, with atlas and beacon both
+# expanded; and beta stale once its daemon stops.
+themes tokyo-night catppuccin-latte terminal
+size 120 44
+agent
+wait "▸ ◇ beacon"
+capture workspaces
+click "atlas"
+key Ctrl+K p a
+wait "FILES"
+key Ctrl+K a n
+wait "Add an agent"
+key Enter
+wait "Continue? [y/n]"
+click "FILES"
+key Ctrl+K a t
+wait "Input → shell Shell · atlas"
+wait "❯ Shell  atlas"
+click "❯ Shell  atlas"
+capture one-row-groups
+click "FILES"
+key Ctrl+K a n
+wait "Add an agent"
+key Enter
+wait "AGENTS"
+wait "? 2"
+type "n"
+key Enter
+wait "✗ error"
+click "FILES"
+key Ctrl+K a t
+wait "SHELLS"
+hover "SHELLS" +0,1
+capture labelled-groups
+click "notes"
+key Ctrl+K p a
+wait "+ New shell here"
+click "+ New shell here"
+wait "Input → shell Shell · notes"
+click "FILES"
+key Ctrl+K p o
+wait "Remove project notes?"
+key Enter
+wait "No project"
+capture no-project
+click "Focus mode ◉"
+wait "Focus mode ○"
+click "◇ atlas" +2,0
+key Right
+wait "AGENTS"
+click "◇ beacon" +2,0
+key Right
+wait "+ New shell here"
+capture focus-mode-off
+stop beta
+wait "◌ stale"
+capture stale

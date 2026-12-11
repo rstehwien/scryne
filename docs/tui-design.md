@@ -216,8 +216,9 @@ Glyph shape carries the meaning and color reinforces it, so monochrome terminals
 | `folder-open` | Expanded folder | `nf-md-folder_open` | `▾` | `v` |
 | `source` / `preview` / `diff` | Presentation segments | `nf-md-code_braces` / `nf-md-eye` / `nf-md-file_compare` | `≡` / `◉` / `±` | `{}` / `o` / `+-` |
 | `close` / `modified` | Tab close button; unsaved changes | `nf-md-close` / `nf-md-circle_medium` | `×` / `●` | `x` / `+` |
-| `filter` / `search` | Filter bar; pickers | `nf-md-filter` / `nf-md-magnify` | `▽` / `⌕` | `=` / `/` |
+| `filter` / `search` | Filter bar; pickers | `nf-md-filter` / `nf-md-magnify` | `⌕` / `⌕` | `=` / `/` |
 | `history` | Terminal history view | `nf-md-history` | `↺` | `<<` |
+| `plus` | A group label's `+`, Add folder… and an empty state's offers | `nf-md-plus` | `+` | `+` |
 
 The chrome icons' `unicode` and `ascii` forms other than the workspaces' are drafts ([017 questions 03](../specs/017-visual-design-questions-03.md), question 5). A file's own icon comes from the [file-type table](#icons), in `nerd` only; `unicode` and `ascii` draw `file`'s mark for every file. Help › Glyph check shows each set's chrome icons under its status marks, and the `nerd` file-type icons.
 

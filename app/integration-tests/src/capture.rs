@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use crate::Detached;
 use crate::html::{self, Entry};
 use crate::keys::{Button, Key, Pointer};
 use crate::sandbox::Sandbox;
@@ -48,11 +49,62 @@ pub struct Setup {
     pub glyphs: Option<String>,
     /// Whether alpha's daemon offers the fixture agent's launch profile.
     pub agent: bool,
+    /// Whether the run starts from [`Sandbox::empty`]: no connection
+    /// profiles, projects or roots.
+    pub empty: bool,
+    /// Files written into alpha's work folder before `scry tui` starts.
+    pub writes: Vec<Write>,
 }
 
 impl Default for Setup {
     fn default() -> Self {
-        Self { size: SIZE, theme: None, themes: Vec::new(), env: BTreeMap::new(), glyphs: None, agent: false }
+        Self {
+            size: SIZE,
+            theme: None,
+            themes: Vec::new(),
+            env: BTreeMap::new(),
+            glyphs: None,
+            agent: false,
+            empty: false,
+            writes: Vec::new(),
+        }
+    }
+}
+
+/// What a leading `file` or `files` step writes into alpha's work folder,
+/// at a relative path whose folders are separated by `/`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Write {
+    /// `file "PATH" "TEXT"`: the text, at PATH.
+    File(String, String),
+    /// `files "FOLDER" COUNT`: COUNT empty files, `entry-0000.md` on, in
+    /// FOLDER.
+    Entries(String, u16),
+}
+
+impl Write {
+    /// Writes it under `work`, making the folders it needs.
+    fn apply(&self, work: &Path) {
+        let under = |path: &str| path.split('/').fold(work.to_path_buf(), |at, part| at.join(part));
+        let made =
+            |dir: &Path| std::fs::create_dir_all(dir).unwrap_or_else(|error| panic!("{}: {error}", dir.display()));
+        let write = |path: &Path, text: &str| {
+            std::fs::write(path, text).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+        };
+        match self {
+            Self::File(path, text) => {
+                let path = under(path);
+                made(path.parent().expect("a file's folder"));
+                write(&path, text);
+            }
+            Self::Entries(folder, count) => {
+                let folder = under(folder);
+                made(&folder);
+                for n in 0..*count {
+                    write(&folder.join(format!("entry-{n:04}.md")), "");
+                }
+            }
+        }
     }
 }
 
@@ -157,7 +209,7 @@ fn named(name: &str) -> bool {
 }
 
 /// The steps that may only lead a script, before `scry tui` starts.
-const LEADING: [&str; 5] = ["theme", "themes", "env", "glyphs", "agent"];
+const LEADING: [&str; 8] = ["theme", "themes", "env", "glyphs", "agent", "empty", "file", "files"];
 
 /// Parses the script `name`; an error names the line.
 pub fn parse(name: &str, source: &str) -> Result<Script, String> {
@@ -188,6 +240,12 @@ pub fn parse(name: &str, source: &str) -> Result<Script, String> {
     }
     if script.captures().next().is_none() {
         return Err(format!("{name}: no capture"));
+    }
+    if script.setup.empty {
+        let alone = |step: &Step| matches!(step, Step::StopBeta | Step::Restart(_));
+        if script.setup.agent || script.steps.iter().any(alone) {
+            return Err(format!("{name}: empty starts with no alpha to offer an agent, stop beta in or restart"));
+        }
     }
     Ok(script)
 }
@@ -220,6 +278,18 @@ fn lead(word: &str, rest: &str, setup: &mut Setup) -> Result<(), String> {
         "agent" if setup.agent => return Err("a second agent".into()),
         "agent" if !rest.is_empty() => return Err(format!("nothing may follow agent: {rest}")),
         "agent" => setup.agent = true,
+        "empty" if setup.empty => return Err("a second empty".into()),
+        "empty" if !rest.is_empty() => return Err(format!("nothing may follow empty: {rest}")),
+        "empty" => setup.empty = true,
+        "file" => {
+            let (path, text) = quoted(rest)?;
+            setup.writes.push(Write::File(relative(&path)?, only_text(text)?));
+        }
+        "files" => {
+            let (folder, count) = quoted(rest)?;
+            let count = count.parse().ok().filter(|&n| n > 0).ok_or("files \"FOLDER\" COUNT, COUNT 1 to 65535")?;
+            setup.writes.push(Write::Entries(relative(&folder)?, count));
+        }
         "env" => {
             let (name, value) = variable(rest)?;
             if setup.env.contains_key(&name) {
@@ -230,6 +300,17 @@ fn lead(word: &str, rest: &str, setup: &mut Setup) -> Result<(), String> {
         _ => unreachable!("{word} is not a leading step"),
     }
     Ok(())
+}
+
+/// A path inside alpha's work folder: names separated by `/`, none empty,
+/// `.` or `..`.
+fn relative(path: &str) -> Result<String, String> {
+    let fine = |part: &str| !part.is_empty() && part != "." && part != ".." && !part.contains(['\\', ':']);
+    if path.split('/').all(fine) {
+        Ok(path.to_string())
+    } else {
+        Err(format!("a path inside the work folder is names separated by /: {path:?}"))
+    }
 }
 
 /// A theme's name: it names files, as a capture's does.
@@ -448,12 +529,28 @@ const SETTLE: Duration = Duration::from_secs(5);
 /// run has its own sandbox, since a script may change files, drafts and
 /// sessions a second run would start from.
 pub fn run(script: &Script, variant: &Variant) -> Vec<Taken> {
-    let mut sandbox = if script.setup.agent { Sandbox::with_agent() } else { Sandbox::new() };
+    let mut sandbox = match (script.setup.empty, script.setup.agent) {
+        (true, _) => Sandbox::empty(),
+        (false, true) => Sandbox::with_agent(),
+        (false, false) => Sandbox::new(),
+    };
+    for write in &script.setup.writes {
+        write.apply(&sandbox.alpha.work);
+    }
     if let Some(theme) = &variant.theme {
         sandbox.write_theme(theme);
     }
+    // Stops the daemon Add workspace… starts in an empty sandbox, after
+    // `scry tui` and before the sandbox's own.
+    let _started = script.setup.empty.then(|| Detached::started_by(&sandbox.alpha, None));
     let env: Vec<(&str, &str)> = variant.env.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
-    let start = |sandbox: &Sandbox, (cols, rows): (u16, u16)| sandbox.started_with(cols, rows, script.glyphs(), &env);
+    let start = |sandbox: &Sandbox, (cols, rows): (u16, u16)| {
+        if script.setup.empty {
+            sandbox.started_empty_with(cols, rows, script.glyphs(), &env)
+        } else {
+            sandbox.started_with(cols, rows, script.glyphs(), &env)
+        }
+    };
     let mut size = script.setup.size;
     let mut tty = start(&sandbox, size);
     let mut held = None;
@@ -695,6 +792,9 @@ env LABEL "two words"
 env EMPTY ""
 glyphs ascii
 agent
+file "atlas/.env" "SECRET=1"
+files "notes/many" 2005
+file "first/plan.md" ""
 size 172 48
 size 100 30
 key Enter
@@ -712,8 +812,16 @@ capture start
                 env: env.map(|(name, value)| (name.to_string(), value.to_string())).into(),
                 glyphs: Some("ascii".into()),
                 agent: true,
+                empty: false,
+                writes: vec![
+                    Write::File("atlas/.env".into(), "SECRET=1".into()),
+                    Write::Entries("notes/many".into(), 2005),
+                    Write::File("first/plan.md".into(), String::new()),
+                ],
             }
         );
+        let empty = parse("24-empty", "empty\nfile \"first/plan.md\" \"# Plan\"\nkey Enter\ncapture start").unwrap();
+        assert!(empty.setup.empty);
         assert_eq!(script.glyphs(), "ascii");
         // A second leading size is a resize, and ends the leading steps.
         assert_eq!(
@@ -783,6 +891,20 @@ capture start
             ("size 80 24\nsize 90 30\nenv X 1", "bad line 3: env comes before every other step"),
             ("capture first\nglyphs nerd", "bad line 2: glyphs comes before every other step"),
             ("key Enter\nthemes a", "bad line 2: themes comes before every other step"),
+            ("empty\nempty", "bad line 2: a second empty"),
+            ("empty now", "bad line 1: nothing may follow empty: now"),
+            ("key Enter\nempty", "bad line 2: empty comes before every other step"),
+            ("empty\nagent", "bad: empty starts with no alpha to offer an agent, stop beta in or restart"),
+            (
+                "empty\nkey Enter\nstop beta",
+                "bad: empty starts with no alpha to offer an agent, stop beta in or restart",
+            ),
+            ("file atlas \"x\"", "bad line 1: text goes in double quotes: atlas \"x\""),
+            ("file \"atlas/x\"", "bad line 1: text goes in double quotes: "),
+            ("file \"../x\" \"\"", "bad line 1: a path inside the work folder is names separated by /: \"../x\""),
+            ("file \"/x\" \"\"", "bad line 1: a path inside the work folder is names separated by /: \"/x\""),
+            ("files \"notes/many\" 0", "bad line 1: files \"FOLDER\" COUNT, COUNT 1 to 65535"),
+            ("files \"notes/many\"", "bad line 1: files \"FOLDER\" COUNT, COUNT 1 to 65535"),
         ] {
             assert_eq!(refused(source), said, "{source}");
         }

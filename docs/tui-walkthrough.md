@@ -1289,9 +1289,9 @@ Needs a Nerd Font Mono font, such as `JetBrainsMono Nerd Font Mono`.
 **Expected:**
 - Step 1: under each set's status marks is a second row of chrome icons:
   the workspace by route (local, remote, container), project, branch, open
-  folder, Source, Preview, Diff, close, modified, filter, search and history
-  (`|▣|▣|▣|◇|⎇|▾|≡|◉|±|×|●|▽|⌕|↺|` in unicode, `# # # * @ v {} o +- x + =
-  / <<` in ascii). Below, `File types in nerd` shows three rows of file-type
+  folder, Source, Preview, Diff, close, modified, filter, search, history
+  and plus (`|▣|▣|▣|◇|⎇|▾|≡|◉|±|×|●|⌕|⌕|↺|+|` in unicode, `# # # * @ v {} o
+  +- x + = / << +` in ascii). Below, `File types in nerd` shows three rows of file-type
   icons. Every icon fills one cell and the bars line up.
 - Step 3: in nerd, Changes and Files rows carry their file type's icon (the
   Markdown mark on `README.md`), folders a folder and the expanded root an
