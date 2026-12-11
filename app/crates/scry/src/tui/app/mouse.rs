@@ -535,6 +535,7 @@ impl App {
     /// Handles a mouse event.
     pub fn mouse(&mut self, event: MouseEvent) -> Vec<Effect> {
         let mut effects = self.mouse_inner(event);
+        self.settle_list_notice();
         self.preview_theme();
         if self.take_dirty() {
             effects.push(Effect::Persist);
@@ -711,8 +712,9 @@ impl App {
                     if let Err(reason) = self.check(cmd, &menu.target) {
                         // Refused: the menu stays, its reason in the status
                         // line.
-                        self.notice = Some(format!("{}: {reason}", cmd.meta().label));
+                        let notice = format!("{}: {reason}", cmd.meta().label);
                         self.overlay = Some(Overlay::Context(menu));
+                        self.notify_in_list(notice);
                         return Vec::new();
                     }
                     self.invoke(cmd, menu.target)
@@ -825,7 +827,7 @@ impl App {
     fn menu_click(&mut self, cmd: Cmd) -> Vec<Effect> {
         let target = self.capture();
         if let Err(reason) = self.check(cmd, &target) {
-            self.notice = Some(format!("{}: {reason}", cmd.meta().label));
+            self.notify_in_list(format!("{}: {reason}", cmd.meta().label));
             return Vec::new();
         }
         self.menu = None;

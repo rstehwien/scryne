@@ -124,6 +124,10 @@ pub struct App {
     now: Instant,
     /// A message for the status line, such as a settings problem.
     notice: Option<String>,
+    /// A notice an open list gave about one of its rows, such as why a
+    /// click on it was refused, with the row named then: it shows while
+    /// that row is named and clears when the list closes.
+    list_notice: Option<(String, Option<Hit>)>,
     /// The navigator's content width at the last draw.
     width: usize,
     layouts: Layouts,
@@ -203,6 +207,7 @@ impl App {
             theming: Theming::default(),
             now: Instant::now(),
             notice: (!warnings.is_empty()).then(|| warnings.join("; ")),
+            list_notice: None,
             width: 40,
             layouts,
             live,
@@ -268,6 +273,11 @@ impl App {
     /// The status line's message.
     pub fn notice(&self) -> Option<&str> {
         self.notice.as_deref()
+    }
+
+    /// The open list's own notice and the row it was about.
+    pub(in crate::tui) fn list_notice(&self) -> Option<&(String, Option<Hit>)> {
+        self.list_notice.as_ref()
     }
 
     /// Terminals of open session views, by workspace name and session ID.
@@ -511,6 +521,26 @@ impl App {
     /// Shows a message in the status line.
     pub(in crate::tui) fn notify(&mut self, text: impl Into<String>) {
         self.notice = Some(text.into());
+    }
+
+    /// Shows a message about the row an open list names, such as why a
+    /// click on it was refused: it gives way when another row is named and
+    /// clears when the list closes (spec Menus 4).
+    pub(in crate::tui) fn notify_in_list(&mut self, text: String) {
+        self.list_notice = Some((text.clone(), self.named_row()));
+        self.notice = Some(text);
+    }
+
+    /// After a key or mouse event: once no list is open, its own notice
+    /// goes with it.
+    fn settle_list_notice(&mut self) {
+        let open = self.menu.is_some() || matches!(self.overlay, Some(Overlay::Picker(..) | Overlay::Context(_)));
+        if !open
+            && let Some((text, _)) = self.list_notice.take()
+            && self.notice.as_deref() == Some(text.as_str())
+        {
+            self.notice = None;
+        }
     }
 
     /// Opens a dialog, which owns the keys, in place of any open one.

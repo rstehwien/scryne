@@ -753,7 +753,7 @@ impl App {
             None => (None, None),
         };
         lead.extend(control_name);
-        if let Some(notice) = self.notice() {
+        if let Some(notice) = self.shown_notice() {
             lead.push(notice.to_string());
         }
         if let Some(menus::Menu::Pending { .. }) = self.menu() {
@@ -763,7 +763,8 @@ impl App {
         if !lead.is_empty() {
             spans.push(Span::styled(format!("{} · ", lead.join(" · ")), plain));
         }
-        spans.push(Span::styled("Input → ", muted));
+        // `ascii` draws no East Asian ambiguous-width arrow.
+        spans.push(Span::styled(if self.glyphs().is_ascii() { "Input -> " } else { "Input → " }, muted));
         spans.push(Span::styled(self.destination(), plain));
         if let Some(Overlay::Resize { .. }) = self.overlay() {
             spans.push(Span::styled(
@@ -776,6 +777,28 @@ impl App {
         }
         let name = row_name.or_else(|| self.overlay_selection().and_then(|hit| hit.name(self)));
         (Line::from(spans), name.or_else(|| self.selection_path()), self.list_hints())
+    }
+
+    /// The notice the status line shows. While a list is shown, a notice
+    /// gives way to the row the list names, so it never cuts away that
+    /// row's description or reason (spec Menus 4); only the list's own
+    /// notice about that same row stays, such as why a click on it was
+    /// refused.
+    fn shown_notice(&self) -> Option<&str> {
+        let notice = self.notice()?;
+        if self.list_hints().is_none() {
+            return Some(notice);
+        }
+        match self.list_notice() {
+            Some((text, row)) if text == notice && *row == self.named_row() => Some(notice),
+            _ => None,
+        }
+    }
+
+    /// The row an open list names in the status line: the hovered one,
+    /// else the selected one.
+    pub(in crate::tui) fn named_row(&self) -> Option<Hit> {
+        self.hover_hit().filter(Hit::is_row).or_else(|| self.overlay_selection())
     }
 
     /// The key hints of an open menu, context menu or picker: the status

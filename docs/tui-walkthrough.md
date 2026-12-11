@@ -180,6 +180,8 @@ Spec area: Layout and discovery 2 and 6.
 - Once the agent asks, `atlas`'s row counts it beside its changed files: `󰭙 1
   󰷈 3` in nerd, `? 1 ± 3` in unicode, and in words in ascii, `input 1 files
   3`, where the branch drops first to make room.
+- In ascii the status line reads `Input -> …`, and breadcrumbs such as a
+  context menu's title separate with `>` (`alpha > atlas`).
 - The choice is saved in `app/target/tui-sandbox/client/tui.toml` and the check
   does not return on the next start without `--reset`.
 
@@ -1752,12 +1754,14 @@ the status line, and right-click.
   settings…, greyed; Remove workspace… and Forget and revoke…. Each ends in
   More….
 - Step 5: the right-click focuses Documents first: its edges turn heavy and
-  the menu acts on the README, its title naming the file. Preview text
+  the menu acts on the README, its title naming the file under its project
+  (`alpha › atlas › README.md`), so the menu is as narrow as its rows. Preview text
   offers Toggle checkbox and Add comment here, then New file here, New
   agent here and New shell here; Source and Diff text offer the last three.
   Cut, Copy, Paste and Copy as Markdown wait for text selection (spec
   020).
-- Step 6: Close, Close others and Keep open; Split right, Split down and
+- Step 6: titled `alpha › atlas › README.md`, as in step 5: Close, Close
+  others and Keep open; Split right, Split down and
   Move panel to group; Copy path and Reveal in Files. Its More… adds Switch
   layout…, Join, Maximize, Reset layout, Rename and the rest of the file's
   and the tab's commands.
@@ -1771,7 +1775,7 @@ the status line, and right-click.
 2. Press Ctrl+K, then `f`. Press ↓ twice, then point at Save, and click it.
 3. Press Esc. Click **Ctrl+P Palette** and type `term`. Point at `Fit
    terminal to panel`, then move the pointer off the palette.
-4. Press Esc twice. Make the window about 100 columns wide, press Ctrl+K,
+4. Press Esc. Make the window about 100 columns wide, press Ctrl+K,
    then `p`, and point at `Edit workspace settings…`.
 
 **Expected:**
@@ -1781,15 +1785,17 @@ the status line, and right-click.
   row ↓ reaches), and the menu's key hints, never a line at the menu's
   foot. Save is greyed: pointed at, the status line gives its reason
   (`select an open document first`), and the click leaves the menu open,
-  `Save: select an open document first` leading the status line.
-- Step 3: the palette's rows show names and keys (`Fit terminal to panel
+  `Save: select an open document first` leading the status line. Pointed
+  at another row, that row's description takes the notice's place.
+- Step 3: the Esc that closes the Ctrl+K menu takes Save's notice with
+  it. The palette's rows show names and keys (`Fit terminal to panel
   Ctrl+K a f`), no category and no reason. Pointed at, Fit says why it
   cannot run (`select a terminal first`); with the pointer off the list,
   the status line names the selected row again: New shell here, and why it
   cannot run here (`select a project, a folder or a file first`).
-- Step 4: the first Esc closes the palette, the second clears Save's
-  notice. The reason (`opens the daemon's settings …`) is cut with `…`
-  before the button and keycaps; nothing is drawn over them.
+- Step 4: Esc closes the palette. The reason (`opens the daemon's settings
+  …`) follows `Input → Ctrl+K menu`, no notice before it, and is cut with
+  `…` before the button and keycaps; nothing is drawn over them.
 
 ### 14.3 The mouse alone
 
@@ -1881,7 +1887,8 @@ the status line, and right-click.
   active tab out of view, until it is selected again.
 - Step 4: Go to tab lists every open tab with its group and project
   (`design.md  Documents · alpha › atlas`), Attention and Projects
-  included. Choosing `tasks.py` scrolls the strip to it and focuses it;
+  included; its target names the focused file under its project
+  (`Target: alpha › atlas › …`), not by its path on the host. Choosing `tasks.py` scrolls the strip to it and focuses it;
   choosing Projects focuses the navigator.
 - Step 5: the middle click closes `design.md` alone. Close others closes
   `README.md` and `routes.rs`, leaving `tasks.py`; a tab with unsaved

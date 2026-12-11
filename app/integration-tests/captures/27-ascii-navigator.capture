@@ -12,9 +12,11 @@ key Right
 wait "- design.md"
 capture navigator
 # A context menu in `ascii` (019 Phase 04): More... and the status line's
-# Layout button, `#`, with no `…` anywhere.
+# Layout button, `#`, with no `…` anywhere; its title `alpha > atlas` and
+# the status line's `Input ->`, with no `›` or `→` (019 Phase 10).
 size 140 32
 right-click "atlas"
 wait "More..."
 wait "# Layout"
+wait "Input -> Context actions · target alpha > atlas"
 capture context-menu

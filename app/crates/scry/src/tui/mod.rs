@@ -19,12 +19,12 @@
 //! | [`navigator`] | The Projects navigator: bands, project rows, the Agents and Shells groups, Files with its filter bar, empty states; disclosure, Focus mode, selection, Reveal in Files, drawing | 01, 018/01, 018/05, 018/06, 018/09, 019/03 |
 //! | [`attention`] | The global attention panel; Go to attention's first item needing input | 01, 019/03 |
 //! | [`about`] | About and the event loop's measurements | 01 |
-//! | [`app`] | The model: focus, keys, mouse, opening, moving and splitting panels; Join, Maximize, closed areas, Close others, middle-click close, right-click focusing first, clicks and the wheel in lists | 01, 02, 019/01, 019/03, 019/05, 019/06 |
-//! | [`screen`] | Drawing groups, tabs, views, the status line with the Layout button and a list's row text and hints, the restore mark, overlays; mouse hits | 02, 019/02, 019/04 |
+//! | [`app`] | The model: focus, keys, mouse, opening, moving and splitting panels; Join, Maximize, closed areas, Close others, middle-click close, right-click focusing first, clicks and the wheel in lists; a list's own notice, cleared as it closes | 01, 02, 019/01, 019/03, 019/05, 019/06, 019/10 |
+//! | [`screen`] | Drawing groups, tabs, views, the status line with the Layout button and a list's row text and hints, the restore mark, overlays; mouse hits; notices giving way to a list's row | 02, 019/02, 019/04, 019/10 |
 //! | [`layout`] | Named TOML layouts: validation, geometry, compact collapse, resizing, routing; Join, Maximize, closed areas per project | 02, 019/01 |
 //! | [`panels`] | Tabs of one view each, remembered placement, Focus-mode visibility | 02 |
 //! | [`commands`] | The command registry: IDs, labels, keys, bindings, targets; the Layout menu; context menus by target kind and their More… | 02, 019/02, 019/03, 019/06 |
-//! | [`actions`] | Target capture and revalidation, breadcrumbs, command handlers, pickers; context kinds, the Layout menu, More…, Go to tab | 02, 019/02, 019/03, 019/06, 019/07 |
+//! | [`actions`] | Target capture and revalidation, breadcrumbs (an open file under its project), command handlers, pickers; context kinds, the Layout menu, More…, Go to tab | 02, 019/02, 019/03, 019/06, 019/07, 019/10 |
 //! | [`palette`], [`menus`] | Fuzzy pickers; the Ctrl+K menu and context menus: label-and-key rows, separators, More… | 02, 019/04, 019/06 |
 //! | [`persist`] | Client state in `tui-state.toml`, with removed workspaces, expansion, filters, Show hidden files and closed areas per project | 02, 018/04, 018/05, 018/06, 019/01 |
 //! | [`terminal`], [`attachments`] | Terminal panels from screen rows; a worker's attachments, input and control | 03 |
@@ -42,7 +42,7 @@
 //! | [`style`] | Style roles; built-in and user themes, role overrides, session colours; `NO_COLOR`; the only module that names a colour | 017/02, 017/04, 017/05 |
 //! | [`theming`] | Theme…: previewing, restoring and keeping a theme | 017/05 |
 //! | [`icons`] | File-type icons by name and extension, adapted from Fresh | 017/06 |
-//! | [`chrome`] | Title rows, dividers with the focused group's heavy edges, keycaps, session footers, drop zones and insert marks; fitting text, `...` in `ascii` | 017/07, 019/04 |
+//! | [`chrome`] | Title rows, dividers with the focused group's heavy edges, keycaps, session footers, drop zones and insert marks; fitting text, `...` and `>` in `ascii` | 017/07, 019/04, 019/10 |
 //! | [`tabstrip`] | Which tabs fit a strip, its scrolling and `‹` `›` caps, revealing a chosen tab | 017/09, 019/03 |
 //! | [`scrollbar`] | Scrollbars: thumb size and place, track paging, thumb dragging, drawing | 017/11, 017/12 |
 //! | [`workspaces`] | Add workspace… and Connect to this machine: the dialog, the login job and its news; Rename, Remove, Forget and revoke… | 018/02, 018/03, 018/04 |

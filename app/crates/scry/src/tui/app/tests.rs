@@ -3387,3 +3387,93 @@ fn a_file_or_session_tabs_more_lists_rename_which_runs() {
         screen(&mut app, 160, 40);
     }
 }
+
+/// 019 Phase 10 (Phase 09 finding 1): an open file's target names it
+/// under its project, `alpha › atlas › docs/design.md`, never by its path
+/// on the host, so the tab's menu, the Ctrl+K menu and the pickers that
+/// title it are no wider than their rows. A file under no root keeps its
+/// path.
+#[test]
+fn an_open_files_target_names_it_under_its_project_not_by_its_host_path() {
+    let mut app = app();
+    let home = Some(crate::tui::panels::ProjectRef { workspace: "alpha".into(), project: "p1".into() });
+    let tab = app.panels.open("documents", Role::Document, home, file_resource("/s/atlas/docs/design.md"));
+    app.set_focus(Point { group: "documents".into(), tab: Some(tab) });
+    let crumb = "alpha › atlas › docs/design.md";
+    assert_eq!(app.breadcrumb(&app.tab_target(tab, "documents".into())), crumb, "the tab's");
+    assert_eq!(app.breadcrumb(&app.capture()), crumb, "the document text's, as the Ctrl+K menu captures it");
+    // With no home, the project listing its root.
+    let loose = app.panels.open("documents", Role::Document, None, file_resource("/s/atlas/README.md"));
+    assert_eq!(app.breadcrumb(&app.tab_target(loose, "documents".into())), "alpha › atlas › README.md");
+    let outside = app.panels.open("documents", Role::Document, None, file_resource("/elsewhere/x.md"));
+    assert_eq!(app.breadcrumb(&app.tab_target(outside, "documents".into())), "alpha › /elsewhere/x.md");
+    // The Ctrl+K menu: its target line, as narrow as its rows allow.
+    app.set_focus(Point { group: "documents".into(), tab: Some(tab) });
+    keys(&mut app, "ctrl+k,f");
+    let rows = screen(&mut app, 160, 40);
+    let target = rows.iter().find(|row| row.contains("Target: ")).expect("the menu's target");
+    assert!(target.contains(&format!("Target: {crumb}")) && !target.contains("/s/"), "{target}");
+    // Go to tab's picker names the same target.
+    keys(&mut app, "esc,ctrl+k,w,o");
+    let rows = screen(&mut app, 160, 40);
+    let target = rows.iter().find(|row| row.contains("Target: ")).expect("the picker's target");
+    assert!(target.contains(&format!("Target: {crumb}")), "{target}");
+}
+
+/// 019 Phase 10 (Phase 09 finding 2): in `ascii` the status line's
+/// `Input ->` and a breadcrumb's `>` draw no East Asian ambiguous-width
+/// arrow.
+#[test]
+fn in_ascii_the_status_lines_input_arrow_and_breadcrumbs_are_ascii() {
+    let mut app = App::new(workspaces(), GlyphSet::Ascii, BTreeMap::new(), false, true);
+    app.focus_group("projects");
+    screen(&mut app, 160, 40);
+    let project = nav_row(&app, &Key::Project("alpha".into(), id("p1")));
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Right), project.x + 3, project.y);
+    assert!(matches!(app.overlay, Some(Overlay::Context(_))), "a context menu");
+    let rows = screen(&mut app, 160, 40);
+    let status = &rows[39];
+    assert!(status.starts_with(" Input -> Context actions · target alpha > atlas"), "{status}");
+    assert!(rows.iter().any(|row| row.contains(" alpha > atlas ")), "the menu's title:\n{}", rows.join("\n"));
+    assert!(!rows.iter().any(|row| row.contains(['→', '›'])), "{}", rows.join("\n"));
+}
+
+/// 019 Phase 10 (Phase 09 finding 3), spec Menus 4: at 100 columns, while
+/// a list is open, a notice never cuts away the row's description: a
+/// refused click's own notice yields once another row is named and clears
+/// when the list closes; one from before the list waits until it closes.
+#[test]
+fn a_notice_never_cuts_away_an_open_lists_row_and_a_refused_clicks_clears_with_the_list() {
+    let (mut app, _) = drawn(GlyphSet::Unicode, "documents");
+    let reason = "scratches are not in this prototype";
+    keys(&mut app, "ctrl+k,f");
+    status_at(&mut app, 100);
+    let scratch = hit_rect(&app, |hit| *hit == Hit::Menu(Row::Command(Cmd::NewScratch)));
+    mouse(&mut app, MouseEventKind::Moved, scratch.x + 2, scratch.y);
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), scratch.x + 2, scratch.y);
+    assert!(app.menu.is_some(), "the menu stays open");
+    let (row, _) = status_at(&mut app, 100);
+    assert!(row.contains(reason), "the clicked row's reason: {row}");
+    // Another row hovered: its description, not the earlier refusal.
+    let find = hit_rect(&app, |hit| *hit == Hit::Menu(Row::Command(Cmd::FindFile)));
+    mouse(&mut app, MouseEventKind::Moved, find.x + 2, find.y);
+    let (row, _) = status_at(&mut app, 100);
+    assert!(row.contains("   Every file under"), "{row}");
+    // Closed, the refusal goes with the list.
+    keys(&mut app, "esc");
+    assert!(app.menu.is_none());
+    let (row, _) = status_at(&mut app, 100);
+    assert!(!row.contains("New scratch"), "{row}");
+    assert_eq!(app.notice(), None);
+    // A notice from before the palette opened waits while it is open; the
+    // palette's longer target needs 150 columns for the row's reason.
+    app.notify("Layout: Default, with every area in its place and nothing hidden");
+    mouse(&mut app, MouseEventKind::Moved, 1, 1);
+    keys(&mut app, "ctrl+p");
+    keys(&mut app, "n,e,w,space,s,c,r,a,t,c,h");
+    let (row, _) = status_at(&mut app, 150);
+    assert!(!row.contains("Layout: Default") && row.contains(&format!("   {reason}")), "{row}");
+    keys(&mut app, "esc");
+    let (row, _) = status_at(&mut app, 150);
+    assert!(row.contains("Layout: Default"), "back once the palette closes: {row}");
+}

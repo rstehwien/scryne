@@ -205,6 +205,7 @@ impl App {
             return Vec::new();
         }
         let mut effects = self.key_inner(key);
+        self.settle_list_notice();
         self.preview_theme();
         if self.take_dirty() {
             effects.push(Effect::Persist);
@@ -437,7 +438,7 @@ impl App {
         match outcome {
             Outcome::Stay => {}
             Outcome::Close => self.menu = None,
-            Outcome::Invalid(feedback) => self.notice = Some(feedback),
+            Outcome::Invalid(feedback) => self.notify_in_list(feedback),
             Outcome::Cancelled(feedback) => {
                 self.menu = None;
                 self.notice = Some(feedback);
@@ -446,7 +447,7 @@ impl App {
                 let target = self.capture();
                 if let Err(reason) = self.check(cmd, &target) {
                     // Stays in the menu, with the reason.
-                    self.notice = Some(format!("{}: {reason}", cmd.meta().label));
+                    self.notify_in_list(format!("{}: {reason}", cmd.meta().label));
                     return Vec::new();
                 }
                 self.menu = None;
@@ -548,6 +549,7 @@ impl App {
                 Vec::new()
             }
             Overlay::Context(mut menu) => {
+                let mut refused = None;
                 match key.code {
                     KeyCode::Esc => return Vec::new(),
                     KeyCode::Up => menu.step(-1),
@@ -555,7 +557,7 @@ impl App {
                     KeyCode::Enter => match menu.current() {
                         Some(Entry::Command(cmd)) => {
                             if let Err(reason) = self.check(cmd, &menu.target) {
-                                self.notice = Some(format!("{}: {reason}", cmd.meta().label));
+                                refused = Some(format!("{}: {reason}", cmd.meta().label));
                             } else {
                                 return self.invoke(cmd, menu.target);
                             }
@@ -569,6 +571,10 @@ impl App {
                     _ => {}
                 }
                 self.overlay = Some(Overlay::Context(menu));
+                // The menu stays open, the reason about its selected row.
+                if let Some(refused) = refused {
+                    self.notify_in_list(refused);
+                }
                 Vec::new()
             }
             Overlay::Copy { text, reason } => {
@@ -626,8 +632,10 @@ impl App {
             return Vec::new();
         };
         if let Some(reason) = &choice.disabled {
-            self.notice = Some(format!("{}: {reason}", choice.label));
+            let notice = format!("{}: {reason}", choice.label);
+            // Open again first, so the notice is about its selected row.
             self.overlay = Some(Overlay::Picker(Box::new(picker), target));
+            self.notify_in_list(notice);
             return Vec::new();
         }
         let pick = choice.value.clone();

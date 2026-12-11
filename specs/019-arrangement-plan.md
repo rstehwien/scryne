@@ -1,7 +1,7 @@
 # Plan 019-arrangement
 
 Spec: [019-arrangement-spec.md](019-arrangement-spec.md).
-Status: approved for implementation by the developer's run-through instruction (2026-12-10).
+Status: Phases 01–10 complete (2026-12-11); Phase 11 deferred by the developer until the daily driver is ready. Open drafts: `019-arrangement-questions-03.md`.
 Open drafts: [019-arrangement-questions-03.md](019-arrangement-questions-03.md).
 
 Findings from 016, 017 and 018 taken in: Phases 01, 03, 04 and 06 (each marked "Finding").
@@ -897,14 +897,14 @@ that are 019's own; tasks are filled in when Phase 09 reports.
 Goal: arrangement, menus and tabs behave as the walkthrough describes.
 
 ### Tasks
-- [ ] An open file's target names it relative to its project
+- [x] An open file's target names it relative to its project
       (`alpha › atlas › README.md`) in a tab's, a document text's, the
       Layout menu's, the Ctrl+K menu's, Find file's and Go to tab's
       breadcrumb, so those menus are no wider than their rows (Phase 09
       finding 1; `actions.rs` `breadcrumb`, `Item::File`).
-- [ ] In `ascii`, the status line's `Input →` and breadcrumbs' `›` use
+- [x] In `ascii`, the status line's `Input →` and breadcrumbs' `›` use
       ascii (`->`, `>`) (Phase 09 finding 2).
-- [ ] While a list is open, the hovered or selected row's description or
+- [x] While a list is open, the hovered or selected row's description or
       reason is never cut away by an earlier notice: a notice from a
       refused click clears when the list closes, or yields its place
       (Phase 09 finding 3; spec Menus 4).
@@ -920,6 +920,55 @@ Goal: arrangement, menus and tabs behave as the walkthrough describes.
 
 ### Notes
 - None.
+
+### Evidence
+
+Implemented 2026-12-10 (implement-spec, Phase 10 subagent). Drafts used:
+none new (questions 03 as earlier phases used them).
+
+- Modules changed: `tui/actions.rs` (`breadcrumb`: an `Item::File` is
+  named through `place` as workspace › project › path under its root, as
+  a Files row is; a file under no root keeps its host path);
+  `tui/chrome.rs` (`spelled`, so `fit_end` and every title and status
+  line: `›` is `>` in `ascii`); `tui/screen.rs` (`Input ->` in `ascii`;
+  `shown_notice`: while a list is shown, a notice gives way to the row
+  the list names unless it is that list's own notice about that row;
+  `named_row`); `tui/app.rs` (`list_notice`, `notify_in_list`,
+  `settle_list_notice`: a list's own notice clears once no list is open,
+  after each key and mouse event); `tui/app/keys.rs` and
+  `tui/app/mouse.rs` (the refusals in the Ctrl+K menu, a context menu and
+  a picker, by click or Enter, and a browsed menu's invalid key, go
+  through `notify_in_list`, the list reopened first); `tui/mod.rs` (module
+  table, 019/10); `integration-tests/captures/27-ascii-navigator.capture`
+  (waits for `Input -> Context actions · target alpha > atlas`);
+  `docs/tui-walkthrough.md` (2.1, 14.1 steps 5–6, 14.2 steps 2–4, 14.5
+  step 4); `docs/tui-design.md` (glyph sets, breadcrumbs, menu rows).
+- Tests added (`tui/app/tests.rs`), each red before its fix:
+  `an_open_files_target_names_it_under_its_project_not_by_its_host_path`
+  (finding 1), `in_ascii_the_status_lines_input_arrow_and_breadcrumbs_are_ascii`
+  (finding 2),
+  `a_notice_never_cuts_away_an_open_lists_row_and_a_refused_clicks_clears_with_the_list`
+  (finding 3, at 100 columns; the palette part at 150, where its longer
+  target leaves the row room).
+- Existing tests changed: `arrangement::the_mouse_alone_wheels_and_clicks_the_menu_the_palette_and_a_context_menu`:
+  the Ctrl+K menu, titled `alpha › atlas › README.md`, is now as narrow
+  as its rows and no longer reaches over the document, so the wheel turns
+  over its rows (the navigator behind, checked unmoved) rather than at
+  the document's text.
+- Test count: 980 before, 983 after.
+- Checks: `cargo fmt --check` pass; `cargo clippy --workspace
+  --all-targets -D warnings` pass; `cargo test --workspace` pass (983);
+  both wasm32 builds pass; Windows cross clippy and build pass; `cargo
+  audit` pass (warnings only); `cargo deny check licenses` pass.
+- Deviations: finding 3 takes both remedies the task names: a refused
+  click's notice clears when its list closes, and while a list is shown
+  any other notice (one from before it opened, or a refusal about a row
+  no longer named) gives way to the named row's description. A
+  `›` anywhere drawn through `chrome::fit_end` is `>` in `ascii`, so a
+  picker's selected-row caret is `>` there too, as the navigator's
+  already was. The walkthrough's changed steps were not rerun through the
+  terminal driver; the tests above cover what they describe.
+- Developer observations added to Phase 11: none.
 
 ## Phase 11 - Developer testing
 

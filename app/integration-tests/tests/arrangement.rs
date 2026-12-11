@@ -314,19 +314,24 @@ fn the_mouse_alone_wheels_and_clicks_the_menu_the_palette_and_a_context_menu() {
     let text = shot.locate("A fixture repository");
 
     // The keycap opens the Ctrl+K root, too long for fourteen rows; the
-    // wheel over it, where the document is behind, scrolls the menu.
+    // wheel over its rows, where the navigator is behind, scrolls the menu
+    // and not the navigator.
     tty.click(shot.locate("Commands"));
     let shot = tty.wait_for("Command palette");
     assert!(!shot.contains("  Help "), "the root overflows:\n{}", shot.text());
-    tty.wheel(text, -2);
+    let target = shot.locate("Target: ");
+    let rows = (target.0 + 4, target.1 + 3);
+    let below = shot.line(shot.size().1 - 2);
+    tty.wheel(rows, -2);
     let shot = tty.wait_gone("Command palette");
     assert!(shot.contains("  Help "), "{}", shot.text());
+    assert_eq!(shot.line(shot.size().1 - 2), below, "the navigator never scrolled:\n{}", shot.text());
 
     // A category, wheeled to its last command, which a click runs.
     tty.click(shot.locate("Views and layout"));
     let shot = tty.wait_for("Ctrl+K w Views and layout");
     assert!(!shot.contains("Theme…"), "{}", shot.text());
-    tty.wheel(text, -10);
+    tty.wheel(rows, -10);
     let shot = tty.wait_for("Theme…");
     tty.click(shot.locate("Theme…"));
     let shot = tty.wait_for("Input → Theme");

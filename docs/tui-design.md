@@ -191,7 +191,7 @@ Scry draws status, kind and tree markers from one table of named glyphs. The gly
 - `unicode` uses standard symbols present in common monospace fonts.
 - `ascii` uses the text forms of the adaptive summaries.
 
-On first start, and from Help › Glyph check, Scry shows a sample row in each set and offers to switch. A terminal cannot report its font, so Scry never guesses. Every glyph is one cell under the Unicode width tables Scry measures with; the table contains no character with default emoji presentation and never appends a variation selector. Terminals configured to draw East Asian ambiguous-width characters double-wide use `ascii`, in which the navigator's disclosure marks are `>` and `v` and its selection mark `>`, not `▸`, `▾` and `›`.
+On first start, and from Help › Glyph check, Scry shows a sample row in each set and offers to switch. A terminal cannot report its font, so Scry never guesses. Every glyph is one cell under the Unicode width tables Scry measures with; the table contains no character with default emoji presentation and never appends a variation selector. Terminals configured to draw East Asian ambiguous-width characters double-wide use `ascii`, in which the navigator's disclosure marks are `>` and `v` and its selection mark `>`, not `▸`, `▾` and `›`; breadcrumbs separate with `>` and the status line reads `Input ->`.
 
 Glyph shape carries the meaning and color reinforces it, so monochrome terminals and `NO_COLOR` lose nothing. Hovering a glyph, or the Help legend, names it. Users can override individual entries in client configuration. Profile `icon` values are glyph names from this table; an unknown name uses the profile kind's glyph.
 
@@ -254,7 +254,7 @@ The status line shows the input destination, for example: Input → agent implem
 
 5. If a command requires a workspace, repository, or resource that cannot be unambiguously resolved, open a target picker.
 
-The palette and progressive menu display a target breadcrumb, such as build-host › payments › agent implementation; a context menu's title is its target. Their command rows distinguish Open, Close, End agent or shell…, and Remove from project.
+The palette and progressive menu display a target breadcrumb, such as build-host › payments › agent implementation; a context menu's title is its target. An open file is named under its project, as its row in Files is (alpha › atlas › docs/design.md), never by its path on the host, so a menu titled by it is no wider than its rows. Their command rows distinguish Open, Close, End agent or shell…, and Remove from project.
 
 Opening an overlay captures stable resource IDs. Background updates cannot retarget it. Execution revalidates existence, connection, permissions, session ownership, and relevant revision. If the target changes or vanishes, explain and require reselection rather than falling back to a different resource.
 
@@ -412,7 +412,7 @@ Pressing the prefix shows a pending indicator immediately and shortcut hints aft
 
 Backspace goes up one category; Escape cancels the sequence; slash enters search within the displayed category. Invalid continuations never leak into a document or shell: a key that means nothing to the pending Ctrl+K closes it with a notice, and one in a browsed menu leaves it open. Keep category order stable and show unavailable actions dimmed, with the reason in the status line when hovered or selected. Clicking the `Ctrl+K Commands` keycap opens the root as a menu; clicking a category opens its commands and clicking a command runs it, so a mouse user reaches every command a key reaches.
 
-Rows in the Ctrl+K menus, context menus and the palette show a command's label and its key only; a menu is as wide as its longest row. The hovered row, or with no pointer over the list the selected row, puts its description in the status line, or for a disabled row its reason, after its whole label when the row was cut. Clicking a disabled row leaves the list open with its reason in the status line. While a list is open its key hints are in the status line, not at its foot. The wheel over a list scrolls that list, never what is behind it, and a click outside a list closes it.
+Rows in the Ctrl+K menus, context menus and the palette show a command's label and its key only; a menu is as wide as its longest row. The hovered row, or with no pointer over the list the selected row, puts its description in the status line, or for a disabled row its reason, after its whole label when the row was cut. Clicking a disabled row leaves the list open with its reason in the status line. While a list is open a notice never cuts away its row's description or reason: one from before the list waits until it closes, and a refused click's gives way when another row is named and goes when the list closes. While a list is open its key hints are in the status line, not at its foot. The wheel over a list scrolls that list, never what is behind it, and a click outside a list closes it.
 
 # Embedded terminal input and mouse interaction
 

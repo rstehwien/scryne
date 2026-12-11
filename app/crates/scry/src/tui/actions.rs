@@ -118,7 +118,17 @@ impl App {
             Item::Entry { workspace, project, segments, .. } => {
                 vec![workspace.clone(), self.project_label(workspace, project), segments.join("/")]
             }
-            Item::File { workspace, path } => vec![workspace.clone(), path.clone()],
+            // An open file under its project, as a file row names it; under
+            // no root, by its path.
+            Item::File { workspace, path } => match self.place(&target.item) {
+                Some(place) if !place.segments.is_empty() => {
+                    let mut parts = vec![workspace.clone()];
+                    parts.extend(place.project.map(|project| self.project_label(workspace, &project)));
+                    parts.push(place.segments.join("/"));
+                    parts
+                }
+                _ => vec![workspace.clone(), path.clone()],
+            },
         };
         parts.join(" › ")
     }

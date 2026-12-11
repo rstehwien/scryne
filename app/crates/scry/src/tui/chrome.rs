@@ -301,10 +301,12 @@ pub fn ellipsis(set: GlyphSet) -> &'static str {
     }
 }
 
-/// `text` with each `…` drawn as `set` draws it.
+/// `text` with each `…` and a breadcrumb's `›` drawn as `set` draws them:
+/// `...` and `>` in `ascii`, which draws no East Asian ambiguous-width
+/// character.
 pub fn spelled(text: &str, set: GlyphSet) -> String {
     match set {
-        GlyphSet::Ascii => text.replace('…', "..."),
+        GlyphSet::Ascii => text.replace('…', "...").replace('›', ">"),
         GlyphSet::Nerd | GlyphSet::Unicode => text.to_string(),
     }
 }
@@ -326,7 +328,7 @@ fn mark_in(mark: &str, room: usize) -> String {
 
 /// `line` fitted to `room` cells: whole when it fits, else cut so that it
 /// ends in `…` (`...` in `ascii`), keeping each span's style. In `ascii`
-/// its own `…` are `...` too.
+/// its own `…` are `...` too, and its `›` are `>`.
 pub fn fit_end(line: &Line<'_>, room: usize, set: GlyphSet) -> Line<'static> {
     let line = Line::from(
         line.spans.iter().map(|span| Span::styled(spelled(&span.content, set), span.style)).collect::<Vec<_>>(),
