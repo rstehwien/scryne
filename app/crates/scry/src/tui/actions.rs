@@ -273,7 +273,15 @@ impl App {
                     return Err("its view is not on screen, so there is nothing to fit it to".into());
                 }
             }
-            Needs::Document => {
+            Needs::Text if let Item::Session { workspace, session, .. } = &target.item => {
+                let term = self.terms().get(&(workspace.clone(), session.as_str().to_string()));
+                let term =
+                    term.filter(|term| term.replica.is_some()).ok_or("its terminal is not open in this client")?;
+                if term.selected().is_none() {
+                    return Err(super::app::NOTHING_SELECTED.into());
+                }
+            }
+            Needs::Document | Needs::Text => {
                 let Item::File { workspace, path } = &target.item else {
                     return Err("select an open document first".into());
                 };
@@ -743,6 +751,9 @@ impl App {
                     self.mark_dirty();
                 }
                 return self.run_editing(cmd, &target);
+            }
+            Cmd::Copy if let Item::Session { workspace, session, .. } = &target.item => {
+                return self.copy_terminal(workspace, session.as_str());
             }
             Cmd::Save
             | Cmd::Undo

@@ -509,6 +509,7 @@ fn right_click_selects_the_row_under_the_pointer_then_opens_its_context_actions(
     assert_eq!(
         menu.commands(),
         [
+            Cmd::Copy,
             Cmd::Open,
             Cmd::RenameSession,
             Cmd::MoveSession,
@@ -518,7 +519,8 @@ fn right_click_selects_the_row_under_the_pointer_then_opens_its_context_actions(
             Cmd::RemoveSession
         ]
     );
-    assert_eq!(menu.entries[4], crate::tui::menus::Entry::Separator, "End begins a group");
+    assert_eq!(menu.entries[1], crate::tui::menus::Entry::Separator, "Copy is a group of its own");
+    assert_eq!(menu.entries[6], crate::tui::menus::Entry::Separator, "End begins a group");
     assert_eq!(menu.entries.last(), Some(&crate::tui::menus::Entry::More));
     let all = shown(&mut app);
     assert!(all.contains(" Resume agent or shell ") && !all.contains("it is still running"), "{all}");
@@ -1071,30 +1073,47 @@ fn term_of<'a>(app: &'a App, session: &str) -> &'a crate::tui::terminal::Term {
 }
 
 #[test]
-fn scroll_history_enters_a_history_view_that_keys_scroll_and_typing_or_escape_leave() {
+fn scroll_history_enters_a_history_view_whose_cursor_keys_move_and_typing_or_escape_leave() {
+    use crate::tui::terminal::Spot;
     let mut app = app();
     attached(&mut app, "s2", 20, 5);
     let start = term_of(&app, "s2").screen_start();
-    // From the Ctrl+K menu: the view stays at the live screen, marked.
+    let caret = |app: &App| term_of(app, "s2").caret.expect("the history view's cursor");
+    // From the Ctrl+K menu: the view stays at the live screen, marked, its
+    // cursor on the bottom line shown.
     assert!(only_persist(&keys(&mut app, "ctrl+k,a,h")));
     assert!(term_of(&app, "s2").history && term_of(&app, "s2").top.is_none());
+    assert_eq!(caret(&app), Spot::new(start + 4, 0), "the screen's last row, the bottom line shown");
     assert!(shown(&mut app).contains("History view at the end"), "{}", shown(&mut app));
-    // Its keys scroll and none reaches the program.
+    // Its keys move the cursor, scrolling to keep it shown, and none
+    // reaches the program. A page key scrolls a page, the cursor along.
     assert_eq!(input(&keys(&mut app, "pageup")), []);
     let paged = term_of(&app, "s2").top.unwrap();
     assert!(paged < start, "a page into history");
-    assert_eq!(input(&keys(&mut app, "up,up,down")), []);
-    assert_eq!(term_of(&app, "s2").top, Some(paged - 1));
-    assert!(shown(&mut app).contains(&format!("History view −{}", start - (paged - 1))));
+    assert_eq!(caret(&app).row, paged + 4, "as far from the top as before");
+    assert_eq!(input(&keys(&mut app, "up,up,down,right,right")), []);
+    assert_eq!(caret(&app), Spot::new(paged + 3, 2));
+    assert_eq!(term_of(&app, "s2").top, Some(paged), "the cursor is shown: no scroll");
+    assert!(shown(&mut app).contains(&format!("History view −{}", start - paged)));
+    keys(&mut app, "home");
+    assert_eq!(caret(&app), Spot::new(paged + 3, 0));
+    keys(&mut app, "end");
+    let text = format!("h{}", paged + 3);
+    assert_eq!(caret(&app), Spot::new(paged + 3, u32::try_from(text.len()).unwrap()), "after {text}");
     assert_eq!(input(&keys(&mut app, "ctrl+home")), []);
-    let first = term_of(&app, "s2").top.unwrap();
-    assert!(first < paged - 1, "the oldest row");
+    assert_eq!((caret(&app), term_of(&app, "s2").top), (Spot::new(0, 0), Some(0)), "the oldest row, shown");
+    for _ in 0..3 {
+        keys(&mut app, "up");
+    }
+    assert_eq!(caret(&app), Spot::new(0, 0), "never above it");
     assert_eq!(input(&keys(&mut app, "ctrl+end")), []);
+    assert_eq!(caret(&app), Spot::new(start + 4, 2), "after the last row's text");
     assert!(term_of(&app, "s2").history && term_of(&app, "s2").top.is_none(), "the end, still in the view");
     // Typing returns to the live screen and goes to the program.
     keys(&mut app, "pageup");
     assert_eq!(input(&keys(&mut app, "x")), [(b"x".to_vec(), None)]);
     assert!(!term_of(&app, "s2").history && term_of(&app, "s2").top.is_none());
+    assert_eq!(term_of(&app, "s2").caret, None, "no cursor outside the history view");
     assert!(!shown(&mut app).contains("History view"));
     // Escape returns without sending anything; the palette reaches it too.
     let target = app.capture();
@@ -1102,10 +1121,12 @@ fn scroll_history_enters_a_history_view_that_keys_scroll_and_typing_or_escape_le
     keys(&mut app, "pageup");
     assert_eq!(input(&keys(&mut app, "esc")), []);
     assert!(!term_of(&app, "s2").history && term_of(&app, "s2").top.is_none());
-    // Shift+PageUp enters the same view, where plain PageUp scrolls on.
+    // Shift+PageUp enters the same view, where plain PageUp pages on.
     keys(&mut app, "shift+pageup");
     assert!(term_of(&app, "s2").history);
     let top = term_of(&app, "s2").top.unwrap();
+    let height = u64::from(app.terminal_view(&session_resource("s2")).unwrap().height);
+    assert_eq!(caret(&app).row, (top + height - 1).min(start + 4), "on the bottom line shown");
     assert_eq!(input(&keys(&mut app, "pageup")), []);
     assert!(term_of(&app, "s2").top.unwrap() < top);
     // Outside the view, PageUp and the arrows are the program's.
@@ -1154,6 +1175,200 @@ fn focus_session(app: &mut App, session: &str) {
     let group = app.panels.tab(tab).unwrap().group.clone();
     app.set_focus(Point { group, tab: Some(tab) });
     screen(app, 160, 40);
+}
+
+/// A terminal's copies among effects.
+fn copies(effects: &[Effect]) -> Vec<String> {
+    effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Host(HostAction::Copy { text, .. }) => Some(text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn mouse_with(app: &mut App, kind: MouseEventKind, (column, row): (u16, u16), modifiers: KeyModifiers) -> Vec<Effect> {
+    app.mouse(MouseEvent { kind, column, row, modifiers })
+}
+
+fn selected_text(app: &App, session: &str) -> Option<String> {
+    term_of(app, session).selected_text().unwrap()
+}
+
+/// Selection 2 and 7, Clipboard 2: on a terminal's live screen, a drag
+/// selects and its release copies nothing; double- and triple-clicks
+/// select a word and a row, Shift+click extends; Shift with the arrows,
+/// Home and End moves an existing selection's end (Selection 8). Ctrl+C
+/// copies and clears it, then interrupts; a key sent to the program ends
+/// a selection. The program, in mouse mode, never gets the mouse.
+#[test]
+fn a_terminal_selects_with_the_mouse_and_ctrl_c_copies_then_interrupts() {
+    let mut app = app();
+    attached(&mut app, "s2", 20, 5);
+    let key = ("alpha".to_string(), "s2".to_string());
+    let replica = app.terms.get_mut(&key).unwrap().replica.as_mut().unwrap();
+    replica.screen.modes.mouse = scryne_protocol::screen::Mouse::Any;
+    let area = app.terminal_view(&session_resource("s2")).unwrap();
+    let at = |col: u16, row: u16| (area.x + col, area.y + row);
+    let (down, drag, up) = (
+        MouseEventKind::Down(MouseButton::Left),
+        MouseEventKind::Drag(MouseButton::Left),
+        MouseEventKind::Up(MouseButton::Left),
+    );
+    let mut sent = Vec::new();
+
+    // A drag from `s0` to the second cell of the next row; the release
+    // copies nothing.
+    sent.extend(mouse_with(&mut app, down, at(0, 0), KeyModifiers::NONE));
+    sent.extend(mouse_with(&mut app, drag, at(1, 1), KeyModifiers::NONE));
+    let released = mouse_with(&mut app, up, at(1, 1), KeyModifiers::NONE);
+    assert!(io(released.clone()).is_empty(), "a release copies nothing: {released:?}");
+    assert_eq!(selected_text(&app, "s2").as_deref(), Some("s0\ns"));
+    let all = shown(&mut app);
+    assert!(all.contains("selected: Ctrl+C copies"), "{all}");
+
+    // Shift with the arrows and End moves its end; nothing is sent.
+    assert_eq!(input(&keys(&mut app, "shift+right")), []);
+    assert_eq!(selected_text(&app, "s2").as_deref(), Some("s0\ns1"));
+    assert_eq!(input(&keys(&mut app, "shift+down,shift+end")), []);
+    assert_eq!(selected_text(&app, "s2").as_deref(), Some("s0\ns1\ns2"));
+
+    // Ctrl+C copies and clears it; the next Ctrl+C is the program's.
+    let copied = keys(&mut app, "ctrl+c");
+    assert_eq!((copies(&copied), input(&copied)), (vec!["s0\ns1\ns2".to_string()], vec![]));
+    assert_eq!(term_of(&app, "s2").selection, None);
+    assert_eq!(input(&keys(&mut app, "ctrl+c")), [(vec![0x03], None)], "the second interrupts");
+    assert_eq!(input(&keys(&mut app, "shift+left")), [(b"\x1b[1;2D".to_vec(), None)], "no selection: the program's");
+
+    // A double-click selects the word, a third click the row; Shift+click
+    // reaches the click.
+    for _ in 0..2 {
+        sent.extend(mouse_with(&mut app, down, at(1, 2), KeyModifiers::NONE));
+        sent.extend(mouse_with(&mut app, up, at(1, 2), KeyModifiers::NONE));
+    }
+    assert_eq!(selected_text(&app, "s2").as_deref(), Some("s2"));
+    let word = term_of(&app, "s2").selection.unwrap();
+    assert_eq!((word.anchor.col, word.head.col), (0, 2), "the word, not the row");
+    sent.extend(mouse_with(&mut app, down, at(1, 2), KeyModifiers::NONE));
+    sent.extend(mouse_with(&mut app, up, at(1, 2), KeyModifiers::NONE));
+    let row = term_of(&app, "s2").selection.unwrap();
+    assert_eq!((row.anchor.col, row.head.col), (0, 20), "the whole row");
+    sent.extend(mouse_with(&mut app, down, at(1, 3), KeyModifiers::SHIFT));
+    sent.extend(mouse_with(&mut app, up, at(1, 3), KeyModifiers::SHIFT));
+    assert_eq!(selected_text(&app, "s2").as_deref(), Some("s2\ns"));
+    // Ctrl+Shift+C, delivered apart, copies too; without a selection it
+    // says so and sends nothing.
+    assert_eq!(copies(&keys(&mut app, "ctrl+shift+c")), ["s2\ns"]);
+    let effects = keys(&mut app, "ctrl+shift+c");
+    assert!(input(&effects).is_empty() && copies(&effects).is_empty(), "{effects:?}");
+    assert!(app.notice.as_deref().is_some_and(|notice| notice.starts_with("Copy: select text")), "{:?}", app.notice);
+
+    // A key sent to the program ends a selection.
+    mouse_with(&mut app, down, at(0, 0), KeyModifiers::NONE);
+    mouse_with(&mut app, drag, at(2, 0), KeyModifiers::NONE);
+    mouse_with(&mut app, up, at(2, 0), KeyModifiers::NONE);
+    assert!(term_of(&app, "s2").selected().is_some());
+    assert_eq!(input(&keys(&mut app, "a")), [(b"a".to_vec(), None)]);
+    assert_eq!(term_of(&app, "s2").selection, None);
+
+    // None of it reached the program.
+    assert!(input(&sent).is_empty(), "{sent:?}");
+}
+
+/// Selection 9 and Clipboard 2: in the history view, Shift with its keys
+/// selects; Escape clears the selection, then leaves; a drag past the
+/// view's top scrolls into history; Ctrl+C copies, and Copy is the first
+/// entry of the shell's menu, disabled with its reason while nothing is
+/// selected.
+#[test]
+fn the_history_view_selects_with_shift_escape_clears_then_leaves_and_the_menu_copies() {
+    use crate::tui::terminal::Spot;
+    let mut app = App::new(workspaces(), GlyphSet::Unicode, BTreeMap::new(), false, true);
+    app.set_theme(crate::tui::style::built_in("tokyo-night").unwrap());
+    screen(&mut app, 160, 40);
+    attached(&mut app, "s2", 20, 5);
+    let start = term_of(&app, "s2").screen_start();
+    keys(&mut app, "ctrl+k,a,h");
+    assert_eq!(input(&keys(&mut app, "up,up,shift+down,shift+end")), []);
+    assert_eq!(term_of(&app, "s2").caret, Some(Spot::new(start + 3, 2)));
+    assert_eq!(selected_text(&app, "s2").as_deref(), Some("s2\ns3"));
+    // Drawn: the selection on `selection`, the cursor on `cursor`.
+    let mut terminal = Terminal::new(TestBackend::new(160, 40)).unwrap();
+    terminal.draw(|frame| app.render(frame)).unwrap();
+    let area = app.terminal_view(&session_resource("s2")).unwrap();
+    let buffer = terminal.backend().buffer();
+    let styles = app.styles().clone();
+    let top = term_of(&app, "s2").view_top(area.height);
+    let y = |row: u64| area.y + u16::try_from(row - top).unwrap();
+    let on = |cell: &ratatui::buffer::Cell, role: ratatui::style::Style| {
+        role.bg.is_none_or(|bg| cell.bg == bg) && cell.modifier.contains(role.add_modifier)
+    };
+    let selection = styles.of(crate::tui::style::Role::Selection);
+    let cursor = styles.of(crate::tui::style::Role::Cursor);
+    assert!(on(&buffer[(area.x + 5, y(start + 2))], selection), "the row before the last, whole");
+    assert!(on(&buffer[(area.x + 1, y(start + 3))], selection));
+    assert!(on(&buffer[(area.x + 2, y(start + 3))], cursor), "the cursor after the selection");
+    assert!(!on(&buffer[(area.x + 3, y(start + 3))], selection));
+    assert_eq!(app.cursor, None, "the program's cursor is not drawn in the history view");
+
+    // Ctrl+C copies from the history view and stays in it.
+    let copied = keys(&mut app, "ctrl+c");
+    assert_eq!((copies(&copied), input(&copied)), (vec!["s2\ns3".to_string()], vec![]));
+    assert!(term_of(&app, "s2").history);
+    // Escape clears a selection, then leaves.
+    keys(&mut app, "shift+up");
+    assert!(term_of(&app, "s2").selected().is_some());
+    assert_eq!(input(&keys(&mut app, "esc")), []);
+    assert!(term_of(&app, "s2").selection.is_none() && term_of(&app, "s2").history);
+    assert_eq!(input(&keys(&mut app, "esc")), []);
+    assert!(!term_of(&app, "s2").history && term_of(&app, "s2").caret.is_none());
+
+    // A drag past the view's top scrolls into the history view.
+    screen(&mut app, 160, 40);
+    let area = app.terminal_view(&session_resource("s2")).unwrap();
+    let (down, drag) = (MouseEventKind::Down(MouseButton::Left), MouseEventKind::Drag(MouseButton::Left));
+    mouse_with(&mut app, down, (area.x + 2, area.y + 1), KeyModifiers::NONE);
+    for _ in 0..3 {
+        mouse_with(&mut app, drag, (area.x, area.y.saturating_sub(1)), KeyModifiers::NONE);
+    }
+    mouse_with(&mut app, MouseEventKind::Up(MouseButton::Left), (area.x, area.y), KeyModifiers::NONE);
+    assert!(term_of(&app, "s2").history);
+    assert_eq!(term_of(&app, "s2").top, Some(start - 3));
+    assert_eq!(selected_text(&app, "s2").as_deref(), Some("h27\nh28\nh29\ns0\ns1"));
+
+    // The shell's menu starts with Copy, which copies the selection.
+    screen(&mut app, 160, 40);
+    mouse_with(&mut app, MouseEventKind::Down(MouseButton::Right), (area.x + 3, area.y + 2), KeyModifiers::NONE);
+    let Some(Overlay::Context(menu)) = &app.overlay else { panic!("no context menu") };
+    assert_eq!(menu.commands()[0], Cmd::Copy);
+    let target = menu.target.clone();
+    assert_eq!(app.check(Cmd::Copy, &target), Ok(()), "the right-click kept the selection");
+    press(&mut app, KeyCode::Enter);
+    assert!(app.overlay.is_none());
+    assert_eq!(term_of(&app, "s2").selection, None, "copied and cleared");
+    let reason = app.check(Cmd::Copy, &target).unwrap_err();
+    assert!(reason.starts_with("select text in the terminal first"), "{reason}");
+}
+
+/// An ended session's last screen still selects and copies: with no
+/// program to take Ctrl+C, it is Copy's binding, which says why it cannot
+/// copy while nothing is selected.
+#[test]
+fn an_ended_sessions_screen_still_selects_and_copies() {
+    let mut app = app();
+    attached(&mut app, "s2", 20, 5);
+    terminal_event(&mut app, "s2", TermEvent::Ended);
+    screen(&mut app, 160, 40);
+    let effects = keys(&mut app, "ctrl+c");
+    assert!(copies(&effects).is_empty() && input(&effects).is_empty());
+    assert!(app.notice.as_deref().is_some_and(|notice| notice.starts_with("Copy: select text")), "{:?}", app.notice);
+    let area = app.terminal_view(&session_resource("s2")).unwrap();
+    for _ in 0..2 {
+        mouse(&mut app, MouseEventKind::Down(MouseButton::Left), area.x, area.y + 1);
+        mouse(&mut app, MouseEventKind::Up(MouseButton::Left), area.x, area.y + 1);
+    }
+    assert_eq!(copies(&keys(&mut app, "ctrl+c")), ["s1"]);
 }
 
 #[test]

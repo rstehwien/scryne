@@ -3,7 +3,10 @@
 //! close button pressed and released, the strip's `‹` `›` caps,
 //! scrollbars (a track clicked pages, a thumb dragged scrolls), the wheel
 //! (while a menu, the palette or a context menu is open, only that list
-//! scrolls, and a click outside it closes it), and hover: the control or
+//! scrolls, and a click outside it closes it), selections in a document's
+//! text or on a terminal's screen (dragged, double- and triple-clicked,
+//! Shift+clicked; a terminal's program never gets the mouse), and hover:
+//! the control or
 //! row under the pointer, which highlights and names itself in the status
 //! line. A move that keeps the hovered target changes nothing drawn, so
 //! the event loop skips that draw ([`App::take_quiet`]).
@@ -358,6 +361,12 @@ pub enum Drag {
         tab: u64,
         area: Rect,
     },
+    /// A selection being dragged out in a terminal view, its screen drawn
+    /// in `area`.
+    Terminal {
+        tab: u64,
+        area: Rect,
+    },
 }
 
 impl Drag {
@@ -614,6 +623,23 @@ impl App {
                     }
                     return Vec::new();
                 }
+                if self.overlay.is_none()
+                    && self.menu.is_none()
+                    && let Some(Hit::View { group, tab }) = hit.clone()
+                    && let Some(area) = self.terminal_area(tab).filter(|area| area.contains((x, y).into()))
+                {
+                    // On a terminal's screen: a drag selects; the program
+                    // never gets the mouse.
+                    self.set_focus(Point { group, tab: Some(tab) });
+                    let shift = event.modifiers.contains(KeyModifiers::SHIFT);
+                    let clicks = self.pointing.clicks;
+                    if let Some(term) = self.terminal_of(tab) {
+                        let spot = term.spot_at(area, (x, y));
+                        term.press(spot, clicks, shift);
+                        self.pointing.drag = Some(Drag::Terminal { tab, area });
+                    }
+                    return Vec::new();
+                }
                 self.left_click(hit, double, (x, y))
             }
             MouseEventKind::Down(MouseButton::Right) => {
@@ -649,6 +675,24 @@ impl App {
                         self.scroll_to(&scrolls, &bar, bar.drag(grab, (x, y)));
                     }
                     Some(Drag::Select { tab, area }) => self.source_drag(tab, area, (x, y)),
+                    Some(Drag::Terminal { tab, area }) => {
+                        if let Some(term) = self.terminal_of(tab) {
+                            // Past an edge, the view scrolls a row or a column.
+                            if y < area.y {
+                                term.scroll(-1, area.height);
+                                term.open_history(area.height);
+                            } else if y >= area.bottom() {
+                                term.scroll(1, area.height);
+                            }
+                            if x < area.x {
+                                term.pan(-1, area.width);
+                            } else if x >= area.right() {
+                                term.pan(1, area.width);
+                            }
+                            let spot = term.spot_at(area, (x, y));
+                            term.drag_to(spot);
+                        }
+                    }
                     Some(Drag::Close { .. } | Drag::Press(_)) | None => {}
                 }
                 Vec::new()
@@ -976,12 +1020,12 @@ impl App {
                 {
                     // Wheel-up enters the history view; wheel-down past its
                     // end leaves it.
-                    if delta < 0 {
-                        term.history = true;
-                    }
                     term.scroll(i64::try_from(delta).unwrap_or_default(), rect.height);
+                    if delta < 0 {
+                        term.open_history(rect.height);
+                    }
                     if delta > 0 && term.top.is_none() {
-                        term.history = false;
+                        term.follow();
                     }
                 }
             }
@@ -1173,6 +1217,20 @@ impl App {
     fn row_said(&self, hit: &Hit, text: &menus::RowText, said: String) -> String {
         let cut = self.hit_rect(hit).is_some_and(|rect| text.cut(usize::from(rect.width), self.glyphs.set()));
         if cut { format!("{}: {said}", text.label) } else { said }
+    }
+
+    /// The cells a terminal tab's screen is drawn in, while it has one.
+    fn terminal_area(&self, tab: u64) -> Option<Rect> {
+        let resource = self.panels.tab(tab)?.view.clone();
+        let Resource::Session { workspace, session } = &resource else { return None };
+        self.terms.get(&(workspace.clone(), session.clone()))?.replica.as_ref()?;
+        self.terminal_view(&resource)
+    }
+
+    /// A terminal tab's terminal, to change.
+    fn terminal_of(&mut self, tab: u64) -> Option<&mut crate::tui::terminal::Term> {
+        let Resource::Session { workspace, session } = self.panels.tab(tab)?.view.clone() else { return None };
+        self.terms.get_mut(&(workspace, session))
     }
 
     /// The terminal under the pointer and the cells its screen is drawn

@@ -65,10 +65,124 @@ pub struct Term {
     pub limitations: Vec<String>,
     /// History below this index is gone from the daemon.
     pub floor: u64,
+    /// Text selected with the mouse, or with Shift in the history view. It
+    /// stays until the next click in the view or a key sent to the program.
+    pub selection: Option<Selection>,
+    /// The history view's cursor; none outside it.
+    pub caret: Option<Spot>,
+}
+
+/// A place between cells of a terminal's rows: an absolute row, history
+/// then screen, and the column of the cell after it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Spot {
+    pub row: u64,
+    pub col: u32,
+}
+
+impl Spot {
+    pub fn new(row: u64, col: u32) -> Self {
+        Self { row, col }
+    }
+}
+
+/// A selection: where it began and where it reaches now. The cells from
+/// the earlier spot up to the later are selected.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Selection {
+    pub anchor: Spot,
+    pub head: Spot,
+}
+
+impl Selection {
+    fn at(spot: Spot) -> Self {
+        Self { anchor: spot, head: spot }
+    }
+
+    /// The earlier and the later end.
+    pub fn ends(&self) -> (Spot, Spot) {
+        (self.anchor.min(self.head), self.anchor.max(self.head))
+    }
+
+    fn is_empty(&self) -> bool {
+        self.anchor == self.head
+    }
+
+    /// The columns selected on `row`, `cols` wide: from, and up to.
+    fn columns(&self, row: u64, cols: u32) -> Option<(u32, u32)> {
+        let (start, end) = self.ends();
+        if row < start.row || row > end.row {
+            return None;
+        }
+        let from = if row == start.row { start.col } else { 0 };
+        let to = if row == end.row { end.col } else { cols };
+        (from < to).then_some((from, to))
+    }
+}
+
+/// A cursor movement in the history view, or of a selection's end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Move {
+    Left,
+    Right,
+    Up(u64),
+    Down(u64),
+    /// The row's first column.
+    Home,
+    /// After the row's last character.
+    End,
+    /// The oldest row's first column.
+    First,
+    /// After the last row's last character.
+    Last,
 }
 
 /// Rows a history fetch asks for at most.
 const FETCH: u64 = 200;
+
+/// One cell of a row: its column, its width and its text, a space for a
+/// blank.
+struct Cell {
+    col: u32,
+    wide: u32,
+    text: String,
+}
+
+/// A row's cells, in the daemon's geometry.
+fn cells(row: &RowData) -> Vec<Cell> {
+    let mut cells = Vec::new();
+    let mut col: u32 = 0;
+    for run in &row.runs {
+        let wide = u32::from(run.width.unwrap_or(1));
+        let mut chars = run.text.as_deref().map(str::chars);
+        for _ in 0..run.n {
+            // A run of one cell may hold a whole cluster.
+            let text = match (run.n, &run.text) {
+                (1, Some(text)) => text.clone(),
+                _ => chars.as_mut().and_then(Iterator::next).unwrap_or(' ').to_string(),
+            };
+            cells.push(Cell { col, wide, text });
+            col = col.saturating_add(wide);
+        }
+    }
+    cells
+}
+
+/// The column after a row's last character: blanks after it are not text.
+fn content_end(row: &RowData) -> u32 {
+    cells(row).iter().rev().find(|cell| !cell.text.trim().is_empty()).map_or(0, |cell| cell.col + cell.wide)
+}
+
+/// What a double-click keeps together, as Source's word motion does:
+/// letters, digits and `_`; spaces; anything else.
+fn class(text: &str) -> u8 {
+    match text.chars().next() {
+        Some(c) if c.is_alphanumeric() || c == '_' => 0,
+        Some(c) if c.is_whitespace() => 1,
+        None => 1,
+        Some(_) => 2,
+    }
+}
 
 impl Term {
     fn primary(&self) -> bool {
@@ -217,6 +331,182 @@ impl Term {
     pub fn follow(&mut self) {
         self.top = None;
         self.history = false;
+        self.caret = None;
+    }
+
+    /// Into the history view, where the view stands: its cursor, unless it
+    /// has one, on the bottom line a view `height` rows high shows.
+    pub fn open_history(&mut self, height: u16) {
+        self.history = true;
+        if self.caret.is_none() {
+            let bottom = (self.view_top(height) + u64::from(height.max(1)) - 1).min(self.last_row());
+            self.caret = Some(Spot::new(bottom, 0));
+        }
+    }
+
+    /// The last row: the screen's bottom.
+    fn last_row(&self) -> u64 {
+        let rows = self.size().map_or(1, |size| size.rows.max(1));
+        self.screen_start() + u64::from(rows) - 1
+    }
+
+    fn cols(&self) -> u32 {
+        self.size().map_or(0, |size| size.cols)
+    }
+
+    /// The spot under the cell `(x, y)` of `view`, the cells the screen is
+    /// drawn in; a cell past an edge counts as the nearest inside.
+    pub fn spot_at(&self, view: Rect, (x, y): (u16, u16)) -> Spot {
+        let dy = y.clamp(view.y, view.bottom().saturating_sub(1).max(view.y)) - view.y;
+        let dx = x.clamp(view.x, view.right().max(view.x)) - view.x;
+        let row = (self.view_top(view.height) + u64::from(dy)).min(self.last_row());
+        let left = self.left.min(self.most_left(view.width));
+        Spot::new(row, (left + u32::from(dx)).min(self.cols()))
+    }
+
+    /// A left press at `spot`, the `clicks`th in a row: a plain press
+    /// starts a selection there, a second selects the word, a third the
+    /// row; with Shift, the selection reaches there. The history view's
+    /// cursor goes along.
+    pub fn press(&mut self, spot: Spot, clicks: u8, shift: bool) {
+        let selection = if shift {
+            let anchor = self.selection.map(|selection| selection.anchor).or(self.caret).unwrap_or(spot);
+            Selection { anchor, head: spot }
+        } else {
+            match clicks.saturating_sub(1) % 3 {
+                0 => Selection::at(spot),
+                1 => self.word_at(spot),
+                _ => Selection { anchor: Spot::new(spot.row, 0), head: Spot::new(spot.row, self.cols()) },
+            }
+        };
+        self.selection = Some(selection);
+        if self.history {
+            self.caret = Some(selection.head);
+        }
+    }
+
+    /// A drag to `spot`: the selection reaches there.
+    pub fn drag_to(&mut self, spot: Spot) {
+        if let Some(selection) = &mut self.selection {
+            selection.head = spot;
+            if self.history {
+                self.caret = Some(spot);
+            }
+        }
+    }
+
+    /// The word, the run of spaces or of other characters at a spot.
+    fn word_at(&self, spot: Spot) -> Selection {
+        let Some(row) = self.row(spot.row) else { return Selection::at(spot) };
+        let cells = cells(row);
+        let Some(at) = cells.iter().rposition(|cell| cell.col <= spot.col) else { return Selection::at(spot) };
+        let kind = class(&cells[at].text);
+        let start = cells[..at].iter().rposition(|cell| class(&cell.text) != kind).map_or(0, |before| before + 1);
+        let end = cells[at..].iter().position(|cell| class(&cell.text) != kind).map_or(cells.len(), |n| at + n);
+        let col = |index: usize| cells.get(index).map_or_else(|| self.cols(), |cell| cell.col);
+        Selection { anchor: Spot::new(spot.row, col(start)), head: Spot::new(spot.row, col(end)) }
+    }
+
+    /// The selection, when it holds any cells.
+    pub fn selected(&self) -> Option<Selection> {
+        self.selection.filter(|selection| !selection.is_empty())
+    }
+
+    /// The selected text: each row's cells up to its last character, a
+    /// wrapped row joined to the next, other rows ended by a line break.
+    /// `Err` when a selected history row has not arrived from the daemon.
+    pub fn selected_text(&self) -> Result<Option<String>, String> {
+        let Some(selection) = self.selected() else { return Ok(None) };
+        let (start, end) = selection.ends();
+        let mut text = String::new();
+        for index in start.row..=end.row {
+            let row = self
+                .row(index)
+                .ok_or("part of the selected history has not arrived yet; scroll to it and copy again")?;
+            let Some((from, to)) = selection.columns(index, self.cols()) else {
+                if index < end.row && !row.wrapped {
+                    text.push('\n');
+                }
+                continue;
+            };
+            let to = if row.wrapped { to } else { to.min(content_end(row)) };
+            for cell in cells(row).iter().filter(|cell| cell.col >= from && cell.col < to) {
+                text.push_str(&cell.text);
+            }
+            if index < end.row && !row.wrapped {
+                text.push('\n');
+            }
+        }
+        Ok(Some(text))
+    }
+
+    /// Moves the history view's cursor; with `extend`, the selection's
+    /// end goes with it, from where it is. A view `(width, height)` scrolls
+    /// to keep the cursor shown.
+    pub fn move_caret(&mut self, motion: Move, extend: bool, (width, height): (u16, u16)) {
+        if !self.history {
+            self.open_history(height);
+        }
+        let from = match self.selection {
+            Some(selection) if extend => selection.head,
+            _ => self.caret.unwrap_or_else(|| Spot::new(self.last_row(), 0)),
+        };
+        let to = self.moved(from, motion);
+        match motion {
+            Move::First => self.scroll(i64::MIN, height),
+            Move::Last => self.scroll(i64::MAX, height),
+            _ => {}
+        }
+        self.caret = Some(to);
+        self.selection = extend.then(|| Selection { anchor: self.selection.map_or(from, |s| s.anchor), head: to });
+        self.reveal(to, (width, height));
+    }
+
+    /// On the live screen: an existing selection's end moves; false when
+    /// there is none, so the key is the program's.
+    pub fn extend(&mut self, motion: Move) -> bool {
+        let Some(selection) = self.selection else { return false };
+        let head = self.moved(selection.head, motion);
+        self.selection = Some(Selection { head, ..selection });
+        true
+    }
+
+    fn moved(&self, spot: Spot, motion: Move) -> Spot {
+        let (first, last, cols) = (self.first(), self.last_row(), self.cols());
+        let end_of = |row: u64| self.row(row).map_or(0, content_end);
+        let row = |row: u64| row.clamp(first, last);
+        match motion {
+            Move::Left => Spot::new(spot.row, spot.col.saturating_sub(1)),
+            Move::Right => Spot::new(spot.row, (spot.col + 1).min(cols)),
+            Move::Up(n) => Spot::new(row(spot.row.saturating_sub(n)), spot.col),
+            Move::Down(n) => Spot::new(row(spot.row.saturating_add(n)), spot.col),
+            Move::Home => Spot::new(spot.row, 0),
+            Move::End => Spot::new(spot.row, end_of(spot.row)),
+            Move::First => Spot::new(first, 0),
+            Move::Last => Spot::new(last, end_of(last)),
+        }
+    }
+
+    /// Scrolls a view `(width, height)` so that `spot` is shown.
+    fn reveal(&mut self, spot: Spot, (width, height): (u16, u16)) {
+        let top = self.view_top(height);
+        let bottom = top + u64::from(height.max(1)) - 1;
+        let delta = if spot.row < top {
+            i128::from(spot.row) - i128::from(top)
+        } else if spot.row > bottom {
+            i128::from(spot.row) - i128::from(bottom)
+        } else {
+            0
+        };
+        if delta != 0 {
+            self.scroll(i64::try_from(delta).unwrap_or_default(), height);
+        }
+        let left = self.left.min(self.most_left(width));
+        if spot.col < left {
+            self.left = spot.col;
+        } else if spot.col >= left + u32::from(width.max(1)) {
+            self.pan_to(usize::try_from(spot.col + 1 - u32::from(width.max(1))).unwrap_or(usize::MAX), width);
+        }
     }
 
     /// The history rows to fetch for a view `height` rows high: some are
@@ -348,6 +638,37 @@ pub fn draw(term: &Term, area: Rect, buf: &mut Buffer, styles: &Styles) -> Optio
     Some((area.x + x, area.y + y))
 }
 
+/// Draws a terminal's selection over the cells [`draw`] drew in `area`,
+/// and, `focused`, the history view's cursor.
+pub fn draw_marks(term: &Term, area: Rect, buf: &mut Buffer, styles: &Styles, focused: bool) {
+    let top = term.view_top(area.height);
+    let left = term.left.min(term.most_left(area.width));
+    let right = u64::from(left) + u64::from(area.width);
+    let cols = term.cols();
+    let cells = |from: u32, to: u32| {
+        let from = u64::from(from).clamp(u64::from(left), right);
+        let to = u64::from(to).clamp(u64::from(left), right);
+        let x = u16::try_from(from - u64::from(left)).unwrap_or(u16::MAX);
+        let width = u16::try_from(to - from).unwrap_or(u16::MAX);
+        (x, width)
+    };
+    for y in 0..area.height {
+        let index = top + u64::from(y);
+        if let Some((from, to)) = term.selected().and_then(|selection| selection.columns(index, cols)) {
+            let (x, width) = cells(from, to);
+            let rect = Rect { x: area.x + x, y: area.y + y, width, height: 1 }.intersection(area);
+            buf.set_style(rect, styles.of(Role::Selection));
+        }
+        if let Some(caret) = term.caret.filter(|caret| focused && term.history && caret.row == index) {
+            let (x, width) = cells(caret.col, caret.col + 1);
+            if width > 0 {
+                let rect = Rect { x: area.x + x, y: area.y + y, width, height: 1 }.intersection(area);
+                buf.set_style(rect, styles.of(Role::Cursor));
+            }
+        }
+    }
+}
+
 /// Who holds a session's control, from its row.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Control {
@@ -410,9 +731,14 @@ pub fn status(term: &Term, control: &Control, view: Size) -> String {
     let back = term.top.filter(|top| *top < term.screen_start()).map(|top| term.screen_start() - top);
     if term.history {
         let at = back.map_or_else(|| "at the end".to_string(), |back| format!("−{back}"));
-        parts.push(format!("History view {at}: PgUp/PgDn ↑↓ Ctrl+Home/End scroll, Esc or typing goes live"));
+        parts.push(format!(
+            "History view {at}: ↑↓←→ PgUp/PgDn Home/End Ctrl+Home/End move, Shift selects, Esc or typing goes live"
+        ));
     } else if let Some(back) = back {
         parts.push(format!("history −{back}"));
+    }
+    if term.selected().is_some() {
+        parts.push("selected: Ctrl+C copies".into());
     }
     parts.push("Ctrl+K commands".into());
     parts.join(" · ")
@@ -781,6 +1107,118 @@ pub(crate) mod tests {
         assert_eq!(term.top, None, "past the end rests on the screen");
         term.scroll_to(0, 2);
         assert_eq!(drawn(&term, 4, 2).0, ["h0", "h1"]);
+    }
+
+    /// The selected text: trailing blanks dropped, a wrapped row joined to
+    /// the next, a wide cell's character once; a history row not fetched
+    /// yet says so.
+    #[test]
+    fn selected_text_trims_blanks_joins_wrapped_rows_and_needs_its_history() {
+        let mut term = term(6, 3, 2);
+        let replica = term.replica.as_mut().unwrap();
+        // `s0` wraps into `s1`; `s2` holds a wide character and a blank.
+        replica.screen.primary[0] =
+            RowData { wrapped: true, runs: vec![Run { n: 6, text: Some("wrap-a".into()), ..Run::default() }] };
+        replica.screen.primary[1] = line("round", 6);
+        replica.screen.primary[2] = RowData {
+            wrapped: false,
+            runs: vec![
+                Run { n: 1, text: Some("界".into()), width: Some(2), ..Run::default() },
+                Run { n: 2, text: Some("x ".into()), ..Run::default() },
+                Run { n: 2, ..Run::default() },
+            ],
+        };
+        let start = term.screen_start();
+        term.selection = Some(Selection { anchor: Spot::new(start - 1, 0), head: Spot::new(start + 2, 6) });
+        assert_eq!(term.selected_text(), Ok(Some("h1\nwrap-around\n界x".into())));
+        term.selection = Some(Selection { anchor: Spot::new(start + 1, 2), head: Spot::new(start + 1, 2) });
+        assert_eq!(term.selected_text(), Ok(None), "an empty selection selects nothing");
+        // The history the replica holds no longer, not fetched yet.
+        term.replica.as_mut().unwrap().screen.scrollback.rows.clear();
+        term.selection = Some(Selection { anchor: Spot::new(0, 0), head: Spot::new(start, 2) });
+        assert!(term.selected_text().unwrap_err().contains("has not arrived yet"));
+        term.older.insert(0, line("o0", 6));
+        term.older.insert(1, line("o1", 6));
+        assert_eq!(term.selected_text(), Ok(Some("o0\no1\nwr".into())));
+    }
+
+    /// A double-click keeps letters, digits and `_` together, a run of
+    /// other characters together, and a triple-click takes the row.
+    #[test]
+    fn clicks_select_a_word_a_run_of_punctuation_or_a_row() {
+        let mut term = term(16, 2, 0);
+        term.replica.as_mut().unwrap().screen.primary[0] = line("cat a_b.txt --x", 16);
+        let words = |term: &mut Term, col: u32| {
+            term.press(Spot::new(0, col), 2, false);
+            term.selected_text().unwrap().unwrap_or_default()
+        };
+        assert_eq!(words(&mut term, 0), "cat");
+        assert_eq!(words(&mut term, 5), "a_b");
+        assert_eq!(words(&mut term, 7), ".");
+        assert_eq!(words(&mut term, 12), "--");
+        assert_eq!(words(&mut term, 3), " ");
+        term.press(Spot::new(0, 5), 3, false);
+        assert_eq!(term.selected_text(), Ok(Some("cat a_b.txt --x".into())));
+        term.press(Spot::new(0, 5), 4, false);
+        assert_eq!(term.selected(), None, "a fourth press starts again");
+        term.press(Spot::new(0, 9), 1, true);
+        assert_eq!(term.selected_text(), Ok(Some("_b.t".into())), "Shift+click reaches the click");
+    }
+
+    /// The history view's cursor opens on the bottom line shown, moves
+    /// within the rows there are, and the view scrolls to keep it shown.
+    #[test]
+    fn the_history_cursor_opens_on_the_bottom_line_and_scrolls_into_view() {
+        let mut term = term(4, 3, 10);
+        term.open_history(2);
+        assert_eq!(term.caret, Some(Spot::new(11, 0)), "the view's bottom line, the screen's second row");
+        term.move_caret(Move::Up(5), false, (4, 2));
+        assert_eq!((term.caret, term.view_top(2)), (Some(Spot::new(6, 0)), 6), "scrolled up to it");
+        term.move_caret(Move::End, true, (4, 2));
+        assert_eq!(term.selected_text(), Ok(Some("h6".into())));
+        term.move_caret(Move::Down(1), false, (4, 2));
+        assert_eq!((term.selected(), term.view_top(2)), (None, 6), "a move without Shift clears it, shown");
+        term.move_caret(Move::Last, false, (4, 2));
+        assert_eq!((term.caret, term.top), (Some(Spot::new(12, 2)), Some(11)), "the last row, at the bottom");
+        term.move_caret(Move::Right, false, (4, 2));
+        term.move_caret(Move::Right, false, (4, 2));
+        term.move_caret(Move::Right, false, (4, 2));
+        assert_eq!(term.caret, Some(Spot::new(12, 4)), "no further than the row's width");
+        term.follow();
+        assert_eq!((term.caret, term.history), (None, false));
+    }
+
+    #[test]
+    fn the_selection_and_the_history_cursor_draw_on_their_roles() {
+        let mut term = term(6, 2, 2);
+        term.selection = Some(Selection { anchor: Spot::new(2, 1), head: Spot::new(3, 1) });
+        term.open_history(2);
+        term.caret = Some(Spot::new(3, 1));
+        let styles = Styles::terminal(true);
+        let (selection, cursor) = (styles.of(Role::Selection), styles.of(Role::Cursor));
+        let area = Rect::new(0, 0, 4, 2);
+        let marked = |term: &Term, focused: bool| {
+            let mut buf = Buffer::empty(area);
+            draw(term, area, &mut buf, &styles);
+            draw_marks(term, area, &mut buf, &styles, focused);
+            buf
+        };
+        // Rows s0 and s1 shown: the selection from s0's second cell to the
+        // view's edge, then s1's first; the cursor after it.
+        let buf = marked(&term, true);
+        assert!(
+            !on_cell(&buf[(0, 0)], selection) && on_cell(&buf[(1, 0)], selection) && on_cell(&buf[(3, 0)], selection)
+        );
+        assert!(on_cell(&buf[(0, 1)], selection) && on_cell(&buf[(1, 1)], cursor) && !on_cell(&buf[(2, 1)], selection));
+        assert!(!on_cell(&marked(&term, false)[(1, 1)], cursor), "the cursor only while focused");
+        // Scrolled a row into history: h1 and s0.
+        term.scroll(-1, 2);
+        let buf = marked(&term, true);
+        assert!(!on_cell(&buf[(1, 0)], selection) && on_cell(&buf[(1, 1)], selection));
+    }
+
+    fn on_cell(cell: &ratatui::buffer::Cell, role: ratatui::style::Style) -> bool {
+        role.bg.is_none_or(|bg| cell.bg == bg) && cell.modifier.contains(role.add_modifier)
     }
 
     #[test]

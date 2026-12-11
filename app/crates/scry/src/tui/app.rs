@@ -49,6 +49,7 @@ mod focus;
 mod keys;
 mod mouse;
 
+pub(in crate::tui) use self::keys::NOTHING_SELECTED;
 pub use self::keys::{Creation, Overlay, Pick};
 pub use self::mouse::{Drag, Drop, Hit, Scrolls};
 pub use super::screen::text;

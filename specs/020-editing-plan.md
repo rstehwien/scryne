@@ -392,25 +392,25 @@ none (questions 04 concerns Phases 02, 04, 07 and 09; copies take Phase
 Goal: a terminal view selects with the mouse on its screen and history, with the keyboard in its history view, and copies without taking keys a program needs.
 
 ### Tasks
-- [ ] `terminal.rs` `Term`: a selection in absolute rows (history and
+- [x] `terminal.rs` `Term`: a selection in absolute rows (history and
       screen), and a history cursor placed on the bottom line shown when the
       history view opens; text taken from rows with trailing blanks
       trimmed and wrapped rows joined.
-- [ ] `app/mouse.rs`: in a terminal view a drag, double-click,
+- [x] `app/mouse.rs`: in a terminal view a drag, double-click,
       triple-click and Shift+click select as Selection 2; release copies
       nothing; the selection stays until the next click or a key sent to
       the program; programs never get the mouse.
-- [ ] `app/keys.rs` `history_key`: the arrows, Home, End, PageUp, PageDown,
+- [x] `app/keys.rs` `history_key`: the arrows, Home, End, PageUp, PageDown,
       Ctrl+Home and Ctrl+End move the cursor, scrolling to keep it shown;
       with Shift they extend; Escape clears a selection, then returns to
       the live screen; other keys return there and go to the program.
-- [ ] Live screen: Shift with the arrows, Home and End extend an existing
+- [x] Live screen: Shift with the arrows, Home and End extend an existing
       selection; otherwise every key goes to the program as now.
-- [ ] Ctrl+C with a selection copies and clears it; without one it goes to
+- [x] Ctrl+C with a selection copies and clears it; without one it goes to
       the program. Ctrl+Shift+C copies when it arrives distinct. Ctrl+V goes
       to the program. The agent and shell menus start with Copy, disabled
       with a reason while nothing is selected.
-- [ ] Draw the selection on `selection` and the history cursor on `cursor`.
+- [x] Draw the selection on `selection` and the history cursor on `cursor`.
 
 ### Acceptance criteria
 - `app/tests.rs`: each gesture and key above, on the screen and in history;
@@ -432,6 +432,82 @@ Goal: a terminal view selects with the mouse on its screen and history, with the
 ### Notes
 - `tests/tui.rs`'s history-view test shows the keys used today.
 - Copies take Phase 02's route (questions 04, 1).
+
+### Evidence
+
+Implemented 2026-12-10 (implement-spec, Phase 04 subagent). Drafts used:
+questions 04, 1 (a terminal's copies take the host's route; tests read
+them from OSC 52).
+
+- Modules changed: `tui/terminal.rs` (`Spot`, `Selection`, `Move`;
+  `Term::selection` and `caret`; `open_history` puts the cursor on the
+  bottom line shown; `spot_at`, `press` (a word by Source's classes, a
+  row, Shift reaching the click), `drag_to`, `selected`, `selected_text`
+  (trailing blanks dropped, wrapped rows joined, an error for history not
+  arrived), `move_caret` scrolling to keep the cursor shown, `extend` for
+  the live screen; `follow` drops the cursor; `draw_marks` paints the
+  selection on `selection` and, focused, the cursor on `cursor`; the
+  status says how the history view's keys move and "selected: Ctrl+C
+  copies"); `tui/app/keys.rs` (`history_key` reworked to the cursor and
+  Shift; Escape clears, then leaves; `terminal_copy_key` for Ctrl+C and
+  Ctrl+Shift+C before the program; `copy_terminal`; `NOTHING_SELECTED`;
+  `send_input` ends the selection; `enter_history` places the cursor);
+  `tui/app/mouse.rs` (`Drag::Terminal`; a left press on a terminal's
+  screen focuses it and selects, a drag past an edge scrolls a row or a
+  column, the release does nothing; the wheel opens the history view with
+  its cursor and leaves through `follow`; `terminal_area`, `terminal_of`);
+  `tui/screen.rs` (draws the marks; no program cursor in the history
+  view); `tui/commands.rs` (`Needs::Text`, which Copy now needs; the
+  agent's and shell's menu starts with Copy, eight entries);
+  `tui/actions.rs` (Copy's check and run on a session: its terminal's
+  selection); `tui/app.rs` (re-export).
+- Tests added: `terminal::tests::selected_text_trims_blanks_joins_wrapped_rows_and_needs_its_history`,
+  `clicks_select_a_word_a_run_of_punctuation_or_a_row`,
+  `the_history_cursor_opens_on_the_bottom_line_and_scrolls_into_view`,
+  `the_selection_and_the_history_cursor_draw_on_their_roles`;
+  `app::tests::a_terminal_selects_with_the_mouse_and_ctrl_c_copies_then_interrupts`
+  (drag, double-, triple- and Shift+click, Shift+arrows on the live
+  screen, Ctrl+C copies then sends 0x03, Ctrl+Shift+C, a key ends the
+  selection, no mouse bytes with the program in mouse mode),
+  `the_history_view_selects_with_shift_escape_clears_then_leaves_and_the_menu_copies`
+  (drawn roles, Escape twice, a drag past the top, the menu's Copy),
+  `an_ended_sessions_screen_still_selects_and_copies`; `tests/editing.rs`
+  `a_terminal_selection_copies_through_osc_52_and_its_release_copies_nothing`
+  (in-process, the fixture agent, OSC 52 decoded; all three systems) and
+  `a_terminal_drag_then_ctrl_c_copies_and_the_next_ctrl_c_interrupts`
+  (PTY, `cat -v` in mouse mode; Unix only, as the existing `cat -v` keys
+  test is).
+- Existing tests changed: `app::tests::scroll_history_enters_a_history_view_that_keys_scroll_and_typing_or_escape_leave`
+  became `scroll_history_enters_a_history_view_whose_cursor_keys_move_and_typing_or_escape_leave`
+  (the keys move the cursor, which this phase changes; the status line's
+  text changed); `app::tests::right_click_selects_the_row_under_the_pointer_then_opens_its_context_actions`
+  and `commands::tests::the_menus_follow_the_specs_table` (the agent and
+  shell menu starts with Copy). `tests/tui.rs`'s history test passes
+  unchanged.
+- Test count: 1009 before, 1018 after (`cargo test --workspace` on Linux,
+  all pass).
+- Checks: `cargo fmt --check` pass; `cargo clippy --workspace
+  --all-targets -D warnings` pass; `cargo test --workspace` pass; wasm32
+  builds of `scryne-protocol` and `scryne-client` pass; Windows clippy and
+  Windows build pass; `cargo audit` pass (allowed warnings only);
+  `cargo deny check licenses` pass.
+- Deviations: a selection runs between cells as Source's does, so a drag
+  takes the cells up to, not under, the pointer; a triple-click takes the
+  row without a line break. In the history view, PageUp and PageDown
+  scroll a page with the cursor, Ctrl+Home and Ctrl+End scroll to the very
+  first and last rows, Left and Right stay on the row (no word motion in
+  terminals). Shift+PageUp on the live screen still enters the history
+  view a page up. Any Copy (keys or menu) clears the selection; Ctrl+Shift+C
+  with nothing selected says so and sends nothing. A selection reaching
+  history not fetched says it could not copy rather than waiting. Only a
+  click in the terminal's view replaces its selection. The session's
+  menu is shared by its navigator row, Attention item and terminal, so
+  all three start with Copy, disabled until its terminal has a selection.
+  The program's cursor is hidden in the history view; the history cursor
+  draws only while focused. Review captures of these states are Phase
+  10's `31-selection`.
+- Developer observations added to Phase 13: selecting in a terminal view
+  with the mouse in each emulator (folded into the Shift+click item).
 
 ## Phase 05 - Find and replace in a document
 
@@ -731,8 +807,10 @@ Goal: the developer records the observations no test can make.
 - [ ] Double- and triple-click timing in each emulator. Not automated: the
       emulator's mouse reporting is outside the test PTY.
 - [ ] Shift+click in Source extends the selection in each emulator; many
-      keep Shift with the mouse for their own selection. Not automated: the
-      emulator's mouse reporting is outside the test PTY.
+      keep Shift with the mouse for their own selection. Dragging,
+      double- and triple-clicking and Shift+clicking in a terminal view
+      select there too. Not automated: the emulator's mouse reporting is
+      outside the test PTY.
 - [ ] The 020 captures against the mockup per theme. Not automated:
       visual judgment.
 - [ ] Chosen fixes go to the next daily-use spec not yet planned.

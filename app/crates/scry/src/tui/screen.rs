@@ -534,7 +534,10 @@ impl App {
             // bar over the view's last column or row.
             let clip = terminal::clip(term, inner);
             let cursor = terminal::draw(term, clip.view, buf, self.styles());
+            terminal::draw_marks(term, clip.view, buf, self.styles(), keys_here);
             let under = |bar: Option<Bar>, (x, y): (u16, u16)| bar.is_some_and(|bar| bar.track.contains((x, y).into()));
+            // The history view's cursor stands in for the program's.
+            let cursor = cursor.filter(|_| !term.history);
             if keys_here {
                 self.set_cursor(cursor.filter(|at| !under(clip.vertical, *at) && !under(clip.horizontal, *at)));
             }

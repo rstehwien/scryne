@@ -1,8 +1,10 @@
 //! Key dispatch and the overlays that own the keys while open.
 //!
 //! Keys reach, in order: the progressive menu while it is open; Ctrl+K; an
-//! open overlay; a focused running terminal, which takes every other key,
-//! Ctrl+C, Ctrl+Q and Ctrl+] included; Ctrl+Q; the registry's direct
+//! open overlay; Ctrl+C or Ctrl+Shift+C in a terminal view with a
+//! selection, which copies it; a focused running terminal, which takes
+//! every other key, Ctrl+C, Ctrl+Q and Ctrl+] included, but for its history
+//! view's keys and Shift moving a selection's end; Ctrl+Q; the registry's direct
 //! bindings; then the focused panel's own keys (arrows and Enter in
 //! Projects and Attention).
 
@@ -24,7 +26,11 @@ use crate::tui::navigator::{FilterPart, Key};
 use crate::tui::palette::Picker;
 use crate::tui::panels::Resource;
 use crate::tui::scripted::Script;
-use crate::tui::terminal::{self, Attach};
+use crate::tui::terminal::{self, Attach, Move};
+
+/// Why Copy has nothing to copy from a terminal view.
+pub(in crate::tui) const NOTHING_SELECTED: &str =
+    "select text in the terminal first: drag across it, or Shift with the arrows in its history view";
 
 /// A dialog over the panels; it owns the keys while open.
 #[derive(Clone, Debug)]
@@ -230,6 +236,11 @@ impl App {
         if let Some(overlay) = self.overlay.take() {
             return self.overlay_key(overlay, key);
         }
+        if let Some(Resource::Session { workspace, session }) = self.focused_resource().cloned()
+            && let Some(effects) = self.terminal_copy_key(&workspace, &session, &key)
+        {
+            return effects;
+        }
         if let Some((index, workspace, session)) = self.keys_to_terminal() {
             return self.terminal_key(index, &workspace, &session, key);
         }
@@ -287,40 +298,74 @@ impl App {
             .then(|| (index, workspace.clone(), session.clone()))
     }
 
-    /// A terminal view's history keys; true when the key was one. Shift+PageUp
-    /// enters the history view and Shift+PageDown scrolls back down. In the
-    /// history view, PageUp/PageDown, the arrows and Ctrl+Home/End scroll
-    /// and Escape returns to the live screen; any other key returns to it
-    /// too, and is not used here, so it goes on to the program.
+    /// A terminal view's history and selection keys; true when the key was
+    /// one. On the live screen, Shift+PageUp enters the history view a
+    /// page up and Shift+PageDown scrolls back down; Shift with the arrows,
+    /// Home and End moves an existing selection's end. In the history
+    /// view, the arrows, Home, End, the paging keys and Ctrl+Home/End
+    /// move its cursor, with Shift extending a selection; Escape clears a
+    /// selection, then returns to the live screen; any other key returns
+    /// to it too, and is not used here, so it goes on to the program.
     fn history_key(&mut self, workspace: &str, session: &str, key: &KeyEvent) -> bool {
         let resource = Resource::Session { workspace: workspace.to_string(), session: session.to_string() };
-        let height = self.terminal_view(&resource).map_or(10, |rect| rect.height);
+        let view = self.terminal_view(&resource).map_or((80, 10), |rect| (rect.width, rect.height));
+        let height = view.1;
         let Some(term) = self.terms.get_mut(&(workspace.to_string(), session.to_string())) else { return false };
-        let page = i64::from(height.saturating_sub(1).max(1));
+        let page = height.saturating_sub(1).max(1);
         let shift = key.modifiers.contains(KeyModifiers::SHIFT);
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-        let delta = match key.code {
-            KeyCode::PageUp if shift || term.history => -page,
-            KeyCode::PageDown if shift || term.history => page,
-            KeyCode::Up if term.history => -1,
-            KeyCode::Down if term.history => 1,
-            KeyCode::Home if ctrl && term.history => i64::MIN,
-            KeyCode::End if ctrl && term.history => i64::MAX,
-            KeyCode::Esc if term.history => {
-                term.follow();
-                return true;
+        let motion = match key.code {
+            KeyCode::Left => Some(Move::Left),
+            KeyCode::Right => Some(Move::Right),
+            KeyCode::Up => Some(Move::Up(1)),
+            KeyCode::Down => Some(Move::Down(1)),
+            KeyCode::PageUp => Some(Move::Up(u64::from(page))),
+            KeyCode::PageDown => Some(Move::Down(u64::from(page))),
+            KeyCode::Home if ctrl => Some(Move::First),
+            KeyCode::End if ctrl => Some(Move::Last),
+            KeyCode::Home => Some(Move::Home),
+            KeyCode::End => Some(Move::End),
+            _ => None,
+        };
+        if !term.history {
+            return match (key.code, motion) {
+                (KeyCode::PageUp, _) if shift => {
+                    term.scroll(-i64::from(page), height);
+                    term.open_history(height);
+                    true
+                }
+                (KeyCode::PageDown, _) if shift => {
+                    term.scroll(i64::from(page), height);
+                    true
+                }
+                (
+                    KeyCode::Left | KeyCode::Right | KeyCode::Up | KeyCode::Down | KeyCode::Home | KeyCode::End,
+                    Some(motion),
+                ) if shift && !ctrl => term.extend(motion),
+                _ => false,
+            };
+        }
+        match motion {
+            Some(motion) => {
+                // A page key scrolls a page too, the cursor riding along.
+                match key.code {
+                    KeyCode::PageUp => term.scroll(-i64::from(page), height),
+                    KeyCode::PageDown => term.scroll(i64::from(page), height),
+                    _ => {}
+                }
+                term.move_caret(motion, shift, view);
             }
-            _ => {
-                if term.history {
+            None if key.code == KeyCode::Esc => {
+                if term.selected().is_none() {
                     term.follow();
                 }
+                term.selection = None;
+            }
+            None => {
+                term.follow();
                 return false;
             }
-        };
-        if delta < 0 {
-            term.history = true;
         }
-        term.scroll(delta, height);
         true
     }
 
@@ -332,8 +377,49 @@ impl App {
             let group = self.panels.tab(tab).map(|tab| tab.group.clone()).unwrap_or_default();
             self.set_focus(Point { group, tab: Some(tab) });
         }
+        let height = self.terminal_view(&resource).map_or(10, |rect| rect.height);
         if let Some(term) = self.terms.get_mut(&(workspace.to_string(), session.to_string())) {
-            term.history = true;
+            term.open_history(height);
+        }
+    }
+
+    /// Ctrl+C or Ctrl+Shift+C in a terminal view: with a selection, it
+    /// copies and clears it; Ctrl+Shift+C without one says so. None when
+    /// the key goes on: Ctrl+C with nothing selected is the program's.
+    fn terminal_copy_key(&mut self, workspace: &str, session: &str, key: &KeyEvent) -> Option<Vec<Effect>> {
+        let copy = matches!(key.code, KeyCode::Char('c' | 'C'))
+            && key.modifiers.contains(KeyModifiers::CONTROL)
+            && !key.modifiers.contains(KeyModifiers::ALT);
+        if !copy {
+            return None;
+        }
+        let selected = self.terms.get(&(workspace.to_string(), session.to_string()))?.selected().is_some();
+        if selected {
+            return Some(self.copy_terminal(workspace, session));
+        }
+        if key.modifiers.contains(KeyModifiers::SHIFT) {
+            self.notice = Some(format!("{}: {NOTHING_SELECTED}", Cmd::Copy.meta().label));
+            return Some(Vec::new());
+        }
+        None
+    }
+
+    /// Copies a terminal's selection through the host and clears it.
+    pub(in crate::tui) fn copy_terminal(&mut self, workspace: &str, session: &str) -> Vec<Effect> {
+        let Some(term) = self.terms.get_mut(&(workspace.to_string(), session.to_string())) else { return Vec::new() };
+        match term.selected_text() {
+            Ok(Some(text)) => {
+                term.selection = None;
+                vec![Effect::Host(Action::Copy { text, what: "the selection".into() })]
+            }
+            Ok(None) => {
+                self.notice = Some(format!("Copy: {NOTHING_SELECTED}"));
+                Vec::new()
+            }
+            Err(reason) => {
+                self.notice = Some(format!("Copy: {reason}"));
+                Vec::new()
+            }
         }
     }
 
@@ -361,6 +447,8 @@ impl App {
         let Ok(id) = Id::new(session) else { return Vec::new() };
         let Some(term) = self.terms.get_mut(&(workspace.to_string(), session.to_string())) else { return Vec::new() };
         term.follow();
+        // A key sent to the program ends the selection.
+        term.selection = None;
         let fit = term.desired.take().and(pane).filter(|pane| Some(*pane) != term.size());
         if fit.is_some() {
             term.asked = fit;

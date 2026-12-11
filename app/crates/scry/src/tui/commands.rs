@@ -212,6 +212,9 @@ pub enum Needs {
     ResourceTab,
     /// A document open in this client.
     Document,
+    /// A document open in this client, or a terminal this client shows:
+    /// the text Copy copies from.
+    Text,
     /// A folder of a project: its project folder row, or the one folder
     /// of a project selected.
     ProjectFolder,
@@ -653,7 +656,7 @@ impl Cmd {
                     "Copy",
                     Edit,
                     'y',
-                    Needs::Document,
+                    Needs::Text,
                     "The selection to this machine's clipboard, or through the terminal (OSC 52)",
                 )
             },
@@ -1563,8 +1566,9 @@ pub fn context_more(kind: Kind, item: &Item) -> Vec<Cmd> {
             RemoveWorkspace,
             ForgetWorkspace,
         ],
-        // An agent or shell starts things where it runs (spec Context menus 2).
-        Kind::Session => [&SESSION[..], &text].concat(),
+        // An agent or shell starts things where it runs (spec Context menus
+        // 2); its terminal's text copies (020 Clipboard 2).
+        Kind::Session => [&[Cmd::Copy][..], &SESSION, &text].concat(),
         Kind::Tab => {
             let mut commands = TAB.to_vec();
             if matches!(item, Item::File { .. } | Item::Session { .. }) {
@@ -1598,8 +1602,9 @@ pub fn applies(cmd: Cmd, kind: Kind, item: &Item) -> bool {
 /// divides, in the order of spec 019's Context menus table: at most
 /// [`CONTEXT_MOST`], then More…. Source text starts with Cut, Copy and
 /// Paste (019 questions 03, 3), Preview text with Copy and Copy as
-/// Markdown, Diff text with Copy (020 Phase 03); commands that do not apply
-/// to the item are left out.
+/// Markdown, Diff text with Copy (020 Phase 03), an agent or shell with
+/// Copy (020 Phase 04); commands that do not apply to the item are left
+/// out.
 pub fn context(kind: Kind, item: &Item) -> Vec<Vec<Cmd>> {
     use Cmd::{
         ActivateProject, AddComment, AddFolder, AddWorkspace, CloseOthers, CloseView, Copy, CopyAsMarkdown, CopyPath,
@@ -1630,9 +1635,11 @@ pub fn context(kind: Kind, item: &Item) -> Vec<Vec<Cmd>> {
             vec![Reconnect, RenameWorkspace, WorkspaceSettings],
             vec![RemoveWorkspace, ForgetWorkspace],
         ],
-        Kind::Session => {
-            vec![vec![Open, RenameSession, MoveSession, ScrollHistory], vec![EndSession, ResumeSession, RemoveSession]]
-        }
+        Kind::Session => vec![
+            vec![Copy],
+            vec![Open, RenameSession, MoveSession, ScrollHistory],
+            vec![EndSession, ResumeSession, RemoveSession],
+        ],
         Kind::Tab => vec![
             vec![CloseView, CloseOthers, KeepOpen],
             vec![SplitRight, SplitDown, MovePanel],
@@ -1805,6 +1812,7 @@ mod tests {
         assert_eq!(
             labels(Kind::Session, &session),
             [
+                vec!["Copy"],
                 vec!["Open", "Rename agent or shell…", "Move to project…", "Scroll history"],
                 vec!["End agent or shell…", "Resume agent or shell", "Remove agent or shell"]
             ]
