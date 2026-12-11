@@ -65,6 +65,20 @@ impl Sandbox {
         Self::build(Profiles::NoShell)
     }
 
+    /// [`Sandbox::new`] whose alpha lists no settings profile and detects
+    /// its agents and shells: the only folder on its login `PATH` holds an
+    /// empty executable file named `claude`, so Claude Code is detected
+    /// there and no program of the developer's is.
+    pub fn with_detected_agent() -> Self {
+        Self::build(Profiles::Detected)
+    }
+
+    /// The program alpha detects as Claude Code in
+    /// [`Sandbox::with_detected_agent`].
+    pub fn detected_agent(&self) -> std::path::PathBuf {
+        self.alpha.root.join("bin").join(if cfg!(windows) { "claude.exe" } else { "claude" })
+    }
+
     /// [`Sandbox::new`] whose beta daemon then claims protocol `version`
     /// (`SCRYNED_TEST_PROTOCOL_VERSION`), as a daemon of another release
     /// would: it is started again with the claim, and alpha's connection
@@ -131,7 +145,9 @@ impl Sandbox {
         for world in [&alpha, &beta] {
             std::fs::write(&world.paths.settings, settings()).unwrap();
         }
-        if profiles != Profiles::Shell {
+        if profiles == Profiles::Detected {
+            std::fs::write(&alpha.paths.settings, detecting(&alpha)).unwrap();
+        } else if profiles != Profiles::Shell {
             std::fs::write(&alpha.paths.settings, with_agent(&alpha, profiles)).unwrap();
         }
         if profiles == Profiles::AgentInBeta {
@@ -328,6 +344,23 @@ enum Profiles {
     NoShell,
     /// Shell and Fixture agent, in beta's settings too.
     AgentInBeta,
+    /// No settings profile in alpha's settings, and detection on.
+    Detected,
+}
+
+/// Settings with no launch profile and detection on, whose login `PATH` is
+/// the world's `bin` holding an empty executable `claude`.
+fn detecting(world: &World) -> String {
+    let bin = world.root.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let program = bin.join(if cfg!(windows) { "claude.exe" } else { "claude" });
+    std::fs::write(&program, "").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    to_toml(&serde_json::json!({"env": {"PATH": plain(&bin)}}))
 }
 
 /// Settings with the Shell profile and the fixture agent's, its script
@@ -361,7 +394,7 @@ fn with_agent(world: &World, profiles: Profiles) -> String {
         Profiles::NoShell => {
             listed.as_object_mut().expect("an object").remove("shell");
         }
-        Profiles::Shell | Profiles::Agent | Profiles::AgentInBeta => {}
+        Profiles::Shell | Profiles::Agent | Profiles::AgentInBeta | Profiles::Detected => {}
     }
     to_toml(&serde_json::json!({"profileDetection": {"enabled": false}, "profiles": listed}))
 }

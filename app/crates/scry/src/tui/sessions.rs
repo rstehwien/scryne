@@ -13,6 +13,12 @@
 //! shell's does. Remove clears the session and its kept screen
 //! (`terminal.remove`), closing its views here.
 //!
+//! New agent here and New shell here list a workspace's launch profiles,
+//! the settings file's first, then the detected ones with the program each
+//! resolved to ([`App::profile_choices`]); changed profile rows update an
+//! open list. A profile row's menu (right-click, or Shift+F10) offers Copy
+//! settings entry, its whole `[profiles.ID]` table ([`settings_entry`]).
+//!
 //! Each change is a [`Call`] the workspace's connection worker carries
 //! ([`carry`], the only I/O here); its outcome comes back as
 //! [`Update::Session`].
@@ -24,20 +30,30 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::text::Line;
 use scryne_protocol::rows::NAME_BYTES;
-use scryne_protocol::types::{Id, Revision};
+use scryne_protocol::types::{Id, Revision, Row};
 use serde_json::{Value, json};
 
-use super::app::{App, Effect, Hit, Overlay, Pick};
+use super::app::{App, Creation, Effect, Hit, Overlay, Pick};
 use super::attachments::{Ended, mutate};
 use super::commands::{Cmd, Item, Target};
 use super::editing::{Answer, Ask, choice_dialog};
+use super::host::Action;
 use super::layout::Role as Routed;
 use super::link::Command;
 use super::model::field;
 use super::palette::Choice;
 use super::panels::{ProjectRef, Resource};
+use super::places::Place;
 use super::style::Role;
 use crate::native::Session;
+
+/// New agent here's picker.
+pub const NEW_AGENT: &str = "New agent here";
+/// New shell here's picker.
+pub const NEW_SHELL: &str = "New shell here";
+/// How New agent here's and New shell here's rows open a profile's menu,
+/// as their hint line says.
+pub const PROFILE_MENU: &str = "Shift+F10 or right-click: profile menu";
 
 /// Rename agent or shell…'s prompt: the session and the name typed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -488,6 +504,117 @@ impl App {
             lines,
             choices: vec![('\n', "Copy example".into(), copy), ('c', "Close".into(), Answer::Cancel)],
         })));
+    }
+}
+
+/// A profile row's whole entry for the daemon's settings file: its
+/// `[profiles.ID]` table with every field the row has but `origin` and
+/// `path`, nulls left out, which the daemon's settings read back as the
+/// same profile. A detected profile's entry starts with a comment naming
+/// the program it resolved to.
+pub fn settings_entry(row: &Row) -> String {
+    let mut value = row.value.clone();
+    let path = value.remove("path").and_then(|path| path.as_str().map(str::to_string));
+    value.remove("origin");
+    let mut profiles = serde_json::Map::new();
+    profiles.insert(row.id.as_str().to_string(), Value::Object(value));
+    let table = scryned::settings::to_toml(&json!({"profiles": profiles}));
+    let table = table.trim_start_matches('\n');
+    match path {
+        Some(path) => format!("# Detected at {path}; in settings.toml this entry replaces the detected one\n{table}"),
+        None => table.to_string(),
+    }
+}
+
+/// The launch profile a picker's choice starts, as a command's item.
+pub fn profile_item(pick: &Pick) -> Option<Item> {
+    match pick {
+        Pick::Create(creation) => {
+            Some(Item::Profile { workspace: creation.workspace.clone(), profile: creation.profile.clone() })
+        }
+        _ => None,
+    }
+}
+
+impl App {
+    /// New agent here's or New shell here's rows for `place`: the
+    /// workspace's profiles of the kind, settings first; New agent here's
+    /// last row says how to add one.
+    pub(in crate::tui) fn profile_choices(&self, place: &Place, agent: bool) -> Vec<Choice<Pick>> {
+        let Some(space) = self.workspace(&place.workspace) else { return Vec::new() };
+        let cwd = place.cwd(&space.workspace_id);
+        let folder = place.folder_path();
+        let role = if agent { Routed::Agent } else { Routed::Terminal };
+        let mut choices: Vec<Choice<Pick>> = self
+            .profiles(&place.workspace, agent)
+            .into_iter()
+            .map(|(profile, name, detail)| {
+                let creation = Creation {
+                    workspace: place.workspace.clone(),
+                    profile,
+                    label: name.clone(),
+                    project: place.project.clone(),
+                    cwd: cwd.clone(),
+                    folder: folder.clone(),
+                    role,
+                };
+                let mut choice = Choice::new(name, Pick::Create(Box::new(creation)));
+                choice.detail = detail;
+                choice
+            })
+            .collect();
+        if agent {
+            let platform = space.daemon.as_ref().map(|daemon| daemon.platform.as_str());
+            choices.push(add_agent_choice(&place.workspace, platform));
+        }
+        choices
+    }
+
+    /// The launch profile rows of `workspace` changed: an open New agent
+    /// here or New shell here on it lists them again, its query kept and
+    /// the same profile still selected.
+    pub(in crate::tui) fn profiles_changed(&mut self, workspace: &str) {
+        let Some(Overlay::Picker(picker, target)) = self.overlay() else { return };
+        let agent = match picker.title.as_str() {
+            NEW_AGENT => true,
+            NEW_SHELL => false,
+            _ => return,
+        };
+        let Some(place) = self.place_of(&target.clone()).filter(|place| place.workspace == workspace) else { return };
+        let choices = self.profile_choices(&place, agent);
+        if let Some(Overlay::Picker(picker, _)) = self.overlay_mut() {
+            picker.replace_all(choices, |a, b| match (profile_item(a), profile_item(b)) {
+                (Some(a), Some(b)) => a == b,
+                (None, None) => a == b,
+                _ => false,
+            });
+        }
+        self.mark_dirty();
+    }
+
+    /// Context actions for the profile of an open picker's row: the
+    /// selected one, or shown row `n` (selected first), at `at` or by the
+    /// focused group. False, with nothing changed, when the row starts no
+    /// profile.
+    pub(in crate::tui) fn picker_profile_menu(&mut self, n: Option<usize>, at: Option<(u16, u16)>) -> bool {
+        let Some(Overlay::Picker(picker, target)) = self.overlay_mut() else { return false };
+        if let Some(n) = n {
+            picker.select(n);
+        }
+        let Some(item) = picker.current().and_then(|choice| profile_item(&choice.value)) else { return false };
+        let target = Target { item, tab: None, group: target.group.clone() };
+        self.open_context(target, at);
+        true
+    }
+
+    /// Copy settings entry: the profile's whole settings entry, copied by
+    /// this machine's clipboard or the terminal.
+    pub(in crate::tui) fn copy_settings_entry(&mut self, target: &Target) -> Vec<Effect> {
+        let Item::Profile { workspace, profile } = &target.item else { return Vec::new() };
+        let Some(row) = self.workspace(workspace).and_then(|space| space.row("profile", profile)) else {
+            return Vec::new();
+        };
+        vec![Effect::Host(Action::Copy { text: settings_entry(row), what: "the settings entry".into() })]
     }
 }
 

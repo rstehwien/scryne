@@ -991,6 +991,13 @@ impl App {
     /// in a document, an agent's or shell's in its terminal, an empty
     /// area's elsewhere.
     fn right_click(&mut self, hit: Option<Hit>, x: u16, y: u16) {
+        // A row of New agent here or New shell here: its profile's menu.
+        if let Some(Hit::Picker(n)) = hit
+            && matches!(self.overlay, Some(Overlay::Picker(..)))
+        {
+            self.picker_profile_menu(Some(n), Some((x, y)));
+            return;
+        }
         let (target, kind) = match hit {
             Some(Hit::NavRow { group, key } | Hit::NavPlus { group, key } | Hit::NavFilter { group, key, .. }) => {
                 self.focus_group(&group);

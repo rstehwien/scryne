@@ -57,9 +57,13 @@ impl App {
             Update::Opened { open, outcome } => self.opened(message.workspace, *open, outcome),
             update => {
                 let link = matches!(update, Update::Link(_));
+                let profiles = self.workspaces[message.workspace].profiles_seen;
                 self.workspaces[message.workspace].apply(update, self.now);
                 if link && self.workspaces[message.workspace].link != Link::Connected {
                     self.connection_lost(&name);
+                }
+                if self.workspaces[message.workspace].profiles_seen != profiles {
+                    self.profiles_changed(&name);
                 }
             }
         }

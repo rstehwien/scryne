@@ -726,6 +726,12 @@ impl App {
                 }
             },
             Overlay::Picker(mut picker, target) => {
+                // Context actions for a row that starts a profile.
+                if Cmd::bound_to(&key) == Some(Cmd::ContextActions) {
+                    self.overlay = Some(Overlay::Picker(picker, target));
+                    self.picker_profile_menu(None, None);
+                    return Vec::new();
+                }
                 match key.code {
                     KeyCode::Esc => return Vec::new(),
                     KeyCode::Up => picker.step(-1),

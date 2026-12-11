@@ -165,6 +165,18 @@ impl<T> Picker<T> {
             .unwrap_or(0);
     }
 
+    /// Replaces every choice, as the list it shows changes while open: the
+    /// query stays, and the choice `same` as the one selected stays
+    /// selected when it is still shown.
+    pub fn replace_all(&mut self, choices: Vec<Choice<T>>, same: impl Fn(&T, &T) -> bool) {
+        let selected = self.current().map(|choice| &choice.value);
+        let index = selected.and_then(|was| choices.iter().position(|choice| same(&choice.value, was)));
+        self.choices = choices;
+        self.shown = rank(self.needle(), &self.choices);
+        self.selected = index.and_then(|index| self.shown.iter().position(|shown| *shown == index)).unwrap_or(0);
+        self.top = self.top.min(self.shown.len().saturating_sub(1));
+    }
+
     pub fn step(&mut self, delta: isize) {
         let last = self.shown.len().saturating_sub(1);
         self.selected = self.selected.saturating_add_signed(delta).min(last);

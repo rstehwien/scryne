@@ -2,8 +2,10 @@
 //! state offers, Rename and its automatic name, Move to project… from
 //! `No project`, End's question, Resume opening the new session, Remove
 //! closing its views, the commands on a focused terminal, New agent's
-//! last row, where New file, New agent and New shell act, and the dialog
-//! saying how to add a launch profile.
+//! last row, where New file, New agent and New shell act, the dialog
+//! saying how to add a launch profile, settings and detected profiles in
+//! New agent and New shell, Copy settings entry, and a session keeping its
+//! profile's name.
 
 use std::collections::BTreeMap;
 use std::time::Instant;
@@ -471,4 +473,219 @@ fn a_selected_session_row_runs_the_commands_from_its_row() {
     app.focus_group("projects");
     let captured = app.capture();
     assert_eq!(captured.item, target("alpha", "s6").item, "No project's row targets its session");
+}
+
+/// A profile row as a 0.3 daemon sends it: every field, `origin` and
+/// `path` among them.
+fn listed(id: &str, name: &str, agent: bool, path: Option<&str>) -> Row {
+    let value = json!({"name": name, "kind": if agent { "agent" } else { "shell" }, "command": id,
+        "program": null, "shell": null, "agent": agent, "resume": null, "resumeFallback": null,
+        "resumePick": null, "resumeLatest": if agent { json!(format!("{id} --continue")) } else { json!(null) },
+        "restore": "ask", "monitor": agent,
+        "watch": if agent { json!([{"label": null, "pattern": "Allow\\?", "status": "needsPermission", "until": null}]) }
+            else { json!([]) },
+        "icon": if agent { "agent" } else { "shell" }, "label": null, "color": null, "area": null, "shiftEnter": false,
+        "origin": if path.is_some() { "detected" } else { "settings" }, "path": path});
+    crate::tui::model::fixtures::row("profile", id, value)
+}
+
+/// [`app`] with alpha listing detected Claude Code and Aider, after its
+/// settings' Fixture agent, and a detected zsh beside its Shell.
+fn with_detected() -> App {
+    let mut spaces = workspaces();
+    let detected = vec![
+        listed("claude", "Claude Code", true, Some("/home/u/.local/bin/claude")),
+        listed("aider", "Aider", true, Some("/usr/bin/aider")),
+        listed("zsh", "zsh", false, Some("/usr/bin/zsh")),
+    ];
+    let puts = detected
+        .into_iter()
+        .map(|row| RowChange { action: Action::Put, kind: row.kind.clone(), id: row.id.clone(), row: Some(row) })
+        .collect();
+    spaces[0].apply(Update::Changes(puts), Instant::now());
+    let mut app = App::new(spaces, GlyphSet::Unicode, BTreeMap::new(), false, false);
+    screen(&mut app);
+    app
+}
+
+fn alpha_atlas() -> Target {
+    Target { item: Item::Project("alpha".into(), id("p1")), tab: None, group: None }
+}
+
+/// Spec Detected launch profiles 6: New agent and New shell list the
+/// settings file's profiles first, then the detected ones, each detected
+/// row with the program it resolved to.
+#[test]
+fn new_agent_and_new_shell_list_settings_profiles_then_detected_ones_with_their_paths() {
+    let mut app = with_detected();
+    app.invoke(Cmd::NewAgentHere, alpha_atlas());
+    let Some(Overlay::Picker(picker, _)) = app.overlay() else { panic!("no picker") };
+    assert_eq!(picker.labels(), ["Fixture agent", "Aider", "Claude Code", "Add an agent"]);
+    let detail = |label: &str| picker.choices.iter().find(|choice| choice.label == label).unwrap().detail.clone();
+    assert_eq!(detail("Claude Code"), "detected · /home/u/.local/bin/claude");
+    assert_eq!(detail("Aider"), "detected · /usr/bin/aider");
+    assert_eq!(detail("Fixture agent"), "command · Fixture agent", "a settings profile, by what it runs");
+    assert!(picker.hints().starts_with(PROFILE_MENU), "the hints say how to open a profile's menu");
+    let shown = screen(&mut app);
+    assert!(shown.contains("detected · /home/u/.local/bin/claude"), "{shown}");
+
+    // With two shell profiles, New shell asks too: Shell, then zsh.
+    app.close_overlay();
+    assert!(no_change(&app.invoke(Cmd::NewShellHere, alpha_atlas())));
+    let Some(Overlay::Picker(picker, _)) = app.overlay() else { panic!("no picker") };
+    assert_eq!(picker.labels(), ["Shell", "zsh"]);
+    assert_eq!(picker.choices[1].detail, "detected · /usr/bin/zsh");
+}
+
+/// An agent profile's group follows its `agent` mark: a profile of kind
+/// `agent` not marked as one is a shell's.
+#[test]
+fn a_profiles_group_follows_its_agent_mark() {
+    let mut spaces = workspaces();
+    let mut unmarked = listed("odd", "Odd agent", true, None);
+    unmarked.value.insert("agent".into(), json!(false));
+    let put = RowChange { action: Action::Put, kind: "profile".into(), id: id("odd"), row: Some(unmarked) };
+    spaces[0].apply(Update::Changes(vec![put]), Instant::now());
+    let mut app = App::new(spaces, GlyphSet::Unicode, BTreeMap::new(), false, false);
+    app.invoke(Cmd::NewAgentHere, alpha_atlas());
+    let Some(Overlay::Picker(picker, _)) = app.overlay() else { panic!("no picker") };
+    assert_eq!(picker.labels(), ["Fixture agent", "Add an agent"]);
+    app.close_overlay();
+    app.invoke(Cmd::NewShellHere, alpha_atlas());
+    let Some(Overlay::Picker(picker, _)) = app.overlay() else { panic!("no picker") };
+    assert_eq!(picker.labels(), ["Odd agent", "Shell"]);
+}
+
+/// Spec Detected launch profiles 6: a profile's menu offers Copy settings
+/// entry, which copies its whole `[profiles.ID]` table, nulls left out,
+/// after a comment naming the program it resolved to; the daemon's
+/// settings read it back as the same profile.
+#[test]
+fn copy_settings_entry_copies_the_whole_entry_the_settings_read_back() {
+    let mut app = with_detected();
+    app.invoke(Cmd::NewAgentHere, alpha_atlas());
+    app.key(plain(KeyCode::Down));
+    app.key(plain(KeyCode::Down));
+    app.key(KeyEvent::new(KeyCode::F(10), KeyModifiers::SHIFT));
+    let Some(Overlay::Context(menu)) = app.overlay() else { panic!("no profile menu: {:?}", app.overlay()) };
+    assert_eq!(menu.target.item, Item::Profile { workspace: "alpha".into(), profile: id("claude") });
+    assert_eq!(menu.current(), Some(crate::tui::menus::Entry::Command(Cmd::CopySettingsEntry)));
+    assert!(screen(&mut app).contains("alpha › Claude Code"), "the menu names the profile");
+    let copied: Vec<Effect> =
+        app.key(plain(KeyCode::Enter)).into_iter().filter(|effect| *effect != Effect::Persist).collect();
+    let [Effect::Host(crate::tui::host::Action::Copy { text, what })] = copied.as_slice() else {
+        panic!("not one copy: {copied:?}")
+    };
+    assert_eq!(what, "the settings entry");
+    let mut lines = text.lines();
+    assert_eq!(
+        lines.next(),
+        Some("# Detected at /home/u/.local/bin/claude; in settings.toml this entry replaces the detected one")
+    );
+    assert_eq!(lines.next(), Some("[profiles.claude]"));
+    assert!(!text.contains("null") && !text.contains("origin") && !text.contains("path ="), "{text}");
+    assert!(text.contains("[[profiles.claude.watch]]"), "{text}");
+
+    let settings = scryned::settings::Settings::parse(text).expect("the entry parses");
+    let row = with_detected().workspace("alpha").unwrap().row("profile", &id("claude")).unwrap().clone();
+    let mut expected: scryne_protocol::rows::ProfileValue = serde_json::from_value(Value::Object(row.value)).unwrap();
+    expected.origin = scryne_protocol::rows::ProfileOrigin::Settings;
+    expected.path = None;
+    assert_eq!(settings.profiles, [(id("claude"), expected)]);
+
+    // A settings profile's entry has no comment.
+    let shell = settings_entry(&listed("shell", "Shell", false, None));
+    assert!(shell.starts_with("[profiles.shell]\n"), "{shell}");
+    let reread = scryned::settings::Settings::parse(&shell).unwrap();
+    assert_eq!(reread.profiles[0].1.name, "Shell");
+}
+
+/// Copy settings entry runs on a profile only; New agent's last row and
+/// other pickers' rows open no profile menu.
+#[test]
+fn copy_settings_entry_needs_a_profile() {
+    let mut app = with_detected();
+    assert_eq!(
+        app.check(Cmd::CopySettingsEntry, &alpha_atlas()),
+        Err("choose a profile first: right-click it in New agent here or New shell here".into())
+    );
+    let gone =
+        Target { item: Item::Profile { workspace: "alpha".into(), profile: id("nope") }, tab: None, group: None };
+    assert!(app.check(Cmd::CopySettingsEntry, &gone).unwrap_err().contains("is gone"));
+    app.invoke(Cmd::NewAgentHere, alpha_atlas());
+    for _ in 0..3 {
+        app.key(plain(KeyCode::Down));
+    }
+    app.key(KeyEvent::new(KeyCode::F(10), KeyModifiers::SHIFT));
+    assert!(
+        matches!(app.overlay(), Some(Overlay::Picker(picker, _)) if picker.current().unwrap().label == "Add an agent"),
+        "Add an agent has no profile menu"
+    );
+}
+
+/// Changed profile rows update an open New agent here, its query kept and
+/// the selected profile still selected however the rows reorder.
+#[test]
+fn changed_profile_rows_update_an_open_picker_keeping_the_selected_profile() {
+    let mut app = with_detected();
+    app.invoke(Cmd::NewAgentHere, alpha_atlas());
+    app.key(plain(KeyCode::Down));
+    app.key(plain(KeyCode::Down));
+    let selected = |app: &App| {
+        let Some(Overlay::Picker(picker, _)) = app.overlay() else { panic!("the picker closed") };
+        (
+            picker.labels().iter().map(|label| (*label).to_string()).collect::<Vec<_>>(),
+            picker.current().unwrap().label.clone(),
+        )
+    };
+    assert_eq!(selected(&app).1, "Claude Code");
+    // A settings profile arrives, and one detected leaves.
+    let added = listed("amp", "Amp", true, None);
+    let changes = vec![
+        RowChange { action: Action::Put, kind: "profile".into(), id: id("amp"), row: Some(added) },
+        removed(&listed("aider", "Aider", true, Some("/usr/bin/aider"))),
+    ];
+    app.apply(Message { workspace: 0, update: Update::Changes(changes) });
+    let (labels, current) = selected(&app);
+    assert_eq!(labels, ["Amp", "Fixture agent", "Claude Code", "Add an agent"]);
+    assert_eq!(current, "Claude Code", "the same profile stays selected");
+    let effects = app.key(plain(KeyCode::Enter));
+    let created = effects.iter().find_map(|effect| match effect {
+        Effect::Link(0, Command::Create(create)) => Some(create.clone()),
+        _ => None,
+    });
+    let created = created.expect("Enter starts the selected profile");
+    assert_eq!((created.profile, created.name), (id("claude"), "Claude Code".to_string()));
+
+    // Typed text stays the query.
+    app.invoke(Cmd::NewAgentHere, alpha_atlas());
+    type_text(&mut app, "cla");
+    app.apply(Message { workspace: 0, update: Update::Changes(vec![removed(&listed("amp", "Amp", true, None))]) });
+    let Some(Overlay::Picker(picker, _)) = app.overlay() else { panic!("the picker closed") };
+    assert_eq!(picker.query, "cla");
+    assert_eq!(picker.labels().first(), Some(&"Claude Code"));
+}
+
+/// Finding (019 Phase 09): a session started from a profile keeps the
+/// name it started with once the profile is no longer listed; a lost
+/// shell no longer reads `sh`.
+#[test]
+fn a_session_keeps_its_profiles_name_once_the_profile_leaves() {
+    let mut spaces = workspaces();
+    let mut shell = launched(session("s7", Some("p1"), "lost", ""), "sh");
+    shell.value.insert("label".into(), json!(null));
+    shell.value.insert("meta".into(), json!({crate::tui::model::PROFILE_NAME: "Shell"}));
+    let unnamed = launched(session("s8", Some("p1"), "lost", ""), "sh");
+    let puts = [shell, unnamed]
+        .into_iter()
+        .map(|row| RowChange { action: Action::Put, kind: row.kind.clone(), id: row.id.clone(), row: Some(row) })
+        .collect();
+    spaces[0].apply(Update::Changes(puts), Instant::now());
+    spaces[0].apply(Update::Changes(vec![removed(&profile("sh", "Shell", false))]), Instant::now());
+    let alpha = &spaces[0];
+    let row = alpha.row("session", &id("s7")).unwrap();
+    assert_eq!(alpha.session_name(row), "Shell");
+    assert_eq!(alpha.session_label(row), "Shell");
+    let row = alpha.row("session", &id("s8")).unwrap();
+    assert_eq!(alpha.session_name(row), "sh", "a session started without the name has only its program");
 }

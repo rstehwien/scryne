@@ -156,6 +156,14 @@ impl App {
                 }
                 _ => vec![workspace.clone(), path.clone()],
             },
+            Item::Profile { workspace, profile } => {
+                let name = self
+                    .workspace(workspace)
+                    .and_then(|space| space.row("profile", profile))
+                    .and_then(|row| field(row, "name"))
+                    .unwrap_or(profile.as_str());
+                vec![workspace.clone(), name.to_string()]
+            }
         };
         parts.join(" › ")
     }
@@ -341,6 +349,18 @@ impl App {
                     self.scratch_target(target).ok_or_else(gone)?;
                 }
                 _ => return Err("select a scratch first: its row in a project's Scratch group, or its tab".into()),
+            },
+            Needs::Profile => match &target.item {
+                Item::Profile { workspace, profile }
+                    if self
+                        .workspace(workspace)
+                        .filter(|space| !space.hidden)
+                        .and_then(|space| space.row("profile", profile))
+                        .is_some() => {}
+                Item::Profile { .. } => return Err(gone()),
+                _ => {
+                    return Err("choose a profile first: right-click it in New agent here or New shell here".into());
+                }
             },
             needs @ (Needs::Tab | Needs::ResourceTab) => {
                 let id = target.tab.ok_or("select a panel first")?;
@@ -703,6 +723,7 @@ impl App {
             Cmd::OpenDefaultApp => return self.host_open(&target, OpenMode::Default),
             Cmd::ShowInFileManager => return self.host_open(&target, OpenMode::Show),
             Cmd::NewAgentHere | Cmd::NewShellHere => return self.profile_picker(cmd == Cmd::NewAgentHere, target),
+            Cmd::CopySettingsEntry => return self.copy_settings_entry(&target),
             Cmd::TakeControl => {
                 if let Item::Session { workspace, session, .. } = &target.item
                     && let Some(index) = self.workspaces().iter().position(|space| space.name == *workspace)
@@ -878,32 +899,9 @@ impl App {
             self.how_to_add_profile(&place.workspace, agent);
             return Vec::new();
         }
-        let Some(space) = self.workspace(&place.workspace) else { return Vec::new() };
-        let cwd = place.cwd(&space.workspace_id);
-        let folder = place.folder_path();
-        let role = if agent { Role::Agent } else { Role::Terminal };
-        let mut choices: Vec<Choice<Pick>> = self
-            .profiles(&place.workspace, agent)
-            .into_iter()
-            .map(|(profile, name, detail)| {
-                let creation = Creation {
-                    workspace: place.workspace.clone(),
-                    profile,
-                    label: name.clone(),
-                    project: place.project.clone(),
-                    cwd: cwd.clone(),
-                    folder: folder.clone(),
-                    role,
-                };
-                let mut choice = Choice::new(name, Pick::Create(Box::new(creation)));
-                choice.detail = detail;
-                choice
-            })
-            .collect();
-        if agent {
-            let platform = space.daemon.as_ref().map(|daemon| daemon.platform.as_str());
-            choices.push(super::sessions::add_agent_choice(&place.workspace, platform));
-        } else if choices.len() == 1
+        let mut choices = self.profile_choices(&place, agent);
+        if !agent
+            && choices.len() == 1
             && let Some(Choice { value: Pick::Create(creation), .. }) = choices.pop()
         {
             self.mark_dirty();
@@ -911,8 +909,11 @@ impl App {
         }
         let project =
             place.project.as_ref().map_or_else(|| "no project".into(), |id| self.project_label(&place.workspace, id));
-        let title = if agent { "New agent here" } else { "New shell here" };
-        self.picker(title, &format!("{} › {project} › {folder}", place.workspace), choices, target);
+        let title = if agent { super::sessions::NEW_AGENT } else { super::sessions::NEW_SHELL };
+        let mut picker =
+            Picker::new(title, format!("{} › {project} › {}", place.workspace, place.folder_path()), choices);
+        picker.note = super::sessions::PROFILE_MENU.into();
+        self.open_overlay(Overlay::Picker(Box::new(picker), target));
         Vec::new()
     }
 
@@ -940,7 +941,14 @@ impl App {
             .map(|project| ProjectRef { workspace: creation.workspace.clone(), project: project.as_str().to_string() });
         self.expect_session(request, creation.workspace.clone(), creation.role, home);
         self.notify(format!("Starting {} in {}…", creation.label, creation.folder));
-        let create = Create { request, profile: creation.profile, project: creation.project, cwd: creation.cwd, size };
+        let create = Create {
+            request,
+            profile: creation.profile,
+            name: creation.label,
+            project: creation.project,
+            cwd: creation.cwd,
+            size,
+        };
         vec![Effect::Link(index, Command::Create(create))]
     }
 

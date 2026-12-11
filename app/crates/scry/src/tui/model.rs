@@ -17,6 +17,11 @@ use serde_json::Value;
 use super::glyphs::Glyph;
 use crate::profiles::{Engine, Route};
 
+/// The key of a session's `meta` that holds the name of the profile it
+/// was started from, which this client writes at `terminal.create`: its
+/// rows keep that name once the profile is no longer listed.
+pub const PROFILE_NAME: &str = "profileName";
+
 /// A workspace connection's state.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Link {
@@ -291,6 +296,9 @@ pub struct Workspace {
     /// `no-desktop`. Open in default app and Show in file manager stay
     /// disabled with this reason until the connection changes.
     pub no_desktop: Option<String>,
+    /// Counts changes to its launch profile rows: an open New agent here or
+    /// New shell here lists them again when it moves.
+    pub profiles_seen: u64,
 }
 
 fn text<'a>(row: &'a Row, key: &str) -> Option<&'a str> {
@@ -333,6 +341,7 @@ impl Workspace {
             names: BTreeMap::new(),
             files_seen: 0,
             no_desktop: None,
+            profiles_seen: 0,
         }
     }
 
@@ -391,12 +400,16 @@ impl Workspace {
                 }
             }
             Update::Snapshot(rows) => {
+                self.profiles_seen += 1;
                 self.rows = rows.into_iter().map(|row| ((row.kind.clone(), row.id.clone()), row)).collect();
                 let repositories: BTreeSet<Id> = self.rows_of("repository").map(|row| row.id.clone()).collect();
                 self.changes.retain(|id, _| repositories.contains(id));
                 self.synced = true;
             }
             Update::Changes(changes) => {
+                if changes.iter().any(|change| change.kind == "profile") {
+                    self.profiles_seen += 1;
+                }
                 for change in changes {
                     let key = (change.kind.clone(), change.id.clone());
                     if let (Action::Put, Some(row)) = (change.action, change.row) {
@@ -523,31 +536,32 @@ impl Workspace {
         (total == 0).then(Changes::default)
     }
 
-    /// A session's label: the pinned label, the reported title, or its program.
+    /// A session's label: the pinned label, the reported title, or what it
+    /// [started as](Self::started_as).
     pub fn session_label(&self, session: &Row) -> String {
         if let Some(label) = text(session, "label").or_else(|| text(session, "title")).filter(|text| !text.is_empty()) {
             return label.to_string();
         }
-        if let Some(profile) = id_of(session, "profileId").and_then(|id| self.row("profile", &id))
-            && let Some(name) = text(profile, "name")
-        {
-            return name.to_string();
-        }
-        let argv = session.value.get("argv").and_then(Value::as_array);
-        let program = argv.and_then(|argv| argv.first()).and_then(Value::as_str).unwrap_or("terminal");
-        program.rsplit(['/', '\\']).next().unwrap_or(program).to_string()
+        self.started_as(session)
     }
 
-    /// A session's name for its tab: the pinned label, else its profile's
-    /// name, else its program. Never the title the program reports, which
-    /// a shell often sets to a whole path.
+    /// A session's name for its tab: the pinned label, else what it
+    /// [started as](Self::started_as). Never the title the program reports,
+    /// which a shell often sets to a whole path.
     pub fn session_name(&self, session: &Row) -> String {
         if let Some(label) = text(session, "label").filter(|text| !text.is_empty()) {
             return label.to_string();
         }
-        if let Some(profile) = id_of(session, "profileId").and_then(|id| self.row("profile", &id))
-            && let Some(name) = text(profile, "name")
-        {
+        self.started_as(session)
+    }
+
+    /// What a session is called without a label: its profile's name; once
+    /// the profile is no longer listed, the name it started with, kept in
+    /// its `meta`; else its program.
+    fn started_as(&self, session: &Row) -> String {
+        let listed = id_of(session, "profileId").and_then(|id| self.row("profile", &id));
+        let kept = session.value.get("meta").and_then(|meta| meta.get(PROFILE_NAME)).and_then(Value::as_str);
+        if let Some(name) = listed.and_then(|profile| text(profile, "name")).or(kept).filter(|name| !name.is_empty()) {
             return name.to_string();
         }
         let argv = session.value.get("argv").and_then(Value::as_array);

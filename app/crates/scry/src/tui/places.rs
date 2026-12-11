@@ -126,7 +126,7 @@ impl App {
                     .and_then(|home| Id::new(&home.project).ok());
                 (workspace, path.clone(), false, home)
             }
-            Item::None | Item::Workspace(_) | Item::Session { .. } => return None,
+            Item::None | Item::Workspace(_) | Item::Session { .. } | Item::Profile { .. } => return None,
         };
         let space = self.workspace(name)?;
         let (root, segments) = locate(space, &path)?;
@@ -198,34 +198,38 @@ impl App {
         if found.is_empty() { relative(space.rows_of("root").collect()) } else { found }
     }
 
-    /// A workspace's launch profiles of a kind, by name: agents, or the rest.
+    /// A workspace's launch profiles of a kind, agents (by their `agent`
+    /// mark, whatever their origin) or the rest: the settings file's by
+    /// name, then the detected ones by name, each with what it runs; a
+    /// detected one with the program it resolved to.
     pub fn profiles(&self, workspace: &str, agent: bool) -> Vec<(Id, String, String)> {
         let Some(space) = self.workspace(workspace) else { return Vec::new() };
-        let mut profiles: Vec<(Id, String, String)> = space
+        let mut profiles: Vec<(bool, Id, String, String)> = space
             .rows_of("profile")
-            .filter(|row| {
-                let is_agent = row.value.get("agent").and_then(Value::as_bool) == Some(true)
-                    || field(row, "kind") == Some("agent");
-                is_agent == agent
-            })
+            .filter(|row| (row.value.get("agent").and_then(Value::as_bool) == Some(true)) == agent)
             .map(|row| {
                 let name = field(row, "name").unwrap_or(row.id.as_str()).to_string();
-                let kind = field(row, "kind").unwrap_or("profile");
-                let what = field(row, "command")
-                    .map(str::to_string)
-                    .or_else(|| {
-                        row.value
-                            .get("program")
-                            .and_then(Value::as_array)
-                            .map(|program| program.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" "))
-                    })
-                    .unwrap_or_default();
-                let detail = if what.is_empty() { kind.to_string() } else { format!("{kind} · {what}") };
-                (row.id.clone(), name, detail)
+                let detected = field(row, "origin") == Some("detected");
+                let detail = if detected {
+                    field(row, "path").map_or_else(|| "detected".to_string(), |path| format!("detected · {path}"))
+                } else {
+                    let kind = field(row, "kind").unwrap_or("profile");
+                    let what = field(row, "command")
+                        .map(str::to_string)
+                        .or_else(|| {
+                            row.value
+                                .get("program")
+                                .and_then(Value::as_array)
+                                .map(|program| program.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" "))
+                        })
+                        .unwrap_or_default();
+                    if what.is_empty() { kind.to_string() } else { format!("{kind} · {what}") }
+                };
+                (detected, row.id.clone(), name, detail)
             })
             .collect();
-        profiles.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
-        profiles
+        profiles.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.2.cmp(&b.2)).then_with(|| a.1.cmp(&b.1)));
+        profiles.into_iter().map(|(_, id, name, detail)| (id, name, detail)).collect()
     }
 }
 

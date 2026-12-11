@@ -6,8 +6,9 @@
 //! rows that show their label and key, the status line saying the rest;
 //! the mouse alone opening, wheeling and clicking the Ctrl+K menu, the
 //! palette and a context menu; a right-click focusing the panel it lands in;
-//! New agent here from a document starting in its folder, and New shell
-//! with no shell profile saying how to add one.
+//! New agent here from a document starting in its folder, New shell with
+//! no shell profile saying how to add one, and New agent here listing an
+//! agent detected on the login `PATH`, whose menu copies its settings entry.
 
 use scryne_integration_tests::{Button, Key, Pointer, Sandbox, Shot, Tty};
 
@@ -465,4 +466,40 @@ fn new_shell_with_no_shell_profile_says_how_to_add_one() {
     tty.key(Key::Esc);
     tty.wait_gone("Add a shell profile");
     tty.wait_for("Input → document design.md");
+}
+
+/// Spec Detected launch profiles 6, acceptance 2: alpha with no settings
+/// profile and a fixture `claude` on its login `PATH`, detection on, lists
+/// Claude Code under New agent here with the program it resolved to; its
+/// row's right-click menu copies its settings entry, through the terminal
+/// as `scry tui` has no clipboard here.
+#[test]
+fn new_agent_lists_an_agent_detected_on_the_login_path_and_copies_its_entry() {
+    let sandbox = Sandbox::with_detected_agent();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        let listed = sandbox.alpha.scry_ok(&["profiles"], "");
+        let listed = String::from_utf8_lossy(&listed.stdout).into_owned();
+        if listed.contains("claude") {
+            assert!(listed.contains("detected"), "{listed}");
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "claude was never detected:\n{listed}");
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    let tty = sandbox.started(160, 32);
+    tty.right_click(tty.shot().locate("atlas"));
+    let shot = tty.wait_for("New agent here");
+    tty.click(shot.locate("New agent here"));
+    let shot = tty.wait_for("Add an agent");
+    assert!(shot.contains("Claude Code") && shot.contains("detected · "), "{}", shot.text());
+    let path = sandbox.detected_agent();
+    let folder = path.parent().unwrap().file_name().unwrap().to_str().unwrap();
+    let shown = format!("{folder}{}{}", std::path::MAIN_SEPARATOR, path.file_name().unwrap().to_str().unwrap());
+    assert!(shot.contains(&shown), "the row shows where it resolved to, {}:\n{}", path.display(), shot.text());
+    tty.right_click(shot.locate("Claude Code"));
+    let shot = tty.wait_for("Copy settings entry");
+    assert!(shot.contains("alpha › Claude Code"), "the menu names the profile:\n{}", shot.text());
+    tty.click(shot.locate("Copy settings entry"));
+    tty.wait_for("Copied the settings entry through the terminal (OSC 52)");
 }

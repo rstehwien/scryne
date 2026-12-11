@@ -1202,14 +1202,14 @@ Developer observations added to Phase 16: none.
 Goal: New agent and New shell list settings and detected profiles with their paths, and Copy settings entry copies a profile's TOML.
 
 ### Tasks
-- [ ] `tui/sessions.rs` `profile_picker`: settings profiles first, then
+- [x] `tui/sessions.rs` `profile_picker`: settings profiles first, then
       detected ones, each detected row with its resolved path.
-- [ ] A profile's context menu (`commands.rs`, `menus.rs`) offers Copy
+- [x] A profile's context menu (`commands.rs`, `menus.rs`) offers Copy
       settings entry: the full `[profiles.ID]` entry as TOML, without
       nulls, with a comment naming the resolved path. It copies by the
       host route (020).
-- [ ] Changed profile rows update an open picker (`model.rs`).
-- [ ] Finding (019 Phase 09): a session whose profile is no longer
+- [x] Changed profile rows update an open picker (`model.rs`).
+- [x] Finding (019 Phase 09): a session whose profile is no longer
       listed keeps the name it started with; a lost shell no longer reads
       `❯ sh`.
 
@@ -1230,6 +1230,91 @@ Goal: New agent and New shell list settings and detected profiles with their pat
 
 ### Notes
 - An agent profile's group follows its `agent` mark, whatever its origin.
+
+### Evidence
+
+Modules changed:
+- `scry` `tui/commands.rs`: `Cmd::CopySettingsEntry` (`profile.copy-settings-entry`,
+  Agents, `Ctrl+K a y`, 107 commands), `Needs::Profile`,
+  `Item::Profile {workspace, profile}`, `Kind::Profile` ("Launch
+  profile"), whose menu and More… hold Copy settings entry.
+- `tui/places.rs` `profiles`: grouped by the `agent` mark alone; the
+  settings file's profiles by name, then the detected ones by name; a
+  detected row's detail is `detected · PATH`, a settings row's as before.
+- `tui/sessions.rs`: `NEW_AGENT`, `NEW_SHELL`, `PROFILE_MENU`;
+  `profile_choices` (the rows, out of `actions.rs`); `settings_entry`
+  (the row less `origin` and `path`, through `scryned::settings::to_toml`,
+  nulls left out, a detected entry after `# Detected at PATH; in
+  settings.toml this entry replaces the detected one`); `profile_item`;
+  `profiles_changed`; `picker_profile_menu`; `copy_settings_entry`
+  (`Effect::Host(Action::Copy)`, the host route).
+- `tui/actions.rs`: `profile_picker` builds from `profile_choices` with the
+  `PROFILE_MENU` hint; the breadcrumb and check of `Item::Profile`;
+  `create` passes the profile's name.
+- `tui/app/keys.rs` (Shift+F10 in a picker opens the selected profile's
+  menu), `tui/app/mouse.rs` (a right-click on a picker row selects it and
+  opens its profile's menu), `tui/app/connection.rs` (a moved
+  `profiles_seen` refreshes an open New agent or New shell),
+  `tui/palette.rs` (`Picker::replace_all`, keeping the query and the
+  selected choice by a comparison, here the profile ID).
+- `tui/model.rs`: `PROFILE_NAME`; `Workspace.profiles_seen`; session
+  names fall back to the profile's name kept in the session's `meta`
+  (`started_as`). `tui/attachments.rs`: `Create.name`, sent as
+  `meta: {profileName}` at `terminal.create`.
+- `integration-tests` `sandbox.rs`: `Sandbox::with_detected_agent` (alpha:
+  no settings profile, detection on, `env.PATH` a `bin` holding an empty
+  executable `claude`), `detected_agent`.
+
+Tests added:
+- `tui/sessions/tests.rs`:
+  `new_agent_and_new_shell_list_settings_profiles_then_detected_ones_with_their_paths`,
+  `a_profiles_group_follows_its_agent_mark`,
+  `copy_settings_entry_copies_the_whole_entry_the_settings_read_back`
+  (`Settings::parse` gives the same profile, `origin` settings and no
+  `path`), `copy_settings_entry_needs_a_profile`,
+  `changed_profile_rows_update_an_open_picker_keeping_the_selected_profile`,
+  `a_session_keeps_its_profiles_name_once_the_profile_leaves`.
+- `tests/arrangement.rs`
+  `new_agent_lists_an_agent_detected_on_the_login_path_and_copies_its_entry`
+  (the row's path, its right-click menu, the copy through OSC 52).
+- `tests/navigator.rs`
+  `a_shell_keeps_its_name_after_its_profile_leaves_the_settings` (fails
+  without the fix: the row read `❯ sh`).
+
+Test count: 1165 before, 1173 after (`cargo test --workspace`, Linux).
+
+Expected text changed, each because the behaviour changed:
+- `app/tests.rs`
+  `the_first_start_glyph_check_is_recorded_even_when_kept_and_help_lists_commands`:
+  Shortcut help scrolls 58 rows, not 57, past the new Agents row.
+- `commands.rs` `targets()` gains the profile target.
+
+Checks: `cargo fmt --check` pass; `cargo clippy` (pedantic, `-D
+warnings`) pass; `cargo test --workspace` pass (1173); wasm32
+`scryne-protocol` pass; wasm32 `scryne-client` pass; Windows clippy
+pass; Windows build pass; `cargo audit` pass (8 allowed warnings);
+`cargo deny check licenses` pass.
+
+Drafts used: none.
+
+Deviations:
+- A profile's menu opens from its row in New agent here or New shell
+  here, by right-click or Shift+F10 (Context actions' key); the picker's
+  hint line says so. Ctrl+K `.` closes an open picker, so it does not
+  reach the row. In the palette, Copy settings entry is disabled with
+  "choose a profile first: right-click it in New agent here or New shell
+  here".
+- The finding is fixed by the client: `scry tui` writes the profile's
+  name into the session's `meta` (`profileName`) at `terminal.create`,
+  and a row whose profile is no longer listed shows it. Sessions started
+  before this build, or by `scry new`, still fall back to the program.
+- A settings row's detail stays `kind · command`; only detected rows
+  show `detected · PATH`.
+- Captures of the picker and the profile menu are Phase 13's
+  (`37-profiles`); `docs/tui-design.md` on the `meta` key is left for
+  Phase 14.
+
+Developer observations added to Phase 16: none.
 
 ## Phase 10 - Edit workspace settings…
 

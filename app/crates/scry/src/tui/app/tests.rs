@@ -901,8 +901,9 @@ fn the_first_start_glyph_check_is_recorded_even_when_kept_and_help_lists_command
     keys(&mut app, "ctrl+k,?,k");
     let all = screen(&mut app, 160, 60).join("\n");
     assert!(all.contains("Ctrl+K Ctrl+K sends one literal Ctrl+K"), "{all}");
-    // Past the Files commands, Export draft among them.
-    for _ in 0..57 {
+    // Past the Files commands, Export draft among them, and the Agents
+    // commands, Copy settings entry among them.
+    for _ in 0..58 {
         press(&mut app, KeyCode::Down);
     }
     let all = screen(&mut app, 160, 60).join("\n");

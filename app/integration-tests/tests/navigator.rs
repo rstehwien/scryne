@@ -983,3 +983,31 @@ fn from_nothing_to_a_running_shell_through_the_empty_states_alone() {
     let listed = out(&sandbox.alpha.scry_ok(&["--connection", "local", "ls"], ""));
     assert!(listed.lines().any(|line| line.contains("\trunning\t")), "{listed}");
 }
+
+/// Finding (019 Phase 09): a shell started here from alpha's Shell profile
+/// keeps that name on its navigator row once alpha's settings no longer
+/// list the profile, reloaded by its daemon; it never reads `❯ sh`.
+#[test]
+fn a_shell_keeps_its_name_after_its_profile_leaves_the_settings() {
+    let sandbox = Sandbox::new();
+    let tty = sandbox.started(140, 40);
+    row_command(&tty, "◇ atlas", "New shell here");
+    tty.wait_for("Input → shell Shell · atlas");
+    tty.wait_until("the shell's row", |shot| !rows_with(shot, "❯ Shell").is_empty());
+
+    let settings = scryned::settings::to_toml(&serde_json::json!({"profileDetection": {"enabled": false}}));
+    std::fs::write(&sandbox.alpha.paths.settings, settings).unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while out(&sandbox.alpha.scry_ok(&["profiles"], "")).contains("shell") {
+        assert!(std::time::Instant::now() < deadline, "alpha never reloaded its settings");
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    // With no shell profile left, New shell here says how to add one: the
+    // client has the change.
+    row_command(&tty, "◇ atlas", "New shell here");
+    tty.wait_for("Add a shell profile");
+    tty.key(Key::Esc);
+    let shot = tty.wait_gone("Add a shell profile");
+    assert_eq!(rows_with(&shot, "❯ Shell").len(), 1, "it keeps its name:\n{}", shot.text());
+    assert!(rows_with(&shot, "❯ sh").is_empty(), "never its program's name:\n{}", shot.text());
+}

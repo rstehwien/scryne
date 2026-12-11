@@ -149,6 +149,7 @@ pub enum Cmd {
     EndSession,
     ResumeSession,
     RemoveSession,
+    CopySettingsEntry,
     ShowChanges,
     ShowDiff,
     ChooseDiffTarget,
@@ -226,6 +227,9 @@ pub enum Needs {
     ProjectFolder,
     /// A scratch: its row in a project's Scratch group, or its tab.
     Scratch,
+    /// A launch profile: a row of New agent here's or New shell here's
+    /// list.
+    Profile,
     /// Not in this prototype phase, with the reason.
     Later(&'static str),
 }
@@ -278,7 +282,7 @@ pub struct Meta {
 const RETIRED: [(&str, &str); 1] = [("view.close-tab", "view.close")];
 
 impl Cmd {
-    pub const ALL: [Self; 106] = [
+    pub const ALL: [Self; 107] = [
         Self::FindFile,
         Self::ShowAllFiles,
         Self::ShowHiddenFiles,
@@ -348,6 +352,7 @@ impl Cmd {
         Self::EndSession,
         Self::ResumeSession,
         Self::RemoveSession,
+        Self::CopySettingsEntry,
         Self::ShowChanges,
         Self::ShowDiff,
         Self::ChooseDiffTarget,
@@ -1099,6 +1104,17 @@ impl Cmd {
                     "Clears an exited or lost one and its kept screen",
                 )
             },
+            Self::CopySettingsEntry => Meta {
+                aliases: "clipboard launch profile toml settings detected agent shell",
+                ..m(
+                    "profile.copy-settings-entry",
+                    "Copy settings entry",
+                    Agents,
+                    'y',
+                    Needs::Profile,
+                    "The profile's whole entry for the daemon's settings file",
+                )
+            },
             Self::ShowChanges => Meta {
                 aliases: "git status diff review",
                 ..m(
@@ -1428,6 +1444,12 @@ pub enum Item {
         workspace: String,
         project: Id,
     },
+    /// A launch profile of a workspace, as New agent here and New shell
+    /// here list it.
+    Profile {
+        workspace: String,
+        profile: Id,
+    },
 }
 
 impl Item {
@@ -1441,7 +1463,8 @@ impl Item {
             | Self::Root { workspace, .. }
             | Self::Entry { workspace, .. }
             | Self::File { workspace, .. }
-            | Self::Files { workspace, .. } => Some(workspace),
+            | Self::Files { workspace, .. }
+            | Self::Profile { workspace, .. } => Some(workspace),
         }
     }
 
@@ -1506,10 +1529,12 @@ pub enum Kind {
     Result,
     /// A scratch's row in a project's Scratch group.
     Scratch,
+    /// A launch profile's row in New agent here or New shell here.
+    Profile,
 }
 
 impl Kind {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::File,
         Self::Folder,
         Self::ProjectFolder,
@@ -1524,6 +1549,7 @@ impl Kind {
         Self::Filter,
         Self::Result,
         Self::Scratch,
+        Self::Profile,
     ];
 
     /// The kind of an item, as a row or view shows it; an open file's text
@@ -1539,6 +1565,7 @@ impl Kind {
             Item::Entry { folder: true, .. } => Self::Folder,
             Item::Change { .. } | Item::Entry { folder: false, .. } => Self::File,
             Item::File { .. } => Self::Source,
+            Item::Profile { .. } => Self::Profile,
         }
     }
 
@@ -1559,6 +1586,7 @@ impl Kind {
             Self::Filter => "Files filter",
             Self::Result => "Find in files result",
             Self::Scratch => "Scratch",
+            Self::Profile => "Launch profile",
         }
     }
 }
@@ -1696,6 +1724,7 @@ pub fn context_more(kind: Kind, item: &Item) -> Vec<Cmd> {
         Kind::Filter => vec![ShowAllFiles, ShowChanges, ShowHiddenFiles, NewFileHere, NewFolder],
         Kind::Result => [&[Open, OpenToSide, ShowChanges][..], &PATH].concat(),
         Kind::Scratch => vec![Open, Cmd::DiscardScratch],
+        Kind::Profile => vec![Cmd::CopySettingsEntry],
     }
 }
 
@@ -1760,6 +1789,7 @@ pub fn context(kind: Kind, item: &Item) -> Vec<Vec<Cmd>> {
         Kind::Filter => vec![vec![ShowAllFiles, ShowChanges, ShowHiddenFiles], vec![NewFileHere, NewFolder]],
         Kind::Result => vec![vec![Open, OpenToSide], vec![CopyPath, RevealInFiles]],
         Kind::Scratch => vec![vec![Open], vec![DiscardScratch]],
+        Kind::Profile => vec![vec![Cmd::CopySettingsEntry]],
     };
     let more = context_more(kind, item);
     groups
@@ -1879,6 +1909,7 @@ mod tests {
             (Kind::Result, file),
             (Kind::Scratch, scratch.clone()),
             (Kind::Tab, scratch),
+            (Kind::Profile, Item::Profile { workspace: workspace(), profile: id("claude") }),
         ]
     }
 

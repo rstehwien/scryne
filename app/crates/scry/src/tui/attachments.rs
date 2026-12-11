@@ -22,7 +22,7 @@ use scryne_protocol::types::{Control as ProtocolControl, Id, Location, Operation
 use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedSender;
 
-use super::model::{Message, Term, Update};
+use super::model::{Message, PROFILE_NAME, Term, Update};
 use super::terminal::{self, Control};
 use crate::native::{Session, describe};
 
@@ -45,6 +45,9 @@ pub struct Create {
     /// The TUI's number for it, which [`Update::Created`] answers.
     pub request: u64,
     pub profile: Id,
+    /// The profile's name, kept in the session's `meta` so that it keeps
+    /// the name it started with once the profile is no longer listed.
+    pub name: String,
     pub project: Option<Id>,
     pub cwd: Location,
     pub size: Size,
@@ -698,7 +701,7 @@ impl Terminals {
     async fn create(&mut self, out: &Reporter<'_>, session: &mut Session, create: Create) -> Result<(), Ended> {
         let operation_id = scryned::server::new_id();
         let params = json!({"operationId": operation_id, "deadlineMs": 10_000, "projectId": create.project,
-            "cwd": create.cwd, "size": create.size, "meta": {}, "profileId": create.profile});
+            "cwd": create.cwd, "size": create.size, "meta": {PROFILE_NAME: create.name}, "profileId": create.profile});
         let outcome = match call(session, "terminal.create", params).await? {
             Err(error) if may_have_run(&error) => Err(format!(
                 "{}; whether it started is unknown, so look in Projects before starting another",
