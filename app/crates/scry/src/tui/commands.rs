@@ -1505,7 +1505,8 @@ pub fn context_more(kind: Kind, item: &Item) -> Vec<Cmd> {
             RemoveWorkspace,
             ForgetWorkspace,
         ],
-        Kind::Session => SESSION.to_vec(),
+        // An agent or shell starts things where it runs (spec Context menus 2).
+        Kind::Session => [&SESSION[..], &text].concat(),
         Kind::Tab => {
             let mut commands = TAB.to_vec();
             if matches!(item, Item::File { .. } | Item::Session { .. }) {

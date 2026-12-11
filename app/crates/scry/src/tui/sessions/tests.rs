@@ -1,8 +1,9 @@
 //! An agent's or shell's own commands in the model: what each session
 //! state offers, Rename and its automatic name, Move to project… from
 //! `No project`, End's question, Resume opening the new session, Remove
-//! closing its views, the commands on a focused terminal, and New agent's
-//! last row.
+//! closing its views, the commands on a focused terminal, New agent's
+//! last row, where New file, New agent and New shell act, and the dialog
+//! saying how to add a launch profile.
 
 use std::collections::BTreeMap;
 use std::time::Instant;
@@ -356,17 +357,108 @@ fn new_agent_lists_every_agent_profile_and_last_how_to_add_one() {
     let effects = app.invoke(Cmd::NewShellHere, project.clone());
     assert!(effects.iter().any(|effect| matches!(effect, Effect::Link(0, Command::Create(_)))), "{effects:?}");
 
-    // With no agent profile, New agent here says how to add one.
-    let mut spaces = workspaces();
-    spaces[0].apply(Update::Changes(vec![removed(&profile("fa", "Fixture agent", true))]), Instant::now());
-    let mut app = App::new(spaces, GlyphSet::Unicode, BTreeMap::new(), false, false);
-    assert!(app.check(Cmd::NewAgentHere, &project).is_ok());
-    app.invoke(Cmd::NewAgentHere, project);
-    let Some(Overlay::Picker(picker, _)) = app.overlay() else { panic!("no picker") };
-    assert_eq!(picker.labels(), ["Add an agent"]);
     assert_eq!(settings_file("windows"), r"%APPDATA%\scryned\settings.jsonc");
     let unknown = add_agent_choice("beta", None).disabled.unwrap();
     assert!(unknown.ends_with("on beta's host (its settings.jsonc)"), "{unknown}");
+}
+
+/// Spec Context menus 3: with no launch profile of a kind, New shell here
+/// and New agent here run and open a dialog naming the settings file on
+/// the workspace's host and an example entry, which Enter copies.
+#[test]
+fn with_no_profile_of_a_kind_new_shell_or_new_agent_says_how_to_add_one() {
+    let mut spaces = workspaces();
+    let gone = vec![removed(&profile("sh", "Shell", false)), removed(&profile("fa", "Fixture agent", true))];
+    spaces[0].apply(Update::Changes(gone), Instant::now());
+    let mut app = App::new(spaces, GlyphSet::Unicode, BTreeMap::new(), false, false);
+    let project = Target { item: Item::Project("alpha".into(), id("p1")), tab: None, group: None };
+    assert_eq!(app.check(Cmd::NewShellHere, &project), Ok(()), "not disabled: it says how");
+    assert!(no_change(&app.invoke(Cmd::NewShellHere, project.clone())));
+    let Some(Overlay::Ask(ask)) = app.overlay() else { panic!("no dialog: {:?}", app.overlay()) };
+    assert_eq!(ask.title, "Add a shell profile");
+    let shown = screen(&mut app);
+    assert!(shown.contains("alpha has no shell launch profile"), "{shown}");
+    assert!(shown.contains("~/.config/scryned/settings.jsonc"), "the file on alpha's Linux host:\n{shown}");
+    assert!(shown.contains(r#""shell": {"name": "Shell", "kind": "shell"}"#), "the example:\n{shown}");
+    assert!(shown.contains("Copy example") && shown.contains("Close"), "{shown}");
+    let copied = app.key(plain(KeyCode::Enter));
+    let example = example_profile(false).to_string();
+    let copy = crate::tui::host::Action::Copy { text: example, local: true, what: "the example entry".into() };
+    assert!(copied.contains(&Effect::Host(copy)), "{copied:?}");
+    assert!(app.overlay().is_none(), "copied, it closes");
+
+    app.invoke(Cmd::NewAgentHere, project);
+    let Some(Overlay::Ask(ask)) = app.overlay() else { panic!("no dialog: {:?}", app.overlay()) };
+    assert_eq!(ask.title, "Add an agent profile");
+    assert!(ask.lines.iter().any(|line| line == example_profile(true)), "{:?}", ask.lines);
+    assert!(no_change(&app.key(plain(KeyCode::Esc))), "Esc closes, copying nothing");
+    assert!(app.overlay().is_none());
+
+    // The host's platform names its file; unknown, both are named.
+    let (before, after) = how_to_lines("beta", Some("windows"), true);
+    assert!(before[1].contains(r"%APPDATA%\scryned\settings.jsonc"), "{before:?}");
+    assert!(after.iter().any(|line| line.contains(example_profile(false))), "an agent keeps the Shell: {after:?}");
+    let (before, _) = how_to_lines("beta", None, false);
+    assert!(before[1].contains("~/.config/scryned/settings.jsonc on Linux and macOS"), "{before:?}");
+}
+
+/// Spec Context menus 2: New file, New agent and New shell from an agent
+/// or shell act in the folder it runs in and its own project (none for one
+/// under No project); from a document's text, in its folder and project;
+/// from an empty area, in the active project's first folder.
+#[test]
+fn new_file_agent_and_shell_act_in_the_items_folder_and_project_or_the_active_projects() {
+    let at = |root: &str, segments: &[&str]| {
+        let names: Vec<Value> = segments.iter().map(|name| json!({"encoding": "utf8", "value": name})).collect();
+        json!({"workspaceId": "w1", "rootId": root, "segments": names})
+    };
+    let mut shell = session("s7", Some("p1"), "running", "docs shell");
+    shell.value.insert("cwd".into(), at("r1", &["docs"]));
+    let mut stray = session("s8", None, "running", "stray in notes");
+    stray.value.insert("cwd".into(), at("r2", &[]));
+    let mut spaces = workspaces();
+    let put = |row: Row| RowChange { action: Action::Put, kind: row.kind.clone(), id: row.id.clone(), row: Some(row) };
+    spaces[0].apply(Update::Changes(vec![put(shell), put(stray)]), Instant::now());
+    let mut app = App::new(spaces, GlyphSet::Unicode, BTreeMap::new(), false, false);
+    let target = |item: Item| Target { item, tab: None, group: Some("documents".into()) };
+    let session = |id_: &str, project: Option<&str>| {
+        target(Item::Session { workspace: "alpha".into(), project: project.map(id), session: id(id_) })
+    };
+    // One shell profile starts at once: where it starts.
+    let started = |app: &mut App, target: Target| {
+        let effects = app.invoke(Cmd::NewShellHere, target);
+        let [Effect::Link(0, Command::Create(create))] = &effects[..] else { panic!("{effects:?}") };
+        let names: Vec<String> = create.cwd.segments.iter().map(|name| name.value.clone()).collect();
+        (create.project.clone(), create.cwd.root_id.as_str().to_string(), names)
+    };
+    let docs = (Some(id("p1")), "r1".to_string(), vec!["docs".to_string()]);
+    assert_eq!(started(&mut app, session("s7", Some("p1"))), docs);
+    assert_eq!(started(&mut app, session("s8", None)), (None, "r2".into(), Vec::new()), "No project stays");
+    let text = target(Item::File { workspace: "alpha".into(), path: "/s/atlas/docs/design.md".into() });
+    assert_eq!(started(&mut app, text), docs);
+
+    // New file here and New agent here from the shell, in its folder.
+    app.invoke(Cmd::NewFileHere, session("s7", Some("p1")));
+    let Some(Overlay::Prompt(prompt)) = app.overlay() else { panic!("no prompt: {:?}", app.overlay()) };
+    assert_eq!((prompt.folder_path.as_str(), prompt.project.clone()), ("/s/atlas/docs", Some(id("p1"))));
+    app.close_overlay();
+    app.invoke(Cmd::NewAgentHere, session("s7", Some("p1")));
+    assert!(screen(&mut app).contains("alpha › atlas › /s/atlas/docs"), "{}", screen(&mut app));
+    app.close_overlay();
+    // An agent's or shell's More… offers all three.
+    let more = context(&session("s7", Some("p1")));
+    for cmd in [Cmd::NewFileHere, Cmd::NewAgentHere, Cmd::NewShellHere] {
+        assert!(more.contains(&cmd), "{cmd:?} in {more:?}");
+    }
+
+    // An empty area: the active project's first folder, once there is one.
+    let empty = target(Item::None);
+    assert_eq!(
+        app.check(Cmd::NewShellHere, &empty).unwrap_err(),
+        "activate a project first: an empty area starts things in the active project"
+    );
+    app.activate_project("alpha", &id("p2"));
+    assert_eq!(started(&mut app, empty), (Some(id("p2")), "r2".into(), Vec::new()));
 }
 
 #[test]

@@ -655,11 +655,11 @@ and Copy as Markdown left out until 020).
 Goal: New file, New agent and New shell act in the clicked item's project and folder, or the active project, and explain a missing launch profile.
 
 ### Tasks
-- [ ] Places: a document's, session's or text target's project and folder;
+- [x] Places: a document's, session's or text target's project and folder;
       an empty area's the active project's first folder.
-- [ ] No profile of a kind: a dialog with `sessions::settings_file` for
+- [x] No profile of a kind: a dialog with `sessions::settings_file` for
       the workspace's host platform and an example entry to copy.
-- [ ] `tests/arrangement.rs`: New agent here from a document's right-click
+- [x] `tests/arrangement.rs`: New agent here from a document's right-click
       starts in its folder; New shell with no shell profile (a sandbox
       whose settings have none) shows the dialog.
 
@@ -674,6 +674,57 @@ Goal: New file, New agent and New shell act in the clicked item's project and fo
 
 ### Notes
 - The path is the default one; `SCRYNED_CONFIG` on the host is unknown.
+
+### Evidence
+
+Implemented 2026-12-10 (implement-spec, Phase 07 subagent). Drafts used:
+none (questions 03 has nothing for this phase).
+
+- Modules changed: `tui/places.rs` (`session_place`: the folder an agent
+  or shell runs in, `liveCwd` else `cwd`, in its own project);
+  `tui/model.rs` (`session_location`, shared by `session_path` and
+  `session_folder`); `tui/actions.rs` (`place_of` takes sessions;
+  `no_place`, each target's reason; New shell here no longer disabled
+  with no shell profile; `profile_picker` opens the how-to dialog when
+  the workspace has no profile of the kind); `tui/sessions.rs`
+  (`example_profile`, `how_to_lines`, `App::how_to_add_profile`: Add a
+  shell profile or Add an agent profile, the settings file for the
+  daemon's platform, the example entry, Copy example (Enter) and Close);
+  `tui/editing.rs` (`Answer::Copy`); `tui/commands.rs` (an agent's or
+  shell's More… lists New file here, New agent here, New shell here);
+  `integration-tests/src/sandbox.rs` (`Sandbox::without_a_shell`,
+  `Profiles::NoShell`); `captures/19-overlays.capture` (`add-a-profile`).
+- Tests added: `sessions::tests::new_file_agent_and_shell_act_in_the_items_folder_and_project_or_the_active_projects`
+  (red before `session_place`), `with_no_profile_of_a_kind_new_shell_or_new_agent_says_how_to_add_one`;
+  `tests/arrangement.rs` `new_agent_here_from_a_documents_right_click_starts_in_its_folder`
+  (the status line names the focused agent's folder, atlas/docs, from the
+  daemon's session row), `new_shell_with_no_shell_profile_says_how_to_add_one`.
+- Test count: 972 before, 976 after.
+- Checks: `cargo fmt --check` pass; `cargo clippy --workspace
+  --all-targets -D warnings` pass; `cargo test --workspace` pass (976);
+  both wasm32 builds pass; Windows cross clippy and build pass; `cargo
+  audit` pass (warnings only); `cargo deny check licenses` pass.
+- Existing tests changed, each because the behaviour changed:
+  `sessions::tests::new_agent_lists_every_agent_profile_and_last_how_to_add_one`
+  (its no-agent-profile part, a picker holding only Add an agent, is now
+  the dialog, in the new test); `tests/tui.rs`
+  `an_agent_started_here_is_answered_in_its_terminal_and_a_second_client_never_resizes`
+  (New shell here with no shell profile runs and opens the dialog, where
+  it was disabled); capture 19 gains a capture at its end.
+- Deviations: the dialog is a question dialog (`Input → Question`); Copy
+  example copies as Copy path does (the clipboard for a workspace on this
+  machine, else OSC 52). It says to restart scryned, which reads its
+  settings at start, names `SCRYNED_CONFIG` as the other place, names both
+  platforms' files when the daemon's platform is not known, and for an
+  agent says to list the default Shell beside the entry when the file has
+  no `profiles` yet. With profiles, New agent here's last row, Add an
+  agent, stays. An agent's or shell's own menu keeps the table's entries;
+  its More… gains the three New commands (spec Context menus 2). A
+  session under No project starts things in no project, not the project
+  holding its folder; a session whose folder has a non-UTF-8 name has no
+  place. An empty area with no active project disables them with
+  "activate a project first".
+- Developer observations added to Phase 11: none.
 
 ## Phase 08 - Review captures
 

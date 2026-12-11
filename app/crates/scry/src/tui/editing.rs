@@ -101,6 +101,13 @@ pub enum Answer {
         session: scryne_protocol::types::Id,
         revision: scryne_protocol::types::Revision,
     },
+    /// Copy text, as Copy path does: `local` when the workspace is on this
+    /// machine.
+    Copy {
+        text: String,
+        local: bool,
+        what: String,
+    },
 }
 
 /// A question with choices, such as closing an unsaved draft.
@@ -1143,6 +1150,7 @@ impl App {
                 self.remove_project(&workspace, &project, revision, sessions)
             }
             Answer::EndSession { workspace, session, revision } => self.end_session(&workspace, &session, revision),
+            Answer::Copy { text, local, what } => vec![Effect::Host(Action::Copy { text, local, what })],
         }
     }
 

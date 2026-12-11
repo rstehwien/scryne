@@ -211,18 +211,16 @@ impl App {
                     return Err("a project root has no path relative to itself".into());
                 }
             }
+            // With no launch profile of its kind, New agent or New shell
+            // still runs: it says how to add one.
             Needs::Place => {
-                let place = self.place_of(target).ok_or("select a file, folder or project first")?;
+                let place = self.place_of(target).ok_or_else(|| self.no_place(target))?;
                 if !self.workspace(&place.workspace).is_some_and(super::model::Workspace::live) {
                     return Err(format!("{} is not connected", place.workspace));
                 }
-                // New agent here lists how to add an agent profile when there is none.
-                if cmd == Cmd::NewShellHere && self.profiles(&place.workspace, false).is_empty() {
-                    return Err(format!("{} has no shell profiles in its daemon settings", place.workspace));
-                }
             }
             Needs::Folder => {
-                let place = self.place_of(target).ok_or("select a folder, a file or a project first")?;
+                let place = self.place_of(target).ok_or_else(|| self.no_place(target))?;
                 if !self.workspace(&place.workspace).is_some_and(super::model::Workspace::live) {
                     return Err(format!("{} is not connected", place.workspace));
                 }
@@ -771,23 +769,45 @@ impl App {
         Some((index, method, json!({"sessionId": session, "expectedRevision": row.revision})))
     }
 
-    /// Where a new session would start for a target: its file or folder,
-    /// or with nothing selected the active project.
+    /// Where New file, New agent or New shell acts for a target: a file's
+    /// or document's folder, a folder, a project's first folder, the folder
+    /// an agent or shell runs in, each in that item's project; with nothing
+    /// selected (an empty panel area), the active project's first folder.
     pub fn place_of(&self, target: &Target) -> Option<Place> {
         match &target.item {
             Item::None => {
                 let (workspace, project) = self.resolve_project(target)?;
                 self.place(&Item::Project(workspace, project))
             }
+            Item::Session { workspace, project, session } => self.session_place(workspace, project.as_ref(), session),
             item => self.place(item),
+        }
+    }
+
+    /// Why a target has no place for New file, New agent or New shell.
+    fn no_place(&self, target: &Target) -> String {
+        match &target.item {
+            Item::None => "activate a project first: an empty area starts things in the active project".into(),
+            Item::Session { .. } => {
+                format!("where {} runs is not under a folder its workspace knows", self.breadcrumb(target))
+            }
+            Item::Workspace(_) => "select a project, a folder or a file first".into(),
+            _ => {
+                format!("where {} is on its host is not known yet; wait for it to synchronize", self.breadcrumb(target))
+            }
         }
     }
 
     /// The workspace's profiles of a kind, to start one in the target's
     /// folder. A shell profile alone starts without asking; New agent here
-    /// always lists its profiles, its last row saying how to add one.
+    /// always lists its profiles, its last row saying how to add one. With
+    /// no profile of the kind, a dialog says how to add one.
     fn profile_picker(&mut self, agent: bool, target: Target) -> Vec<Effect> {
         let Some(place) = self.place_of(&target) else { return Vec::new() };
+        if self.profiles(&place.workspace, agent).is_empty() {
+            self.how_to_add_profile(&place.workspace, agent);
+            return Vec::new();
+        }
         let Some(space) = self.workspace(&place.workspace) else { return Vec::new() };
         let cwd = place.cwd(&space.workspace_id);
         let folder = place.folder_path();

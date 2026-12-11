@@ -3,7 +3,8 @@
 # surface; menu rows hovered, selected and unavailable (the reason in the
 # status line); the palette's matched characters; a context menu row
 # hovered; a dialog's buttons as buttons: the default, one hovered, one
-# pressed.
+# pressed; New agent here with no agent profile saying how to add one
+# (019 Phase 07).
 themes tokyo-night catppuccin-latte terminal
 key Ctrl+K f
 wait "New scratch"
@@ -33,3 +34,6 @@ drag "[ Cancel ]" to "[ Cancel ]"
 capture button-pressed
 drop
 wait "Input → Projects navigator"
+key Ctrl+K a n
+wait "Add an agent profile"
+capture add-a-profile

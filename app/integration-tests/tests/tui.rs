@@ -516,10 +516,13 @@ mod terminals {
             app.activate_project("alpha", &project);
             app.select_row(Key::Project("alpha".into(), project.clone()));
             let target = Target { item: Item::Project("alpha".into(), project.clone()), tab: None, group: None };
-            assert_eq!(
-                app.check(Cmd::NewShellHere, &target).unwrap_err(),
-                "alpha has no shell profiles in its daemon settings"
-            );
+            // With no shell profile, New shell here says how to add one.
+            assert_eq!(app.check(Cmd::NewShellHere, &target), Ok(()));
+            let _ = app.invoke(Cmd::NewShellHere, target.clone());
+            let shown = screen(&mut app);
+            assert!(shown.contains("Add a shell profile") && shown.contains("settings.jsonc"), "{shown}");
+            let _ = app.key(plain(KeyCode::Esc));
+            assert!(app.overlay().is_none(), "Esc closes it");
             // New agent here lists the one agent profile, then how to add
             // another; Enter starts it.
             let _ = app.invoke(Cmd::NewAgentHere, target);

@@ -47,6 +47,12 @@ impl Sandbox {
         Self::build(Profiles::Twin)
     }
 
+    /// [`Sandbox::with_agent`] whose alpha offers Fixture agent alone: its
+    /// settings list no shell launch profile, so New shell here has none.
+    pub fn without_a_shell() -> Self {
+        Self::build(Profiles::NoShell)
+    }
+
     /// A sandbox with no connection profiles, projects or roots, for the
     /// empty states: beta's and the host's daemons run, alpha's does not.
     /// Alpha's daemon directories and Shell launch profile are ready for
@@ -96,7 +102,7 @@ impl Sandbox {
             std::fs::write(&world.paths.settings, SETTINGS).unwrap();
         }
         if profiles != Profiles::Shell {
-            std::fs::write(&alpha.paths.settings, with_agent(&alpha, profiles == Profiles::Twin)).unwrap();
+            std::fs::write(&alpha.paths.settings, with_agent(&alpha, profiles)).unwrap();
         }
         let daemons = vec![ChildDaemon::serve(&alpha), ChildDaemon::serve(&beta), ChildDaemon::serve(&host)];
 
@@ -259,12 +265,15 @@ enum Profiles {
     Agent,
     /// Shell, Fixture agent and Fixture shell, its program unmarked.
     Twin,
+    /// Fixture agent alone.
+    NoShell,
 }
 
 /// Settings with the Shell profile and the fixture agent's, its script
-/// written into the world's root; with `twin`, also Fixture shell, the
-/// same program in a profile not marked as an agent.
-fn with_agent(world: &World, twin: bool) -> String {
+/// written into the world's root; with [`Profiles::Twin`], also Fixture
+/// shell, the same program in a profile not marked as an agent; with
+/// [`Profiles::NoShell`], the fixture agent's alone.
+fn with_agent(world: &World, profiles: Profiles) -> String {
     let (script, program): (&str, &[&str]) = if cfg!(windows) {
         (
             include_str!("../fixtures/fixture-agent.ps1"),
@@ -282,11 +291,18 @@ fn with_agent(world: &World, twin: bool) -> String {
     // the answer to its question and echoes.
     let agent = serde_json::json!({"name": "Fixture agent", "kind": "program", "program": program, "agent": true,
         "restore": "resume", "resumeFallback": "resumed", "icon": "agent"});
-    let mut profiles = serde_json::json!({"shell": shell, "fixture-agent": agent});
-    if twin {
-        profiles["fixture-shell"] = serde_json::json!({"name": "Fixture shell", "kind": "program", "program": program});
+    let mut listed = serde_json::json!({"shell": shell, "fixture-agent": agent});
+    match profiles {
+        Profiles::Twin => {
+            listed["fixture-shell"] =
+                serde_json::json!({"name": "Fixture shell", "kind": "program", "program": program});
+        }
+        Profiles::NoShell => {
+            listed.as_object_mut().expect("an object").remove("shell");
+        }
+        Profiles::Shell | Profiles::Agent => {}
     }
-    serde_json::json!({"profiles": profiles}).to_string()
+    serde_json::json!({"profiles": listed}).to_string()
 }
 
 /// Registers `dir` as a root on the profile's daemon and makes a project of

@@ -443,6 +443,62 @@ pub fn settings_file(platform: &str) -> &'static str {
     }
 }
 
+/// The launch profile New shell here or New agent here suggests adding:
+/// an entry of the settings file's `profiles` object.
+pub fn example_profile(agent: bool) -> &'static str {
+    if agent {
+        r#""claude": {"name": "Claude", "kind": "agent", "command": "claude", "agent": true}"#
+    } else {
+        r#""shell": {"name": "Shell", "kind": "shell"}"#
+    }
+}
+
+/// What the how-to dialog says, before its example entry and after it.
+fn how_to_lines(workspace: &str, platform: Option<&str>, agent: bool) -> (Vec<String>, Vec<String>) {
+    let (kind, command) = if agent { ("agent", "New agent here") } else { ("shell", "New shell here") };
+    let file = platform.map_or_else(
+        || format!("{} on Linux and macOS, {} on Windows", settings_file("linux"), settings_file("windows")),
+        |platform| settings_file(platform).to_string(),
+    );
+    let before = vec![
+        format!("{workspace} has no {kind} launch profile, so {command} has nothing to start."),
+        format!(
+            "Add an entry like this one to \"profiles\" in scryned's settings file on {workspace}'s host, \
+             {file} (or the file SCRYNED_CONFIG names there), then restart scryned there:"
+        ),
+        String::new(),
+    ];
+    let mut after = vec![String::new()];
+    if agent {
+        after.push(format!(
+            "A file with no \"profiles\" yet starts with only the default Shell; list it beside the new entry \
+             to keep it: {}",
+            example_profile(false)
+        ));
+    }
+    (before, after)
+}
+
+impl App {
+    /// With no launch profile of a kind on `workspace`, New agent here or
+    /// New shell here says how to add one: the settings file's path on its
+    /// host and an example entry, which Enter copies.
+    pub(in crate::tui) fn how_to_add_profile(&mut self, workspace: &str, agent: bool) {
+        let Some(space) = self.workspace(workspace) else { return };
+        let platform = space.daemon.as_ref().map(|daemon| daemon.platform.as_str());
+        let local = space.local;
+        let (before, after) = how_to_lines(workspace, platform, agent);
+        let example = example_profile(agent);
+        let lines = [before, vec![example.to_string()], after].concat();
+        let copy = Answer::Copy { text: example.to_string(), local, what: "the example entry".into() };
+        self.open_overlay(Overlay::Ask(Box::new(Ask {
+            title: if agent { "Add an agent profile" } else { "Add a shell profile" }.into(),
+            lines,
+            choices: vec![('\n', "Copy example".into(), copy), ('c', "Close".into(), Answer::Cancel)],
+        })));
+    }
+}
+
 /// New agent here's last row: how to add an agent profile on `workspace`'s
 /// host, whose daemon runs on `platform` when known.
 pub fn add_agent_choice(workspace: &str, platform: Option<&str>) -> Choice<Pick> {

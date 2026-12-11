@@ -5,7 +5,9 @@
 //! tab, a middle click closing a tab, and Go to attention; menu and palette
 //! rows that show their label and key, the status line saying the rest;
 //! the mouse alone opening, wheeling and clicking the Ctrl+K menu, the
-//! palette and a context menu; a right-click focusing the panel it lands in.
+//! palette and a context menu; a right-click focusing the panel it lands in;
+//! New agent here from a document starting in its folder, and New shell
+//! with no shell profile saying how to add one.
 
 use scryne_integration_tests::{Button, Key, Pointer, Sandbox, Shot, Tty};
 
@@ -393,4 +395,59 @@ fn a_right_click_in_an_unfocused_panel_focuses_it() {
     assert!(shot.contains("Reveal in Files") && shot.contains("More…"), "the tab's menu:\n{}", shot.text());
     tty.key(Key::Esc);
     tty.wait_for("Input → document README.md");
+}
+
+/// Activates atlas, then opens docs/design.md from the palette, focused.
+fn open_design(tty: &Tty) {
+    tty.click(tty.shot().locate("atlas"));
+    tty.key(Key::Right);
+    tty.wait_for("FILES");
+    tty.keys(&[Key::Ctrl('p'), Key::Backspace]);
+    tty.type_text("design.md");
+    tty.wait_for("› · docs/design.md");
+    tty.key(Key::Enter);
+    tty.wait_for("Input → document design.md");
+}
+
+/// Spec Context menus 2, acceptance 2: New agent here from a right-click
+/// on a document's text starts the agent in the document's folder, atlas's
+/// docs: the status line, naming where the focused agent runs, says so.
+#[test]
+fn new_agent_here_from_a_documents_right_click_starts_in_its_folder() {
+    let sandbox = Sandbox::with_agent();
+    let tty = sandbox.started(160, 32);
+    open_design(&tty);
+    tty.right_click(tty.wait_for("Sequence").locate("Sequence"));
+    let shot = tty.wait_for("New agent here");
+    tty.click(shot.locate("New agent here"));
+    let shot = tty.wait_for("Add an agent");
+    assert!(shot.contains("› atlas › "), "the picker names the document's project:\n{}", shot.text());
+    tty.click(shot.locate("Fixture agent"));
+    tty.wait_for("fixture agent: reading the fixtures");
+    let docs = format!("atlas{}docs", std::path::MAIN_SEPARATOR);
+    let shot = tty.wait_until("the agent focused, running in atlas's docs", |shot| {
+        status(shot).contains("Input → agent") && status(shot).contains(&docs)
+    });
+    assert!(status(&shot).contains("atlas"), "in atlas:\n{}", shot.text());
+}
+
+/// Spec Context menus 3, acceptance 2: with no shell launch profile, New
+/// shell here from a document opens a dialog naming the settings file on
+/// the workspace's host and an example entry to copy; Esc closes it.
+#[test]
+fn new_shell_with_no_shell_profile_says_how_to_add_one() {
+    let sandbox = Sandbox::without_a_shell();
+    let tty = sandbox.started(140, 32);
+    open_design(&tty);
+    tty.right_click(tty.wait_for("Sequence").locate("Sequence"));
+    let shot = tty.wait_for("New shell here");
+    tty.click(shot.locate("New shell here"));
+    let shot = tty.wait_for("Add a shell profile");
+    let file = if cfg!(windows) { r"%APPDATA%\scryned\settings.jsonc" } else { "~/.config/scryned/settings.jsonc" };
+    assert!(shot.contains(file), "the settings file on alpha's host:\n{}", shot.text());
+    assert!(shot.contains(r#""shell": {"name": "Shell", "kind": "shell"}"#), "an example entry:\n{}", shot.text());
+    assert!(shot.contains("Copy example") && shot.contains("Close"), "{}", shot.text());
+    tty.key(Key::Esc);
+    tty.wait_gone("Add a shell profile");
+    tty.wait_for("Input → document design.md");
 }

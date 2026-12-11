@@ -274,6 +274,12 @@ fn id_of(row: &Row, key: &str) -> Option<Id> {
     text(row, key).and_then(|text| Id::new(text).ok())
 }
 
+/// Where a session runs: the folder its program last reported on this
+/// host, else the one it started in.
+pub fn session_location(session: &Row) -> Option<Location> {
+    ["liveCwd", "cwd"].iter().find_map(|key| serde_json::from_value::<Location>(session.value.get(*key)?.clone()).ok())
+}
+
 /// A location as a relative path for display.
 pub fn display(location: &Location) -> String {
     location.segments.iter().map(|name| name.value.as_str()).collect::<Vec<_>>().join("/")
@@ -516,9 +522,7 @@ impl Workspace {
     /// reported, else the one it started in; a root's own last folder when
     /// it runs at the root.
     pub fn session_folder(&self, session: &Row) -> Option<String> {
-        let location = ["liveCwd", "cwd"]
-            .iter()
-            .find_map(|key| serde_json::from_value::<Location>(session.value.get(*key)?.clone()).ok())?;
+        let location = session_location(session)?;
         if let Some(last) = location.segments.last() {
             return Some(last.value.clone());
         }
@@ -539,9 +543,7 @@ impl Workspace {
     /// Where a session runs, as a path on its host: the folder its program
     /// reported, else the one it started in.
     pub fn session_path(&self, session: &Row) -> Option<String> {
-        let location = ["liveCwd", "cwd"]
-            .iter()
-            .find_map(|key| serde_json::from_value::<Location>(session.value.get(*key)?.clone()).ok())?;
+        let location = session_location(session)?;
         let root = self.row("root", &location.root_id)?;
         let shown = text(root, "displayPath")?;
         if location.segments.is_empty() {

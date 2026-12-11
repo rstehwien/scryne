@@ -142,6 +142,31 @@ impl App {
         })
     }
 
+    /// The folder a session runs in, as a place in the session's own
+    /// project (none for one under No project): what New file, New agent
+    /// and New shell from an agent or shell act in.
+    pub fn session_place(&self, workspace: &str, project: Option<&Id>, session: &Id) -> Option<Place> {
+        let space = self.workspace(workspace)?;
+        let row = space.row("session", session)?;
+        let location = super::model::session_location(row)?;
+        let root = space.row("root", &location.root_id)?;
+        // A name that is not UTF-8 cannot be carried as a segment here.
+        let segments = location
+            .segments
+            .iter()
+            .map(|name| (name.encoding == scryne_protocol::types::NameEncoding::Utf8).then(|| name.value.clone()))
+            .collect::<Option<Vec<String>>>()?;
+        Some(Place {
+            workspace: workspace.to_string(),
+            path: space.session_path(row)?,
+            folder: true,
+            root: root.id.clone(),
+            segments,
+            separator: separator(root),
+            project: project.cloned(),
+        })
+    }
+
     /// The path an item stands for: a file's, folder's or project's place,
     /// or where a session runs.
     pub fn item_path(&self, item: &Item) -> Option<String> {
