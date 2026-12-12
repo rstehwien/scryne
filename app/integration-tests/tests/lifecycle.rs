@@ -204,7 +204,7 @@ fn a_retiring_daemon_keeps_the_lock_until_its_sessions_end() {
     let exited = old.exits();
     reap(&shell);
     assert!(exited, "the drained daemon exits");
-    replacement.until_answering(&world);
+    replacement.until_replacing(&world, before.as_str());
     let after = daemon::read_descriptor(&world.paths).unwrap().incarnation;
     assert_ne!(before, after, "the replacement took the lock");
     assert!(replacement.running());
@@ -231,7 +231,7 @@ fn a_replacement_waits_for_a_stopped_daemon_to_exit() {
 
     // The old daemon exits; the replacement takes over.
     drop(old);
-    replacement.until_answering(&world);
+    replacement.until_replacing(&world, before.as_str());
     let after = daemon::read_descriptor(&world.paths).unwrap().incarnation;
     assert_ne!(before, after, "the replacement took the lock");
 }

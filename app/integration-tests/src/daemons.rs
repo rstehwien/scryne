@@ -98,8 +98,22 @@ impl ChildDaemon {
     /// descriptor; a panic with what this child wrote to stderr if none
     /// does, or if this child exits first.
     pub fn until_answering(&mut self, world: &World) {
+        self.until_answering_unless(world, None);
+    }
+
+    /// Waits as [`Self::until_answering`] does, for a daemon of another
+    /// incarnation than `before`: a daemon that has let go of the lock can
+    /// still accept a connection at the descriptor it left while it shuts
+    /// down, so an answer alone does not show that this child took over.
+    pub fn until_replacing(&mut self, world: &World, before: &str) {
+        self.until_answering_unless(world, Some(before));
+    }
+
+    fn until_answering_unless(&mut self, world: &World, before: Option<&str>) {
         for _ in 0..400 {
-            if daemon::answering(&world.paths).is_some() {
+            if let Some(descriptor) = daemon::answering(&world.paths)
+                && before.is_none_or(|before| descriptor.incarnation.as_str() != before)
+            {
                 return;
             }
             if !self.running() {
