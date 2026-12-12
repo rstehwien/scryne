@@ -88,7 +88,6 @@ pid_of() {
         fi
     done
 }
-running() { [ -n "$(pid_of "$1")" ]; }
 stop_daemon() {
     local pid i
     pid=$(pid_of "$1")
@@ -128,7 +127,7 @@ daemon_env() {
 descriptor() { sed -n "s/.*\"$2\" *: *\"\\([^\"]*\\)\".*/\\1/p" "$dir/$1/state/run/endpoint.json"; }
 
 start_daemon() {
-    local i pid
+    local i pid started
     pid=$(pid_of "$1")
     if [ -n "$pid" ]; then
         # Kept in its PID file, as one this script started is.
@@ -138,10 +137,14 @@ start_daemon() {
     daemon_env "$1"
     rm -f "$dir/$1/state/run/endpoint.json"
     "$bin/scryned" serve --detached </dev/null >/dev/null 2>&1 &
-    echo $! >"$dir/$1/pid"
+    started=$!
+    echo "$started" >"$dir/$1/pid"
+    # Until it writes its descriptor, the process started is waited for
+    # while it lives: `pid_of` needs the writer lock, which it may not
+    # hold yet.
     for ((i = 0; i < 150; i++)); do
         [ -s "$dir/$1/state/run/endpoint.json" ] && { say "started $1 ($(pid_of "$1"))"; return 0; }
-        running "$1" || break
+        kill -0 "$started" 2>/dev/null || break
         sleep 0.1
     done
     echo "tui-sandbox: $1 did not start; see $dir/$1/state/scryned.log" >&2

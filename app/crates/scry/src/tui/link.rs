@@ -473,9 +473,23 @@ async fn revoke(out: &Reporter<'_>, session: &mut Session, credential: &Id) -> R
 struct Detecting {
     appeared: Vec<Id>,
     went: Vec<String>,
+    /// When the daemon answered: the rows that appeared are waited for
+    /// until [`DETECT_ROWS`] after it.
+    answered: std::time::Instant,
 }
 
+/// How long a Detect profiles' answer waits for the events that put the
+/// rows that appeared, which can come after the reply, before it names
+/// any not yet seen by ID.
+const DETECT_ROWS: Duration = Duration::from_secs(5);
+
 impl Detecting {
+    /// Whether every row that appeared is in `view`, or waiting for them
+    /// is over.
+    fn ready(&self, view: &View) -> bool {
+        self.answered.elapsed() >= DETECT_ROWS || self.appeared.iter().all(|id| view.get("profile", id).is_some())
+    }
+
     /// What it found, named by `view` once the events that put the rows
     /// that appeared are applied.
     fn found(self, view: &View) -> super::sessions::Found {
@@ -494,15 +508,16 @@ fn profile_name(view: &View, id: &Id) -> String {
 
 /// Detect profiles (`profile.detect`). The daemon puts and removes the
 /// rows through the journal before it replies, in events not yet applied
-/// to `view`: the rows that went are named now, those that appeared once
-/// the events are ([`Detecting::found`]). A refusal is told at once.
+/// to `view`, which may reach this client after the reply: the rows that
+/// went are named now, those that appeared once the events are
+/// ([`Detecting::found`]). A refusal is told at once.
 async fn detect(out: &Reporter<'_>, session: &mut Session, view: &View) -> Result<Option<Detecting>, Ended> {
     let failed = |why: String| out.send(Update::Detected(Err(why)));
     match session.call("profile.detect", json!({})).await {
         Ok(Ok(value)) => match serde_json::from_value::<Detected>(value) {
             Ok(detected) => {
                 let went = detected.removed.iter().map(|id| profile_name(view, id)).collect();
-                Ok(Some(Detecting { appeared: detected.added, went }))
+                Ok(Some(Detecting { appeared: detected.added, went, answered: std::time::Instant::now() }))
             }
             Err(error) => failed(format!("an unreadable reply: {error}")).map(|()| None),
         },
@@ -612,7 +627,7 @@ async fn follow_terminals(
                 }
             }
             terminals.flush(session).await?;
-            if let Some(detecting) = detecting.take() {
+            if let Some(detecting) = detecting.take_if(|detecting| detecting.ready(view)) {
                 out.send(Update::Detected(Ok(detecting.found(view))))?;
             }
             if repositories {

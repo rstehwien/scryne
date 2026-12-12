@@ -1035,9 +1035,13 @@ impl App {
 
     /// A render job finished.
     pub fn rendered(&mut self, done: Done) {
-        if let Some(doc) = self.documents_mut().get_mut(&done.doc) {
-            doc.finished(done);
+        let key = done.doc.clone();
+        if let Some(doc) = self.documents_mut().get_mut(&key) {
+            let laid_out = doc.finished(done);
             settle(doc);
+            if laid_out {
+                self.find_relaid(&key);
+            }
         }
     }
 

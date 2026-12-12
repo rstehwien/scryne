@@ -35,7 +35,8 @@ wait "Following file"
 key Ctrl+K f k
 key Ctrl+P Backspace
 type "tasks.py"
-wait "tools/tasks.py"
+# The palette's row, not README's mention of the file.
+wait "tools/tasks.py  file"
 key Enter
 # Its language and position, not README's mention of Python.
 wait "Python   1:1"

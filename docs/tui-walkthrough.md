@@ -1706,10 +1706,11 @@ fit.
   atlas` with `main ↑1` at its right, and `▸ notes`.
 - Step 3: the folder row's menu lists New file here, New folder, New
   agent here and New shell here; Copy path; Remove from project. Remove
-  from project asks nothing, since it deletes nothing: `Removed …/notes
-  from atlas`, and atlas lists its one folder's entries again. Remove from
-  project is then greyed for atlas's last folder; pointed at, the status
-  line says `…/atlas is atlas's last folder, …`.
+  from project asks nothing, since it deletes nothing: `Removed from
+  atlas; no file was deleted, … registered: …/notes`, and atlas lists its
+  one folder's entries again. Remove from project is then greyed for
+  atlas's last folder; pointed at, the status line says `this is atlas's
+  last folder, …: …/atlas`.
 - Step 4: the dialog reads `Name  atlas` and `Enter renames it for every
   client`; the sub-header reads `◇ atlas-2  main ↑1`.
 - Step 5: `Remove project notes?` says notes leaves every client of alpha,

@@ -437,6 +437,32 @@ impl App {
         }
     }
 
+    /// A new Preview layout under an open find bar, as when an edit's
+    /// layout comes after the query was typed: with no match current, the
+    /// first from where the cursor was is selected, as typing would have.
+    pub(super) fn find_relaid(&mut self, key: &DocKey) {
+        if self.find_presentation(key) != Presentation::Preview {
+            return;
+        }
+        let Some(doc) = self.documents_mut().get_mut(key) else { return };
+        let Some(mut find) = doc.find.take() else { return };
+        let stand_ins = stand_ins(doc, Presentation::Preview);
+        let mut selected = false;
+        if let Some(buffer) = text::caret(doc, Presentation::Preview)
+            && !find.query.is_empty()
+        {
+            let matches = find.refresh(&buffer.text().clone(), &stand_ins);
+            if current(&matches, buffer.selection().as_ref()).is_none()
+                && let Some(index) = nearest(&matches, find.origin)
+            {
+                buffer.select(matches[index].clone());
+                selected = true;
+            }
+        }
+        doc.find = Some(find);
+        doc.reveal |= selected;
+    }
+
     /// The query or a toggle changed: the first match from where the
     /// cursor was is selected; with none, the cursor goes back there.
     fn query_changed(&mut self, key: &DocKey) {

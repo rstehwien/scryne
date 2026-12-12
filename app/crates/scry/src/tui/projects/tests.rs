@@ -523,7 +523,8 @@ fn remove_from_project_drops_a_folder_and_refuses_the_last_one() {
     // Notes has one folder: refused from its project row and its folder.
     for target in [on_project("p2"), on_root("p2", "r3")] {
         let why = app.check(Cmd::RemoveFromProject, &target).unwrap_err();
-        assert!(why.contains("/home/u/notes is notes's last folder") && why.contains("Remove project…"), "{why}");
+        assert!(why.contains("is notes's last folder") && why.contains("Remove project…"), "{why}");
+        assert!(why.ends_with(": /home/u/notes"), "the path last: {why}");
         assert!(no_call(&app.invoke(Cmd::RemoveFromProject, target)));
         assert!(app.notice().unwrap().contains("last folder"), "{:?}", app.notice());
     }

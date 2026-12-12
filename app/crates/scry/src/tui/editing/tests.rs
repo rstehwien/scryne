@@ -1785,3 +1785,21 @@ fn dialog_rows_count_word_wrapped_rows() {
     assert_eq!(lines[0].width().div_ceil(usize::from(width)), 2, "by cells it would take two rows");
     assert_eq!(super::dialog_rows(&lines, width), 4, "Save, the path, the rest, then To");
 }
+
+/// 020 Find and replace 3: a query typed in Preview before the layout of
+/// an edit came (Replace all, then Preview at once) has its first match
+/// selected once that layout comes, as typing it then would have.
+#[test]
+fn find_in_preview_selects_a_match_that_comes_with_a_later_layout() {
+    let mut app = editing_app();
+    ctrl(&mut app, KeyCode::Char('f'));
+    typed(&mut app, "sample");
+    assert!(draw(&mut app).contains("No results"));
+    assert!(app.change(&key(), |buffer| {
+        buffer.insert("A sample. ");
+        true
+    }));
+    settle(&mut app);
+    let shown = draw(&mut app);
+    assert!(shown.contains("1 of 1"), "{shown}");
+}

@@ -667,11 +667,13 @@ impl App {
         let roots = space.roots_of(&project);
         let folder = roots.iter().find(|row| row.id == root).ok_or("that folder is not in the project any more")?;
         if roots.len() == 1 {
+            // The folder's path last, where a status line too narrow for
+            // it cuts it rather than the reason.
             return Err(format!(
-                "{} is {}'s last folder, and a project keeps one: Add folder… another first, or Remove project… \
-                 removes the project",
-                field(folder, "displayPath").unwrap_or(root.as_str()),
-                space.project_name(&project)
+                "this is {}'s last folder, and a project keeps one: Add folder… another first, or Remove project… \
+                 removes the project: {}",
+                space.project_name(&project),
+                field(folder, "displayPath").unwrap_or(root.as_str())
             ));
         }
         Ok((workspace, project, root))
