@@ -279,6 +279,20 @@ impl Tty {
         self.wait_until(&format!("{text:?} at column {col} of row {row}"), |shot| shot.has_at(col, row, text))
     }
 
+    /// Where a menu's entry `label` is once the menu draws it: a cell above
+    /// the status line where `before`, the screen as it was before the menu
+    /// opened, did not show it. The status line's notices (`Ended …;
+    /// Resume agent or shell starts it again`) and the rows a menu opens
+    /// over (`+ New agent here`) can name the same command before the menu
+    /// is drawn, and a click there does something else.
+    pub fn menu_entry(&self, before: &Shot, label: &str) -> (u16, u16) {
+        let old = before.find_all(label);
+        let entry =
+            |shot: &Shot| shot.find_all(label).into_iter().find(|at| at.1 + 1 < shot.size().1 && !old.contains(at));
+        let shot = self.wait_until(&format!("{label:?} in a menu"), |shot| entry(shot).is_some());
+        entry(&shot).expect("waited for")
+    }
+
     /// Waits until `text` is nowhere on the screen.
     pub fn wait_gone(&self, text: &str) -> Shot {
         self.wait_until(&format!("{text:?} to leave the screen"), |shot| !shot.contains(text))

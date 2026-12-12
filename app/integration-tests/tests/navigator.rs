@@ -223,8 +223,9 @@ fn add_workspace_for_a_docker_container() {
 
 /// Opens the context menu of the band of `name` and chooses `command`.
 fn band_command(tty: &Tty, name: &str, command: &str) {
-    tty.right_click(tty.wait_for(&format!("▣ {name}")).locate(&format!("▣ {name}")));
-    tty.click(tty.wait_for(command).locate(command));
+    let before = tty.wait_for(&format!("▣ {name}"));
+    tty.right_click(before.locate(&format!("▣ {name}")));
+    tty.click(tty.menu_entry(&before, command));
 }
 
 /// The secret alpha's client stores for the profile `name`.
@@ -662,8 +663,7 @@ fn the_filter_bar_shows_changes_and_names_and_keeps_them_after_a_restart() {
     tty.click(tty.shot().locate("All │ Changed"));
     let shot = tty.wait_until("All", |shot| shot.contains("▸ images") && shot.contains("· .draft.md"));
     tty.right_click(shot.locate("All │ Changed"));
-    let shot = tty.wait_for("Show hidden files");
-    tty.click(shot.locate("Show hidden files"));
+    tty.click(tty.menu_entry(&shot, "Show hidden files"));
     let shot = tty.wait_gone("· .draft.md");
     assert!(shot.contains("▸ images"), "{}", shot.text());
 
@@ -739,8 +739,9 @@ fn a_new_file_is_found_by_find_file_at_once_with_the_same_query() {
 /// Opens the context menu of the first row holding `row` and chooses
 /// `command`.
 fn row_command(tty: &Tty, row: &str, command: &str) {
-    tty.right_click(tty.wait_for(row).locate(row));
-    tty.click(tty.wait_for(command).locate(command));
+    let before = tty.wait_for(row);
+    tty.right_click(before.locate(row));
+    tty.click(tty.menu_entry(&before, command));
 }
 
 /// Alpha's projects as `scry project list` prints them.
@@ -791,8 +792,10 @@ fn new_project_with_a_home_path_then_add_remove_and_rename_its_folders() {
     assert!(shot.contains("Added "), "{}", shot.text());
 
     row_command(&tty, "   ▸ extra", "Remove from project");
-    let shot = tty.wait_gone("▸ extra");
-    assert!(shot.contains("the folder stays registered") && shot.contains("· plan.md"), "{}", shot.text());
+    // Its notice, not the row's going: the menu covers the row until the
+    // click closes it.
+    let shot = tty.wait_for("the folder stays registered");
+    assert!(!shot.contains("▸ extra") && shot.contains("· plan.md"), "{}", shot.text());
     let roots = out(&sandbox.alpha.scry_ok(&["--connection", "alpha", "root", "list"], ""));
     assert!(roots.lines().any(|line| line.ends_with("extra\tpresent")), "still registered: {roots}");
 
@@ -936,8 +939,9 @@ fn rename_a_shell_in_its_row_and_tab_then_move_it_from_no_project() {
     tty.key(Key::Enter);
     tty.wait_until("its tab", |shot| shown_right(shot, "Shell"));
 
+    let before = tty.shot();
     tty.right_click(at);
-    tty.click(tty.wait_for("Rename agent or shell…").locate("Rename agent or shell…"));
+    tty.click(tty.menu_entry(&before, "Rename agent or shell…"));
     tty.wait_for("Empty restores the automatic name");
     tty.keys(&[Key::Backspace; 5]);
     tty.type_text("scratch");
@@ -948,8 +952,9 @@ fn rename_a_shell_in_its_row_and_tab_then_move_it_from_no_project() {
     assert!(shot.contains("Renamed Shell to scratch"), "{}", shot.text());
     assert_eq!(listed(&sandbox, &shell).unwrap()[4], "scratch", "the daemon's label");
 
+    let before = tty.shot();
     tty.right_click(nav_rows(&shot, "❯ scratch")[0]);
-    tty.click(tty.wait_for("Move to project…").locate("Move to project…"));
+    tty.click(tty.menu_entry(&before, "Move to project…"));
     tty.wait_for("scratch is in No project");
     tty.type_text("notes");
     tty.key(Key::Enter);
@@ -974,8 +979,9 @@ fn end_resume_and_remove_the_fixture_agent() {
     tty.key(Key::Right);
     let shot = tty.wait_for("◆ Fixture agent");
 
+    let before = tty.shot();
     tty.right_click(nav_rows(&shot, "◆ Fixture agent")[0]);
-    tty.click(tty.wait_for("End agent or shell…").locate("End agent or shell…"));
+    tty.click(tty.menu_entry(&before, "End agent or shell…"));
     let shot = tty.wait_for("End Fixture agent?");
     assert!(shot.contains("Its last screen stays"), "{}", shot.text());
     assert_eq!(sandbox.alpha.state_of(&first), "running", "nothing ends before the answer");
@@ -986,8 +992,9 @@ fn end_resume_and_remove_the_fixture_agent() {
     let shot = tty.wait_for("○ ended");
     assert!(!shot.contains("✗"), "{}", shot.text());
 
-    tty.right_click(nav_rows(&tty.shot(), "◆ Fixture agent")[0]);
-    tty.click(tty.wait_for("Resume agent or shell").locate("Resume agent or shell"));
+    let before = tty.shot();
+    tty.right_click(nav_rows(&before, "◆ Fixture agent")[0]);
+    tty.click(tty.menu_entry(&before, "Resume agent or shell"));
     tty.wait_for("Resumed Fixture agent");
     let shot = tty.wait_until("the resumed agent's answer in its view", |shot| {
         // Typed by the rule, then the answer it gave; a narrow view wraps it.
@@ -1001,8 +1008,9 @@ fn end_resume_and_remove_the_fixture_agent() {
     assert_eq!(listed(&sandbox, &second).unwrap()[5], project, "in its project");
 
     // The exited one is listed first, as it started first.
+    let before = tty.shot();
     tty.right_click(nav_rows(&shot, "◆ Fixture agent")[0]);
-    tty.click(tty.wait_for("Remove agent or shell").locate("Remove agent or shell"));
+    tty.click(tty.menu_entry(&before, "Remove agent or shell"));
     let shot = tty.wait_until("one agent row", |shot| nav_rows(shot, "◆ Fixture agent").len() == 1);
     assert!(shot.contains("Removed Fixture agent"), "{}", shot.text());
     assert_eq!(session_ids(&sandbox), [second], "the daemon cleared it");

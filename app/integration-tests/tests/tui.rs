@@ -1491,7 +1491,8 @@ fn ctrl_k_opens_the_command_menu_whose_letters_reach_commands() {
 fn a_right_click_selects_the_row_and_opens_its_context_menu() {
     let sandbox = Sandbox::new();
     let tty = sandbox.started(120, 32);
-    let atlas = tty.shot().locate("atlas");
+    let before = tty.shot();
+    let atlas = before.locate("atlas");
     tty.right_click(atlas);
     let shot = tty.wait_for("Input → Context actions · target alpha › atlas");
     for item in ["alpha › atlas", "Activate project", "New file here", "New shell here", "More…"] {
@@ -1499,7 +1500,7 @@ fn a_right_click_selects_the_row_and_opens_its_context_menu() {
     }
     assert!(shot.line(atlas.1).starts_with('›'), "the row clicked is selected:\n{}", shot.text());
     // Show changes is one of the project's commands under More….
-    tty.click(shot.locate("More…"));
+    tty.click(tty.menu_entry(&before, "More…"));
     tty.wait_for("Commands › Project");
     tty.type_text("show changes");
     tty.wait_for("› Show changes");
@@ -2061,8 +2062,9 @@ fn the_copy_dialog_lets_go_of_the_mouse_while_it_is_open() {
     });
     // A file of beta, a workspace on another machine as far as Scry knows.
     project_files(&tty, "beacon");
-    tty.right_click(tty.wait_for("· README.md").locate("README.md"));
-    tty.click(tty.wait_for("Copy path").locate("Copy path"));
+    let before = tty.wait_for("· README.md");
+    tty.right_click(before.locate("README.md"));
+    tty.click(tty.menu_entry(&before, "Copy path"));
     let shot = tty.wait_for("GNU screen does not pass OSC 52 copies on");
     assert!(shot.contains(&format!("beacon{}README.md", std::path::MAIN_SEPARATOR)), "{}", shot.text());
     assert_eq!(shot.screen.modes.mouse, Mouse::Off, "mouse reporting is off while the dialog is open");
@@ -2138,11 +2140,11 @@ fn a_right_click_on_a_preview_task_focuses_documents_and_toggles_that_task() {
     }
     let at = tty.wait_gone("rendering…").locate(task);
     tty.click(tty.shot().locate("▣ alpha"));
-    tty.wait_for("Input → Projects navigator");
+    let before = tty.wait_for("Input → Projects navigator");
     tty.right_click(at);
     let shot = tty.wait_for("Toggle checkbox");
     assert!(shot.contains("Add comment"), "{}", shot.text());
-    tty.click(shot.locate("Toggle checkbox"));
+    tty.click(tty.menu_entry(&before, "Toggle checkbox"));
     let shot = tty.wait_for("Input → document README.md · atlas");
     let (_, row) = shot.locate(task);
     assert!(shot.line(row).contains("• [x] Toggle"), "{}", shot.text());

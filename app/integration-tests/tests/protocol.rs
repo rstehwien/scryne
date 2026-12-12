@@ -136,8 +136,9 @@ fn band_note(shot: &Shot, workspace: &str, project: &str) -> String {
 /// Source, the cursor at its start.
 fn edit_betas_settings(sandbox: &Sandbox) -> Tty {
     let tty = sandbox.started(140, 32);
-    tty.right_click(tty.shot().locate("▣ beta"));
-    tty.click(tty.wait_for("Edit workspace settings…").locate("Edit workspace settings…"));
+    let before = tty.shot();
+    tty.right_click(before.locate("▣ beta"));
+    tty.click(tty.menu_entry(&before, "Edit workspace settings…"));
     let shot = tty.wait_for("[profiles.shell]");
     assert!(shot.contains("Following file · beta's daemon"), "beta's settings file:\n{}", shot.text());
     tty
@@ -177,8 +178,9 @@ fn edit_workspace_settings_on_beta_saves_a_profile_that_new_agent_then_lists() {
     assert!(written.starts_with("[profiles.helper]\nname = \"Helper agent\""), "{written}");
     assert!(written.contains("[profiles.shell]"), "the rest is kept: {written}");
 
-    tty.right_click(tty.shot().locate("beacon"));
-    tty.click(tty.wait_for("New agent here").locate("New agent here"));
+    let before = tty.shot();
+    tty.right_click(before.locate("beacon"));
+    tty.click(tty.menu_entry(&before, "New agent here"));
     let shot = tty.wait_for("Helper agent");
     assert!(shot.contains("› beacon"), "the picker is beacon's:\n{}", shot.text());
 }

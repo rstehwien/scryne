@@ -733,7 +733,11 @@ pub fn run(script: &Script, variant: &Variant) -> Vec<Taken> {
     // Dropped before the sandbox, so it lets go while alpha's daemon runs.
     let mut holder = None;
     let mut taken = Vec::new();
+    // The screen a right-click was given, until the next pointer step,
+    // whose text target is an entry of the menu it opens.
+    let mut menu = None;
     for step in &script.steps {
+        let opened = menu.take();
         match step {
             Step::Size(cols, rows) => {
                 size = (*cols, *rows);
@@ -741,11 +745,15 @@ pub fn run(script: &Script, variant: &Variant) -> Vec<Taken> {
             }
             Step::Keys(keys) => tty.keys(keys),
             Step::Type(text) => tty.type_text(text),
-            Step::Click(target) => tty.click(at(&tty, target)),
-            Step::RightClick(target) => tty.right_click(at(&tty, target)),
-            Step::Hover(target) => tty.hover(at(&tty, target)),
+            Step::Click(target) => tty.click(at(&tty, target, opened.as_ref())),
+            Step::RightClick(target) => {
+                let cell = at(&tty, target, opened.as_ref());
+                menu = Some(tty.shot());
+                tty.right_click(cell);
+            }
+            Step::Hover(target) => tty.hover(at(&tty, target, opened.as_ref())),
             Step::Drag(from, to) => {
-                let (from, to) = (at(&tty, from), at(&tty, to));
+                let (from, to) = (at(&tty, from, opened.as_ref()), at(&tty, to, None));
                 tty.pointer(Pointer::Press(Button::Left), from);
                 tty.pointer(Pointer::Drag(Button::Left), midway(from, to));
                 tty.pointer(Pointer::Drag(Button::Left), to);
@@ -754,8 +762,14 @@ pub fn run(script: &Script, variant: &Variant) -> Vec<Taken> {
             Step::Drop => {
                 tty.pointer(Pointer::Release(Button::Left), held.take().expect("the parser checks a drag is held"));
             }
-            Step::Wait(text) => drop(tty.wait_for(text)),
-            Step::Gone(text) => drop(tty.wait_gone(text)),
+            Step::Wait(text) => {
+                drop(tty.wait_for(text));
+                menu = opened;
+            }
+            Step::Gone(text) => {
+                drop(tty.wait_gone(text));
+                menu = opened;
+            }
             Step::Setting(line) => sandbox.append_setting(line),
             Step::Restart(text) => {
                 sandbox.wait_for_draft(text);
@@ -772,19 +786,27 @@ pub fn run(script: &Script, variant: &Variant) -> Vec<Taken> {
                 let session = newest.expect("alpha has a session to hold").trim().to_string();
                 holder = Some(Tty::hold(&sandbox.alpha, &session, *cols, *rows));
             }
-            Step::Capture(name) => taken.push(Taken { name: name.clone(), shot: settled(&tty) }),
+            Step::Capture(name) => {
+                taken.push(Taken { name: name.clone(), shot: settled(&tty) });
+                menu = opened;
+            }
         }
     }
     drop(holder);
     taken
 }
 
-/// The cell `target` names now, waiting for its text.
-fn at(tty: &Tty, target: &Target) -> (u16, u16) {
+/// The cell `target` names now, waiting for its text; after a right-click
+/// on `menu`, the screen then, its text is an entry of the menu opened, not
+/// the same words in the status line or on `menu`'s rows.
+fn at(tty: &Tty, target: &Target, menu: Option<&Shot>) -> (u16, u16) {
     match target {
         Target::Cell(col, row) => (*col, *row),
         Target::Text(text, (cols, rows)) => {
-            let (col, row) = tty.wait_for(text).locate(text);
+            let (col, row) = match menu {
+                Some(before) => tty.menu_entry(before, text),
+                None => tty.wait_for(text).locate(text),
+            };
             let moved = |at: u16, by: i32| {
                 u16::try_from(i32::from(at) + by)
                     .unwrap_or_else(|_| panic!("{text:?} moved by {cols},{rows} is off the screen"))

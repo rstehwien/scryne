@@ -88,4 +88,7 @@ A `KEY` is one character (`w`, `?`), `Space`, `Enter`, `Esc`, `Tab`,
 
 A `TARGET` is a cell, `COL,ROW` counted from 0, or `"TEXT"`: the cell where
 the text first starts, waited for as `wait` does, moved by an optional
-`COLS,ROWS` after it (`"atlas" +4,-1`).
+`COLS,ROWS` after it (`"atlas" +4,-1`). The first target after a
+`right-click`, with only `wait`, `gone` and `capture` between, is an entry
+of the menu it opens: the text waited for above the status line, where the
+screen did not show it before the right-click.

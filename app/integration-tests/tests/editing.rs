@@ -565,8 +565,7 @@ fn reveal_in_files_from_a_result_and_from_a_tab_shows_a_file_three_folders_down(
     tty.key(Key::Enter);
     let shot = tty.wait_for("1 result in 1 file for “deepmark” in atlas");
     tty.right_click(shot.locate("3: The deepmark line."));
-    let shot = tty.wait_for("Reveal in Files");
-    tty.click(shot.locate("Reveal in Files"));
+    tty.click(tty.menu_entry(&shot, "Reveal in Files"));
     let shot = tty.wait_until("deep.md selected", |shot| selected_in_nav(shot, "deep.md"));
     assert!(shot.contains("⌕ filter") && shot.contains("▾ a") && shot.contains("▾ c"), "{}", shot.text());
 
@@ -577,8 +576,7 @@ fn reveal_in_files_from_a_result_and_from_a_tab_shows_a_file_three_folders_down(
     hide_deep(&tty);
     let shot = tty.wait_until("deep.md selected nowhere", |shot| !selected_in_nav(shot, "deep.md"));
     tty.right_click(shot.locate("· deep.md ×"));
-    let shot = tty.wait_for("Reveal in Files");
-    tty.click(shot.locate("Reveal in Files"));
+    tty.click(tty.menu_entry(&shot, "Reveal in Files"));
     let shot =
         tty.wait_until("deep.md selected again", |shot| selected_in_nav(shot, "deep.md") && shot.contains("⌕ filter"));
     assert!(shot.contains("▾ b"), "{}", shot.text());
@@ -643,8 +641,9 @@ fn a_closed_scratch_stays_hidden_across_a_crash_reopens_from_its_group_and_disca
     });
     wait_for_records(&sandbox, 2, false);
 
-    again.right_click(again.shot().locate("Scratch-2  Thrown"));
-    again.click(again.wait_for("Discard scratch…").locate("Discard scratch…"));
+    let before = again.shot();
+    again.right_click(before.locate("Scratch-2  Thrown"));
+    again.click(again.menu_entry(&before, "Discard scratch…"));
     again.wait_for("Scratch-2 in atlas has 1 line.");
     again.key(Key::Char('d'));
     let shot = again.wait_for("Discarded Scratch-2");
@@ -661,17 +660,6 @@ fn a_closed_scratch_stays_hidden_across_a_crash_reopens_from_its_group_and_disca
 /// The status line, the screen's last row.
 fn status_line(shot: &Shot) -> String {
     shot.line(shot.size().1 - 1)
-}
-
-/// The rightmost `label` on the screen: a context menu's entry opened over
-/// a document, past the navigator's rows saying the same.
-fn rightmost(shot: &Shot, label: &str) -> (u16, u16) {
-    let (cols, rows) = shot.size();
-    (0..rows)
-        .flat_map(|row| (0..cols).map(move |col| (col, row)))
-        .filter(|&(col, row)| shot.has_at(col, row, label))
-        .max_by_key(|&(col, _)| col)
-        .unwrap_or_else(|| panic!("{label:?} is not on the screen:\n{}", shot.text()))
 }
 
 /// New file and scratches 5 and 6 in the built `scry tui` (plan Phase 09):
@@ -723,8 +711,9 @@ fn a_scratch_saved_as_into_a_new_folder_of_beacon_is_that_file_where_an_agent_an
 
     // New agent here, from the file's text, starts in its folder.
     let drafts = format!("beacon{}drafts", std::path::MAIN_SEPARATOR);
-    tty.right_click(tty.shot().locate("Saved from a scratch."));
-    tty.click(rightmost(&tty.wait_for("New agent here"), "New agent here"));
+    let before = tty.shot();
+    tty.right_click(before.locate("Saved from a scratch."));
+    tty.click(tty.menu_entry(&before, "New agent here"));
     let shot = tty.wait_for("Add an agent");
     tty.click(shot.locate("Fixture agent"));
     tty.wait_for("fixture agent: reading the fixtures");
@@ -736,8 +725,9 @@ fn a_scratch_saved_as_into_a_new_folder_of_beacon_is_that_file_where_an_agent_an
     #[cfg(unix)]
     {
         tty.click(tty.shot().locate("plan.md ×"));
-        tty.right_click(tty.wait_for("Saved from a scratch.").locate("Saved from a scratch."));
-        tty.click(rightmost(&tty.wait_for("New shell here"), "New shell here"));
+        let before = tty.wait_for("Saved from a scratch.");
+        tty.right_click(before.locate("Saved from a scratch."));
+        tty.click(tty.menu_entry(&before, "New shell here"));
         tty.wait_until("the shell focused in beacon's drafts", |shot| {
             status_line(shot).contains("Input → shell") && status_line(shot).contains(&drafts)
         });

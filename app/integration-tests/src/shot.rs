@@ -106,6 +106,21 @@ impl Shot {
         })
     }
 
+    /// Every cell where `needle` starts, row by row.
+    pub fn find_all(&self, needle: &str) -> Vec<(u16, u16)> {
+        let narrow = |n: usize| u16::try_from(n).expect("a terminal's size fits u16");
+        self.rows()
+            .iter()
+            .enumerate()
+            .flat_map(|(index, row)| {
+                let (text, starts) = located(row);
+                text.match_indices(needle)
+                    .map(|(at, _)| (narrow(starts.partition_point(|&start| start <= at) - 1), narrow(index)))
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    }
+
     /// Where `needle` starts; panics with the screen when it is not shown.
     pub fn locate(&self, needle: &str) -> (u16, u16) {
         self.find(needle).unwrap_or_else(|| panic!("{needle:?} is not on the screen:\n{}", self.text()))

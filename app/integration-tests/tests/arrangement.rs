@@ -27,10 +27,11 @@ fn open_readme(tty: &Tty) {
 /// Clicks the status line's Layout button, then the Layout menu's row
 /// `label`.
 fn layout_menu(tty: &Tty, label: &str) {
-    tty.click(tty.shot().locate("⊞ Layout"));
+    let before = tty.shot();
+    tty.click(before.locate("⊞ Layout"));
     let shot = tty.wait_for("Reset layout");
     assert!(shot.contains("Switch layout…") && shot.contains("Split right"), "{}", shot.text());
-    tty.click(shot.locate(label));
+    tty.click(tty.menu_entry(&before, label));
     tty.wait_gone("Reset layout");
 }
 
@@ -332,8 +333,7 @@ fn the_mouse_alone_wheels_and_clicks_the_menu_the_palette_and_a_context_menu() {
     let shot = tty.wait_for("Ctrl+K w Views and layout");
     assert!(!shot.contains("Theme…"), "{}", shot.text());
     tty.wheel(rows, -10);
-    let shot = tty.wait_for("Theme…");
-    tty.click(shot.locate("Theme…"));
+    tty.click(tty.menu_entry(&shot, "Theme…"));
     let shot = tty.wait_for("Input → Theme");
     assert!(!shot.contains("Ctrl+K w Views and layout"), "the menu closed:\n{}", shot.text());
     tty.key(Key::Esc);
@@ -360,11 +360,11 @@ fn the_mouse_alone_wheels_and_clicks_the_menu_the_palette_and_a_context_menu() {
     // A context menu on README.md's tab, too long for its room: it wheels
     // over the document, and a click runs an entry shown then.
     tty.right_click(shot.locate("README.md ×"));
-    let shot = tty.wait_for("Close others");
-    assert!(!shot.contains("More…"), "the menu overflows:\n{}", shot.text());
-    tty.wheel(shot.locate("Close others"), -10);
-    let shot = tty.wait_for("More…");
-    tty.click(shot.locate("Split right"));
+    let opened = tty.wait_for("Close others");
+    assert!(!opened.contains("More…"), "the menu overflows:\n{}", opened.text());
+    tty.wheel(opened.locate("Close others"), -10);
+    tty.wait_for("More…");
+    tty.click(tty.menu_entry(&shot, "Split right"));
     let shot = tty.wait_for("Documents is empty.");
     assert!(shot.contains("A fixture repository"), "the document never scrolled:\n{}", shot.text());
 }
@@ -414,17 +414,6 @@ fn open_design(tty: &Tty) {
     tty.wait_for("Input → document design.md");
 }
 
-/// Where a context menu's entry opened over a document starts: the
-/// rightmost `label` on the screen, since the navigator's rows say the same.
-fn menu_entry(shot: &Shot, label: &str) -> (u16, u16) {
-    let (cols, rows) = shot.size();
-    (0..rows)
-        .flat_map(|row| (0..cols).map(move |col| (col, row)))
-        .filter(|&(col, row)| shot.has_at(col, row, label))
-        .max_by_key(|&(col, _)| col)
-        .unwrap_or_else(|| panic!("{label:?} is not on the screen:\n{}", shot.text()))
-}
-
 /// Spec Context menus 2, acceptance 2: New agent here from a right-click
 /// on a document's text starts the agent in the document's folder, atlas's
 /// docs: the status line, naming where the focused agent runs, says so.
@@ -433,9 +422,9 @@ fn new_agent_here_from_a_documents_right_click_starts_in_its_folder() {
     let sandbox = Sandbox::with_agent();
     let tty = sandbox.started(160, 32);
     open_design(&tty);
-    tty.right_click(tty.wait_for("Sequence").locate("Sequence"));
-    let shot = tty.wait_for("New agent here");
-    tty.click(menu_entry(&shot, "New agent here"));
+    let before = tty.wait_for("Sequence");
+    tty.right_click(before.locate("Sequence"));
+    tty.click(tty.menu_entry(&before, "New agent here"));
     let shot = tty.wait_for("Add an agent");
     assert!(shot.contains("› atlas › "), "the picker names the document's project:\n{}", shot.text());
     tty.click(shot.locate("Fixture agent"));
@@ -457,9 +446,9 @@ fn new_shell_with_no_shell_profile_says_how_to_add_one() {
     let sandbox = Sandbox::without_a_shell();
     let tty = sandbox.started(140, 32);
     open_design(&tty);
-    tty.right_click(tty.wait_for("Sequence").locate("Sequence"));
-    let shot = tty.wait_for("New shell here");
-    tty.click(menu_entry(&shot, "New shell here"));
+    let before = tty.wait_for("Sequence");
+    tty.right_click(before.locate("Sequence"));
+    tty.click(tty.menu_entry(&before, "New shell here"));
     let shot = tty.wait_for("Add a shell profile");
     let file = sandbox.alpha.paths.settings.display().to_string();
     assert!(shot.contains(&file), "the settings file on alpha's host, {file}:\n{}", shot.text());
@@ -493,9 +482,9 @@ fn new_agent_lists_an_agent_detected_on_the_login_path_and_copies_its_entry() {
         std::thread::sleep(std::time::Duration::from_millis(200));
     }
     let tty = sandbox.started(160, 32);
-    tty.right_click(tty.shot().locate("atlas"));
-    let shot = tty.wait_for("New agent here");
-    tty.click(shot.locate("New agent here"));
+    let before = tty.shot();
+    tty.right_click(before.locate("atlas"));
+    tty.click(tty.menu_entry(&before, "New agent here"));
     let shot = tty.wait_for("Add an agent");
     assert!(shot.contains("Claude Code") && shot.contains("detected · "), "{}", shot.text());
     let path = sandbox.detected_agent();
@@ -503,9 +492,9 @@ fn new_agent_lists_an_agent_detected_on_the_login_path_and_copies_its_entry() {
     let shown = format!("{folder}{}{}", std::path::MAIN_SEPARATOR, path.file_name().unwrap().to_str().unwrap());
     assert!(shot.contains(&shown), "the row shows where it resolved to, {}:\n{}", path.display(), shot.text());
     tty.right_click(shot.locate("Claude Code"));
-    let shot = tty.wait_for("Copy settings entry");
-    assert!(shot.contains("alpha › Claude Code"), "the menu names the profile:\n{}", shot.text());
-    tty.click(shot.locate("Copy settings entry"));
+    let menu = tty.wait_for("Copy settings entry");
+    assert!(menu.contains("alpha › Claude Code"), "the menu names the profile:\n{}", menu.text());
+    tty.click(tty.menu_entry(&shot, "Copy settings entry"));
     tty.wait_for("Copied the settings entry through the terminal (OSC 52)");
 }
 
