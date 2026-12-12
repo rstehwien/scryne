@@ -18,8 +18,9 @@
 #                   app/integration-tests/{fixtures,captures,platform,bundle},
 #                   app/node, scripts/scryned-container.sh,
 #                   scripts/tui-sandbox.{sh,ps1}, scripts/install.{sh,ps1},
-#                   and README.md and docs/getting-started.md, whose command
-#                   lines tests/docs.rs parses
+#                   README.md and docs/getting-started.md, whose command
+#                   lines tests/docs.rs parses, and the specs 017-020, whose
+#                   Values tables tests/captures.rs reads
 #   run-suite.sh    (macOS, Linux) or run-suite.ps1 (Windows): the runner
 #
 # Run it from Git Bash on Windows. Needs cargo, jq and the
@@ -51,7 +52,7 @@ local_path() {
     if command -v cygpath >/dev/null; then cygpath -u "$1"; else printf '%s\n' "$1"; fi
 }
 
-mkdir -p "$out/bin" "$out/tests" "$out/repo/app/integration-tests" "$out/repo/scripts" "$out/repo/docs"
+mkdir -p "$out/bin" "$out/tests" "$out/repo/app/integration-tests" "$out/repo/scripts" "$out/repo/docs" "$out/repo/specs"
 out=$(cd "$out" && pwd -P)
 bin=$(cd "$bin" && pwd -P)
 for program in scry scryned; do
@@ -81,5 +82,7 @@ cp "$repo/scripts/scryned-container.sh" "$repo/scripts/tui-sandbox.sh" "$repo/sc
     "$repo/scripts/install.sh" "$repo/scripts/install.ps1" "$out/repo/scripts/"
 cp "$repo/README.md" "$out/repo/"
 cp "$repo/docs/getting-started.md" "$out/repo/docs/"
+cp "$repo/specs/017-visual-design-spec.md" "$repo/specs/018-navigator-spec.md" \
+    "$repo/specs/019-arrangement-spec.md" "$repo/specs/020-editing-spec.md" "$out/repo/specs/"
 cp "$here/$runner" "$out/"
 echo "bundled $count test executables, scry and scryned from $bin, in $out"
