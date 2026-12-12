@@ -516,7 +516,9 @@ fn remove_from_project_drops_a_folder_and_refuses_the_last_one() {
     assert_eq!((project, folder.as_str()), (&id("p1"), "/home/u/src/atlas-docs"));
     assert_eq!(value["items"], json!([{"kind": "root", "rootId": "r1"}]));
     app.project_done(0, asked.request, &asked.work, Ok(Done { project: id("p1"), folder: None }));
-    assert!(app.notice().unwrap().contains("no file was deleted, and the folder stays registered"));
+    let notice = app.notice().unwrap();
+    assert!(notice.contains("no file was deleted, and the folder stays registered"), "{notice}");
+    assert!(notice.ends_with(": /home/u/src/atlas-docs"), "the path last, where a narrow line cuts it: {notice}");
 
     // Notes has one folder: refused from its project row and its folder.
     for target in [on_project("p2"), on_root("p2", "r3")] {

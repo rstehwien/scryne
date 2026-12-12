@@ -25,7 +25,7 @@ use super::app::{App, Effect, Hit, Overlay, Scrolls};
 use super::browse::host_path;
 use super::commands::{Cmd, Target};
 use super::document::DocKey;
-use super::editing::choice_dialog;
+use super::editing::{choice_dialog, dialog_rows};
 use super::fetch::FileCommand;
 use super::jobs::{Done, Job, News, Outcome, Work};
 use super::link::Command;
@@ -881,8 +881,7 @@ impl App {
                 width: rect.width.saturating_sub(2),
                 height: rect.height.saturating_sub(2),
             };
-            let wide = usize::from(inner.width).max(1);
-            let above: usize = lines[..header].iter().map(|line| line.width().max(1).div_ceil(wide)).sum();
+            let above = dialog_rows(&lines[..header], inner.width);
             let top = inner.y + u16::try_from(above).unwrap_or(u16::MAX);
             let height = u16::try_from(shown).unwrap_or(u16::MAX).min(inner.bottom().saturating_sub(top));
             let list = Rect { x: inner.x, y: top, width: inner.width, height };

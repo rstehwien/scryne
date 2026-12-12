@@ -743,6 +743,12 @@ fn a_scratch_saved_as_into_a_new_folder_of_beacon_is_that_file_where_an_agent_an
         });
         tty.wait_for("control free");
         tty.type_text("cat plan.md\r");
-        tty.wait_until("cat shows the file", |shot| rows_are(shot, "Saved from a scratch.") == 1);
+        // The row under the command's: the navigator's rows share the
+        // shell's screen rows, and Documents shows the same text.
+        tty.wait_until("cat shows the file", |shot| {
+            shot.lines()
+                .windows(2)
+                .any(|pair| pair[0].contains("cat plan.md") && pair[1].contains("Saved from a scratch."))
+        });
     }
 }

@@ -1809,10 +1809,10 @@ fn session_groups(workspace: &Workspace, project: Option<&Id>, look: Look<'_>, w
         entries.push(label(&workspace.name, project, group, look, width));
         let mut names: BTreeMap<String, usize> = BTreeMap::new();
         for session in &sessions {
-            *names.entry(workspace.session_label(session)).or_default() += 1;
+            *names.entry(workspace.session_name(session)).or_default() += 1;
         }
         for session in sessions {
-            let shared = names.get(&workspace.session_label(session)).is_some_and(|count| *count > 1);
+            let shared = names.get(&workspace.session_name(session)).is_some_and(|count| *count > 1);
             entries.push(session_entry(workspace, project, session, (3, shared), look, width));
         }
     }
@@ -1866,7 +1866,7 @@ fn session_entry(
     let mut left = vec![
         Span::raw(spaces(lead)),
         Span::styled(format!("{} ", glyphs.get(icon)), styles.of(icon_role)),
-        Span::styled(workspace.session_label(session), styles.of(Role::Text)),
+        Span::styled(workspace.session_name(session), styles.of(Role::Text)),
     ];
     if let Some(folder) = workspace.session_folder(session) {
         let folder = Span::styled(format!("  {folder}"), styles.of(Role::TextMuted));

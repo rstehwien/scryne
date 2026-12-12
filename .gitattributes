@@ -3,3 +3,8 @@
 # reject once a script is copied to the host it runs on.
 *.sh text eol=lf
 *.py text eol=lf
+
+# The integration tests' fixture repository is read as it is checked in: a
+# Windows checkout with core.autocrlf would give its text files CRLF, which
+# the TUI shows (`UTF-8 · CRLF`) and the captures do not expect.
+app/integration-tests/fixtures/** text=auto eol=lf

@@ -47,7 +47,9 @@ struct Found {
 /// A document of the repository.
 fn read(path: &str) -> String {
     let file = repo_root().join(path);
-    std::fs::read_to_string(&file).unwrap_or_else(|error| panic!("{}: {error}", file.display()))
+    let text = std::fs::read_to_string(&file).unwrap_or_else(|error| panic!("{}: {error}", file.display()));
+    // A Windows checkout may give the files CRLF.
+    text.replace("\r\n", "\n")
 }
 
 /// Whether `line` opens or closes a fenced block.

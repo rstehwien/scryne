@@ -45,7 +45,9 @@ Recommended setup:
 /// Exit status: 0 success, 1 failure with no effect, 2 usage, 3 unknown
 /// outcome (the operation ID is printed on standard output).
 #[derive(Parser)]
-#[command(name = "scry", version = VERSION_TEXT.as_str())]
+// `bin_name`: the usage says `scry` however it was started, never the
+// file name, `scry.exe` on Windows.
+#[command(name = "scry", bin_name = "scry", version = VERSION_TEXT.as_str())]
 pub struct Cli {
     /// The connection profile to use instead of the current one. `--profile`
     /// on `new` is a launch profile.

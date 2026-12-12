@@ -34,6 +34,10 @@ pub struct Choice<T> {
     pub about: String,
     /// The label is a path: cut at its start when it does not fit.
     pub path: bool,
+    /// The detail ends in a path from this byte: when the row does not
+    /// fit, the path is cut at its start, keeping the program or file it
+    /// names.
+    pub detail_path: Option<usize>,
     /// Extra words it matches, such as aliases.
     pub aliases: String,
     /// Added to the match score: recent commands rank a little higher.
@@ -51,6 +55,7 @@ impl<T> Choice<T> {
             disabled: None,
             about: String::new(),
             path: false,
+            detail_path: None,
             aliases: String::new(),
             bonus: 0,
             value,
@@ -332,8 +337,9 @@ impl<T> Choice<T> {
     /// [`Choice::haystack`]) in `match`, then its detail, dimmed; never why
     /// it cannot be chosen, which the status line says. A row that does
     /// not fit ends in `…`; a path label drops the detail and keeps its end
-    /// instead (`…/src/tui/view.rs`). In `ascii` a `…` is `...`. Also
-    /// whether the label was cut.
+    /// instead (`…/src/tui/view.rs`), and a detail ending in a path keeps
+    /// that path's end (`detected · …/bin/claude`). In `ascii` a `…` is
+    /// `...`. Also whether the label was cut.
     fn line(
         &self,
         selected: bool,
@@ -361,6 +367,18 @@ impl<T> Choice<T> {
         };
         let labelled = Line::from(label(0, ""));
         let cut = labelled.width() > room;
+        let detail = match self.detail_path {
+            Some(from)
+                if !self.path
+                    && labelled.width() + glyphs::width(&detail) > room
+                    && self.detail.is_char_boundary(from) =>
+            {
+                let (before, path) = self.detail.split_at(from);
+                let left = room.saturating_sub(labelled.width() + 2 + glyphs::width(before));
+                format!("  {before}{}", chrome::fit_path(path, left, set))
+            }
+            _ => detail,
+        };
         let mut spans = labelled.spans;
         spans.push(Span::styled(detail, dim));
         let whole = Line::from(spans);
@@ -506,6 +524,19 @@ mod tests {
         assert_eq!(picker.whole(0).as_deref(), Some("app/crates/scry/src/tui/a-file-with-a-long-name.rs  file"));
         picker.choices[1].disabled = Some("not here".into());
         assert_eq!(picker.whole(1).as_deref(), Some("Show a command whose label goes on and on: not here"));
+    }
+
+    #[test]
+    fn a_detail_ending_in_a_path_keeps_the_paths_end() {
+        let styles = Styles::terminal(true);
+        let mut detected = Choice::new("Claude Code", 0);
+        detected.detail = "detected · /var/folders/jn/h2s6tv791h76hrvb66f711gm0000gn/T/bin/claude".into();
+        detected.detail_path = Some("detected · ".len());
+        let mut picker = Picker::new("New agent here", "Agents", vec![detected]);
+        let (_, rows) = rendered(&mut picker, 50, &styles);
+        let all = rows.join("\n");
+        let row = rows.iter().find(|row| row.contains("Claude Code")).expect(&all);
+        assert!(row.contains("Claude Code  detected · …/") && row.ends_with("/bin/claude"), "{all}");
     }
 
     #[test]

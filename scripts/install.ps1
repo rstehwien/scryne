@@ -55,7 +55,10 @@ foreach ($program in $programs) {
 }
 
 New-Item -ItemType Directory -Force -Path $Prefix | Out-Null
-$Prefix = (Resolve-Path -LiteralPath $Prefix).Path.TrimEnd('\')
+# Through GetFullPath, as each PATH entry is below: Windows PowerShell's
+# expands a short (8.3) name such as RUNNER~1, so the prefix must be
+# expanded the same way to match an entry naming it.
+$Prefix = [System.IO.Path]::GetFullPath((Resolve-Path -LiteralPath $Prefix).Path).TrimEnd('\')
 
 # The copies an earlier install renamed aside, once nothing runs them.
 foreach ($program in $programs) {

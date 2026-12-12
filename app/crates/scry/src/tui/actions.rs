@@ -117,7 +117,7 @@ impl App {
             Item::Session { workspace, project, session } => {
                 let label = self
                     .workspace(workspace)
-                    .and_then(|space| space.row("session", session).map(|row| space.session_label(row)))
+                    .and_then(|space| space.row("session", session).map(|row| space.session_name(row)))
                     .unwrap_or_else(|| session.as_str().to_string());
                 let project = project
                     .as_ref()

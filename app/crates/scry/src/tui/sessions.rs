@@ -623,7 +623,7 @@ impl App {
         let mut choices: Vec<Choice<Pick>> = self
             .profiles(&place.workspace, agent)
             .into_iter()
-            .map(|(profile, name, detail)| {
+            .map(|(profile, name, detail, detail_path)| {
                 let creation = Creation {
                     workspace: place.workspace.clone(),
                     profile,
@@ -635,6 +635,7 @@ impl App {
                 };
                 let mut choice = Choice::new(name, Pick::Create(Box::new(creation)));
                 choice.detail = detail;
+                choice.detail_path = detail_path;
                 choice
             })
             .collect();

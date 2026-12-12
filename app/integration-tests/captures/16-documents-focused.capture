@@ -37,7 +37,8 @@ key Ctrl+P Backspace
 type "tasks.py"
 wait "tools/tasks.py"
 key Enter
-wait "Python"
+# Its language and position, not README's mention of Python.
+wait "Python   1:1"
 key Ctrl+K f k
 type "#"
 wait "Editing draft"

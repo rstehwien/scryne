@@ -201,8 +201,10 @@ impl App {
     /// A workspace's launch profiles of a kind, agents (by their `agent`
     /// mark, whatever their origin) or the rest: the settings file's by
     /// name, then the detected ones by name, each with what it runs; a
-    /// detected one with the program it resolved to.
-    pub fn profiles(&self, workspace: &str, agent: bool) -> Vec<(Id, String, String)> {
+    /// detected one with the program it resolved to, and the byte of the
+    /// detail where that path starts.
+    pub fn profiles(&self, workspace: &str, agent: bool) -> Vec<(Id, String, String, Option<usize>)> {
+        const DETECTED: &str = "detected · ";
         let Some(space) = self.workspace(workspace) else { return Vec::new() };
         let mut profiles: Vec<(bool, Id, String, String)> = space
             .rows_of("profile")
@@ -211,7 +213,7 @@ impl App {
                 let name = field(row, "name").unwrap_or(row.id.as_str()).to_string();
                 let detected = field(row, "origin") == Some("detected");
                 let detail = if detected {
-                    field(row, "path").map_or_else(|| "detected".to_string(), |path| format!("detected · {path}"))
+                    field(row, "path").map_or_else(|| "detected".to_string(), |path| format!("{DETECTED}{path}"))
                 } else {
                     let kind = field(row, "kind").unwrap_or("profile");
                     let what = field(row, "command")
@@ -229,7 +231,13 @@ impl App {
             })
             .collect();
         profiles.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.2.cmp(&b.2)).then_with(|| a.1.cmp(&b.1)));
-        profiles.into_iter().map(|(_, id, name, detail)| (id, name, detail)).collect()
+        profiles
+            .into_iter()
+            .map(|(detected, id, name, detail)| {
+                let path = (detected && detail.starts_with(DETECTED)).then_some(DETECTED.len());
+                (id, name, detail, path)
+            })
+            .collect()
     }
 }
 

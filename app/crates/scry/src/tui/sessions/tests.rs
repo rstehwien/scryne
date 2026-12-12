@@ -723,7 +723,6 @@ fn a_session_keeps_its_profiles_name_once_the_profile_leaves() {
     let alpha = &spaces[0];
     let row = alpha.row("session", &id("s7")).unwrap();
     assert_eq!(alpha.session_name(row), "Shell");
-    assert_eq!(alpha.session_label(row), "Shell");
     let row = alpha.row("session", &id("s8")).unwrap();
     assert_eq!(alpha.session_name(row), "sh", "a session started without the name has only its program");
 }

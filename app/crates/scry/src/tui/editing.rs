@@ -241,6 +241,13 @@ pub fn choice_dialog(
     (rect, buttons)
 }
 
+/// The rows `lines` take in a [`choice_dialog`] whose text is `width`
+/// cells wide, word-wrapped as it draws them: a long path moves to a row
+/// of its own.
+pub fn dialog_rows(lines: &[Line<'static>], width: u16) -> usize {
+    Paragraph::new(lines.to_vec()).wrap(Wrap { trim: false }).line_count(width.max(1))
+}
+
 /// A row of buttons from `(x, y)` up to column `right`, two cells apart:
 /// each choice's label, its key's letter underlined (or put before the
 /// label when the label has none); the Enter choice is the default.

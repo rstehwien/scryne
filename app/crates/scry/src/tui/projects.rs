@@ -1009,8 +1009,10 @@ impl App {
                 let to = value.get("name").and_then(Value::as_str).unwrap_or_default();
                 format!("Renamed project {from} to {to} for every client of {name}")
             }
+            // The folder's path last, where a status line too narrow for
+            // it cuts it rather than what the removal did.
             Work::RemoveFolder { name: project, folder, .. } => {
-                format!("Removed {folder} from {project}; no file was deleted, and the folder stays registered")
+                format!("Removed from {project}; no file was deleted, and the folder stays registered: {folder}")
             }
             Work::Remove { name: project, sessions, .. } => match sessions {
                 Sessions::None => format!("Removed project {project} for every client; no file was deleted"),

@@ -31,7 +31,7 @@ use super::app::{App, Effect, Hit, Overlay, Scrolls};
 use super::browse::host_path;
 use super::commands::Item;
 use super::document::{DocKey, Saving};
-use super::editing::{SAVE_DEADLINE_MS, choice_dialog, key_resource, name_of};
+use super::editing::{SAVE_DEADLINE_MS, choice_dialog, dialog_rows, key_resource, name_of};
 use super::fetch::{FileCommand, Probed};
 use super::layout::Role as Routing;
 use super::link::Command;
@@ -645,8 +645,7 @@ impl App {
                 width: rect.width.saturating_sub(2),
                 height: rect.height.saturating_sub(2),
             };
-            let wide = usize::from(inner.width).max(1);
-            let above: usize = lines[..header].iter().map(|line| line.width().max(1).div_ceil(wide)).sum();
+            let above = dialog_rows(&lines[..header], inner.width);
             let top = inner.y + u16::try_from(above).unwrap_or(u16::MAX);
             let height = u16::try_from(shown).unwrap_or(u16::MAX).min(inner.bottom().saturating_sub(top));
             let list = Rect { x: inner.x, y: top, width: inner.width, height };

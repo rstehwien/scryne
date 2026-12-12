@@ -607,18 +607,10 @@ impl Workspace {
         (total == 0).then(Changes::default)
     }
 
-    /// A session's label: the pinned label, the reported title, or what it
-    /// [started as](Self::started_as).
-    pub fn session_label(&self, session: &Row) -> String {
-        if let Some(label) = text(session, "label").or_else(|| text(session, "title")).filter(|text| !text.is_empty()) {
-            return label.to_string();
-        }
-        self.started_as(session)
-    }
-
-    /// A session's name for its tab: the pinned label, else what it
-    /// [started as](Self::started_as). Never the title the program reports,
-    /// which a shell often sets to a whole path.
+    /// A session's name for its row, its tab and Attention: the pinned
+    /// label, else what it [started as](Self::started_as). Never the title
+    /// the program reports, which a shell often sets to a whole path, and
+    /// which Windows' console sets to the program's path.
     pub fn session_name(&self, session: &Row) -> String {
         if let Some(label) = text(session, "label").filter(|text| !text.is_empty()) {
             return label.to_string();

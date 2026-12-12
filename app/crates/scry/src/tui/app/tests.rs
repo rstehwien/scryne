@@ -1901,6 +1901,9 @@ fn a_terminal_tab_is_named_by_its_profile_and_last_folder_never_its_path() {
     let rows = screen(&mut app, 160, 40);
     let strip = rows.iter().find(|row| row.contains("Terminals")).unwrap();
     assert!(strip.contains(" ❯ bash · widgets ×   ❯ bash · atlas × ") && !strip.contains("/home/res"), "{strip}");
+    // Nor do the navigator's rows show the title, a path (spec 018
+    // Navigator 5).
+    assert!(rows.iter().all(|row| !row.contains("res@host")), "{}", rows.join("\n"));
     // A file's tab is its name.
     let file = Item::File { workspace: "alpha".into(), path: "/s/atlas/docs/design.md".into() };
     app.open_item(&file);

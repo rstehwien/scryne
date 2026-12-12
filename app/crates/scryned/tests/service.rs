@@ -393,8 +393,17 @@ fn definitions_carry_the_directories_set_at_install() {
 
     let systemd = Service::from_env(Manager::Systemd, &env, &paths, exe.clone(), UID, &script, &NOBODY).unwrap();
     assert_eq!(systemd.definition(), root.join("xdg/systemd/user/scryned.service"), "XDG_CONFIG_HOME");
-    let environment =
-        format!("Environment=SCRYNED_STATE_DIR={}\nEnvironment=SCRYNED_CONFIG={}\n", state.display(), config.display());
+    // As systemd reads a value: one with a backslash, as a Windows
+    // temporary path has, quoted with its backslashes doubled.
+    let line = |name: &str, path: &Path| {
+        let assignment = format!("{name}={}", path.display());
+        if assignment.contains('\\') {
+            format!("Environment=\"{}\"\n", assignment.replace('\\', "\\\\"))
+        } else {
+            format!("Environment={assignment}\n")
+        }
+    };
+    let environment = line("SCRYNED_STATE_DIR", &state) + &line("SCRYNED_CONFIG", &config);
     assert_eq!(systemd.text().unwrap(), unit_text(&environment), "the runtime directory, empty, is not carried");
 
     let launchd = Service::from_env(Manager::Launchd, &env, &paths, exe.clone(), UID, &script, &NOBODY).unwrap();

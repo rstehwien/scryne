@@ -19,11 +19,11 @@ use windows_sys::Win32::Security::Authorization::{
 use windows_sys::Win32::Security::{
     ACCESS_ALLOWED_ACE, ACL, DACL_SECURITY_INFORMATION, EqualSid, GetAce, GetSecurityDescriptorDacl,
     GetTokenInformation, OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
-    TOKEN_QUERY, TOKEN_USER, TokenUser,
+    SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, READ_CONTROL, WRITE_DAC,
-    WRITE_OWNER,
+    CreateDirectoryW, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+    READ_CONTROL, WRITE_DAC, WRITE_OWNER,
 };
 use windows_sys::Win32::System::SystemServices::ACCESS_ALLOWED_ACE_TYPE;
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
@@ -137,6 +137,23 @@ fn protect(handle: HANDLE, user: &User, directory: bool) -> io::Result<()> {
     if error == 0 { Ok(()) } else { Err(io::Error::from_raw_os_error(i32::try_from(error).unwrap_or(i32::MAX))) }
 }
 
+/// Makes the directory `path`, this user its owner and only grantee from
+/// the moment it exists. Set afterwards, another starter making the same
+/// directory at once could find it the Administrators' first, as an
+/// elevated token makes a new directory, and refuse it.
+fn create_private_dir(path: &Path, user: &User) -> io::Result<()> {
+    let sid = user.sid_string()?;
+    let descriptor = Descriptor::from_sddl(&format!("O:{sid}D:P(A;OICI;FA;;;{sid})"))?;
+    let attributes = SECURITY_ATTRIBUTES {
+        nLength: u32::try_from(size_of::<SECURITY_ATTRIBUTES>()).expect("SECURITY_ATTRIBUTES is a few bytes"),
+        lpSecurityDescriptor: descriptor.0,
+        bInheritHandle: 0,
+    };
+    // SAFETY: the path is NUL-terminated and the descriptor lives through
+    // the call.
+    check(unsafe { CreateDirectoryW(wide(path.as_os_str()).as_ptr(), &raw const attributes) })
+}
+
 /// Fails unless this user owns `handle` and every grant names only them.
 fn check_private(path: &Path, handle: HANDLE, user: &User) -> io::Result<()> {
     let (mut owner, mut dacl, mut descriptor) = (null_mut(), null_mut(), null_mut());
@@ -225,13 +242,8 @@ pub fn private_dir(dir: &Path) -> io::Result<()> {
     // starter is checked below like any existing one.
     let mut created = false;
     for path in missing_dirs(dir)?.into_iter().rev() {
-        match fs::create_dir(path) {
-            Ok(()) if path == dir => created = true,
-            Ok(()) => {
-                let handle = open_dir(path)?;
-                not_a_link(path, &handle)?;
-                protect(handle.as_raw_handle(), &user, true)?;
-            }
+        match create_private_dir(path, &user) {
+            Ok(()) => created |= path == dir,
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
             Err(error) => return Err(error),
         }

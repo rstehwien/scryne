@@ -1772,3 +1772,16 @@ fn a_settings_conflict_offers_review_as_for_a_file() {
     let [save] = &settings_saves(&ctrl(&mut app, KeyCode::Char('s')))[..] else { panic!("a save") };
     assert_eq!(save.expected.as_ref().map(Id::as_str), Some("sf3"), "checked against the text reviewed");
 }
+
+/// Save as… and Move to… put their location rows under the lines above
+/// them as the dialog wraps those, by word: a long path takes a row of its
+/// own, more than the line's cells over the width, and the rows never
+/// cover the `To:` line (macOS's long temporary paths did).
+#[test]
+fn dialog_rows_count_word_wrapped_rows() {
+    let path = "/private/var/folders/jn/h2s6tv791h76hrvb66f711gm0000gn/T/scryne-it-14447-381/work/atlas/README.md";
+    let lines = [Line::from(format!("Save {path} · alpha as a new file")), Line::from("To: alpha › choose a project")];
+    let width = 100;
+    assert_eq!(lines[0].width().div_ceil(usize::from(width)), 2, "by cells it would take two rows");
+    assert_eq!(super::dialog_rows(&lines, width), 4, "Save, the path, the rest, then To");
+}

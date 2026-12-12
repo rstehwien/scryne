@@ -5,7 +5,9 @@
 themes tokyo-night catppuccin-latte terminal
 wait "▸ ◇ atlas"
 hover "atlas"
-wait "work/atlas"
+# Its path in the status line, in the sandbox's folder on every host
+# (`work/atlas`, `work\atlas` on Windows).
+wait "scryne-it-"
 capture row-hover
 hover "Ctrl+K  Commands"
 wait "Click: the commands menu"

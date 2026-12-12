@@ -470,7 +470,11 @@ fn add_workspace_over_ssh_suspends_while_ssh_asks() {
     tty.type_text("no");
     tty.key(Key::Enter);
     let shot = tty.wait_for("Not added:");
-    assert!(shot.contains("Host key verification failed") && shot.contains("route-test"), "{}", shot.text());
+    // The reason wraps where the dialog's width ends it, which a long
+    // temporary path moves: macOS's put `Host key` and `verification
+    // failed` on two rows.
+    let reason = shot.contains("Host key") && shot.contains("verification failed");
+    assert!(reason && shot.contains("route-test"), "{}", shot.text());
     assert_eq!(logins(&server), [true, false], "{:?}", server.calls());
 
     tty.key(Key::Enter);

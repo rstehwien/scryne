@@ -16,6 +16,9 @@ click "atlas  main"
 key Ctrl+K a t
 wait "Input → shell Shell · atlas"
 click "atlas  main"
+# Activate expands atlas: two quick clicks would too, as a double-click,
+# but only while the shell starts fast.
+key Ctrl+K p a
 click "❯ Shell  atlas"
 wait "Input → Projects navigator"
 key Ctrl+K a r

@@ -2441,7 +2441,15 @@ fn a_live_terminal_larger_than_its_view_shows_both_bars_and_fit_asks_for_the_ful
     let left = (0..footer_x).rev().find(|x| divider(&row[usize::from(*x)])).expect("the view's left edge") + 1;
     let top = shot.locate("Split 1").1 + 1;
     let last = footer - 1;
-    assert!(shot.has_at(left, top, "$"), "the prompt at the view's top left:\n{}", shot.text());
+    // The shell's first row starts at the view's top left: `$` from sh,
+    // `sh-3.2$` from macOS's, `Microsoft Windows` from cmd.
+    let first: String = shot.text_from(left, top).chars().take(usize::from(right - left)).collect();
+    let first = first.split_whitespace().next().unwrap_or_default().to_string();
+    assert!(
+        !first.is_empty() && !shot.has_at(left, top, " "),
+        "the shell's first row at the view's top left:\n{}",
+        shot.text()
+    );
     assert!(reversed_at(&shot, right, top), "the vertical thumb at the top of the last column:\n{}", shot.text());
     assert!(reversed_at(&shot, left, last), "the horizontal thumb at the start of the last row:\n{}", shot.text());
     assert!(!reversed_at(&shot, right, last - 1) && !reversed_at(&shot, right - 1, last), "tracks beyond them");
@@ -2450,7 +2458,7 @@ fn a_live_terminal_larger_than_its_view_shows_both_bars_and_fit_asks_for_the_ful
     tty.drag((left, last), &[(left + 4, last), (left + 12, last)]);
     let shot = tty.wait_until("the screen scrolled sideways", |shot| !reversed_at(shot, left, last));
     let view: String = shot.text_from(left, top).chars().take(usize::from(right - left)).collect();
-    assert!(!view.contains('$'), "the prompt scrolled off to the left:\n{}", shot.text());
+    assert!(!view.trim_start().starts_with(&first), "{first} scrolled off to the left:\n{}", shot.text());
     tty.drag((right, top), &[(right, top + 3), (right, last)]);
     tty.wait_until("the screen scrolled down", |shot| !reversed_at(shot, right, top));
 

@@ -16,8 +16,9 @@ click "README.md"
 key Ctrl+K f m
 wait "no desktop session"
 key Ctrl+K f
-wait "Show in file manager"
-hover "Show in file manager"
+# Show in file manager, Show in Finder or Show in Explorer, as the host is.
+wait "Show in "
+hover "Show in "
 wait "opens nothing on its host"
 capture no-desktop
 key Esc

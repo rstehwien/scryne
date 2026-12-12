@@ -66,7 +66,7 @@ pub fn line(workspaces: &[Workspace], item: &Item, glyphs: &Glyphs, styles: &Sty
     let workspace = &workspaces[item.workspace];
     let mark = summary::need_glyph(item.need);
     let session = workspace.row("session", &item.session);
-    let label = session.map(|session| workspace.session_label(session)).unwrap_or_default();
+    let label = session.map(|session| workspace.session_name(session)).unwrap_or_default();
     let project =
         workspace.project_of(&item.session).map_or_else(|| "no project".to_string(), |id| workspace.project_name(&id));
     let mut spans = vec![
