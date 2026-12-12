@@ -674,6 +674,9 @@ impl App {
                         let mut effects = vec![Effect::SaveGlyphs(set)];
                         if asked && !shows {
                             effects.extend(self.turn_images_off());
+                            if first {
+                                self.startup.answer.clone_from(&self.notice);
+                            }
                         }
                         return effects;
                     }

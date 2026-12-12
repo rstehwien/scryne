@@ -37,6 +37,9 @@ drag "README.md ×" +10,0 to "README.md ×" +10,0
 capture close-pressed
 drop
 wait "Input → document TODO.md"
+# README's tab closed: until then routes.rs's tab is where TODO.md's
+# moves to (Windows' terminal passed the status line on first).
+gone "README.md ×"
 click "routes.rs ×"
 key Down Down
 wait "Rust   3:1"

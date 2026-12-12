@@ -206,6 +206,9 @@ struct Startup {
     waiting: VecDeque<(String, Option<String>)>,
     /// The terminal programs told about the keyboard, from the client state.
     told: Vec<String>,
+    /// What the first-start Glyph check's answer said: while the status
+    /// line still says it, the started line waits behind it too.
+    answer: Option<String>,
 }
 
 /// What the status line says when `scry tui` started the local daemon.
@@ -762,7 +765,10 @@ impl App {
     /// still showing or waiting, which it does not replace, and after the
     /// first-start Glyph check, whose answer may say something of its own.
     pub(in crate::tui) fn daemon_started(&mut self) {
-        let showing = self.notice.as_ref().is_some_and(|notice| self.startup.raised.contains(notice));
+        let showing = self
+            .notice
+            .as_ref()
+            .is_some_and(|notice| self.startup.raised.contains(notice) || self.startup.answer.as_ref() == Some(notice));
         if showing || !self.startup.waiting.is_empty() || self.first_check_open() {
             self.startup.waiting.push_back((STARTED.to_string(), None));
         } else {

@@ -73,6 +73,7 @@ lowercase letters, digits and hyphens.
 | `drag TARGET to TARGET` | The left button pressed at the first, moved to the second and held |
 | `drop` | The held button released where the drag ended |
 | `wait "TEXT"` | Waits up to 30 s for the text anywhere on the screen |
+| `gone "TEXT"` | Waits up to 30 s for the text to be nowhere on the screen |
 | `restart "TEXT"` | Waits up to 30 s for a draft holding the text in the recovery store, kills `scry tui` as a crash would, and starts it again at its size once both workspaces show |
 | `setting "LINE"` | Appends the line to the sandbox client's `tui.toml` (`[documents]`, then `line-numbers = false`), which `scry tui` reads at its next start: leading, before every other step, the first start, after the theme; later, a `restart` must follow |
 | `daemon-setting WORKSPACE "LINE"` | Appends the line to `alpha`'s or `beta`'s daemon `settings.toml`, the file replaced whole, which the daemon's watch reloads within seconds; wait for what it shows |

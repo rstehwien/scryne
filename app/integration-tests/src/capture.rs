@@ -175,6 +175,8 @@ pub enum Step {
     /// The held button released where the drag ended.
     Drop,
     Wait(String),
+    /// Waits for the text to leave the screen.
+    Gone(String),
     /// Once a draft holding the text is in the recovery store, `scry tui`
     /// is killed as a crash would and started again at the size it had.
     Restart(String),
@@ -475,6 +477,7 @@ fn step(word: &str, rest: &str, held: &mut bool, script: &Script) -> Result<Step
         }
         "type" => Ok(Step::Type(only_text(rest)?)),
         "wait" => Ok(Step::Wait(only_text(rest)?)),
+        "gone" => Ok(Step::Gone(only_text(rest)?)),
         "restart" => Ok(Step::Restart(only_text(rest)?)),
         "setting" => Ok(Step::Setting(only_text(rest)?)),
         "stop" if rest != "beta" => Err(format!("stop beta: only beta's daemon stops, not {rest:?}")),
@@ -752,6 +755,7 @@ pub fn run(script: &Script, variant: &Variant) -> Vec<Taken> {
                 tty.pointer(Pointer::Release(Button::Left), held.take().expect("the parser checks a drag is held"));
             }
             Step::Wait(text) => drop(tty.wait_for(text)),
+            Step::Gone(text) => drop(tty.wait_gone(text)),
             Step::Setting(line) => sandbox.append_setting(line),
             Step::Restart(text) => {
                 sandbox.wait_for_draft(text);

@@ -964,6 +964,31 @@ fn the_image_check_asks_whether_the_picture_shows() {
     assert!(text(&drawn_at_120(&mut app)).join("\n").contains("Inline images off: About's Turn on brings them back"));
 }
 
+/// 022 Phase 13 (walkthrough 17.4): the local daemon's started line, come
+/// after the first-start check was answered Does not show, waits behind
+/// the answer's line for the next key rather than taking its place, as it
+/// does when it comes while the check is open.
+#[test]
+fn the_started_line_waits_behind_the_first_checks_answer_whenever_it_comes() {
+    let started = |app: &mut App| app.apply(Message { workspace: 0, generation: 0, update: Update::Started });
+    for before in [true, false] {
+        let mut app = App::new(workspaces(), GlyphSet::Nerd, BTreeMap::new(), true, true);
+        drawn_at_120(&mut app);
+        if before {
+            started(&mut app);
+        }
+        keys(&mut app, "right");
+        press(&mut app, KeyCode::Enter);
+        if !before {
+            started(&mut app);
+        }
+        let answer = app.notice().map(str::to_string);
+        assert!(answer.as_deref().is_some_and(|said| said.starts_with("Inline images off")), "{answer:?}");
+        keys(&mut app, "down");
+        assert_eq!(app.notice(), Some(STARTED), "started before the answer: {before}");
+    }
+}
+
 /// With inline images already off, or where Preview draws no pictures
 /// either (half blocks without truecolor), the glyph check draws no
 /// picture and asks nothing of it.
