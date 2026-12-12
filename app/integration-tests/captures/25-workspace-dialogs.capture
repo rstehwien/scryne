@@ -29,12 +29,14 @@ key Enter
 wait "Not added:"
 capture add-wss-failed
 key Esc
+gone "Not added:"
 right-click "▣ beta" +2,0
 wait "Edit workspace settings…"
 hover "Edit workspace settings…"
 wait "   Open the daemon's settings"
 capture workspace-menu
 key Esc
+gone "   Open the daemon's settings"
 click "▣ beta" +2,0
 key Ctrl+K p m
 wait "Rename workspace"

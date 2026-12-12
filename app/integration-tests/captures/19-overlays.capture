@@ -17,12 +17,14 @@ type "layout"
 wait "› Layout…"
 capture palette-match
 key Esc
+gone "› Layout…"
 right-click "atlas"
 wait "Activate project"
 hover "Activate project"
 wait "Expand it and show"
 capture context-hover
 key Esc
+gone "Expand it and show"
 click "atlas"
 key Ctrl+K f h
 wait "[ Create draft ]"

@@ -18,6 +18,7 @@ click "More…"
 wait "Commands › File"
 capture more
 key Esc
+gone "Commands › File"
 right-click "· CHANGELOG.md" +2,0
 wait "Show changes"
 hover "Show changes"
@@ -28,6 +29,7 @@ wait "Show changes: no changes"
 capture disabled-clicked
 key Esc
 key Esc
+gone "Move to Trash"
 click "· README.md" +2,0
 key Enter
 wait "A fixture repository for the Scry TUI"
@@ -38,10 +40,12 @@ right-click "README.md ×"
 wait "Close others"
 capture tab
 key Esc
+gone "Close others"
 right-click "A fixture repository"
 wait "Add comment here"
 capture text
 key Esc
+gone "Add comment here"
 right-click "Agents is empty."
 wait "Layout…"
 capture empty-area

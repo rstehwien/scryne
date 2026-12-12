@@ -22,6 +22,7 @@ hover "Show in "
 wait "opens nothing on its host"
 capture no-desktop
 key Esc
+gone "Show in "
 click "beacon"
 key Left
 click "atlas"

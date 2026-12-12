@@ -17,6 +17,7 @@ key Enter
 wait "Name in use"
 capture conflict
 key Esc
+gone "Name in use"
 right-click "README.md"
 wait "Move to…"
 click "Move to…"
@@ -26,12 +27,14 @@ key Left
 wait "choose a folder"
 capture move-to-roots
 key Esc
+gone "choose a folder"
 right-click "README.md"
 wait "Move to Trash"
 click "Move to Trash"
 wait "to Trash?"
 capture trash
 key Esc
+gone "to Trash?"
 right-click "FILES"
 wait "More…"
 click "More…"
