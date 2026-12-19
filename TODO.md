@@ -22,7 +22,7 @@ history.
 | [020 editing](specs/020-editing-plan.md) | Phases 01–12 complete (2026-12-11); Phase 13 deferred by the developer until the daily driver is ready |
 | [021 protocol 0.3](specs/021-protocol-next-plan.md) | Phases 01–15 complete (2026-12-11); Phase 16 deferred by the developer until the daily driver is ready |
 | [022 getting started](specs/022-getting-started-plan.md) | Phases 01–13 complete (2026-12-11); Phase 14 deferred by the developer until the daily driver is ready |
-| [023 previews](specs/023-previews-spec.md) | Drafted 2026-12-08 with questions 01; see below |
+| [023 previews](specs/023-previews-plan.md) | Phases 01–08 complete (2026-12-19); Phase 09 deferred by the developer until the daily driver is ready |
 | GPUI desktop client | Not built since 013; protocol 0.1 and the client are in the commit tagged `gpui-protocol-0.1-final`. Its backlog is [frozen](#frozen-with-the-gpui-01-client) |
 
 ## Toward daily use of `scry`, in order
@@ -111,20 +111,22 @@ it), then `generate-plan` and `implement-spec`.
    [walkthrough](docs/tui-walkthrough.md), and its findings fixed); Phase
    14, developer testing, waits.
 10. [ ] Hand testing, then daily use: the [By hand](docs/platform-testing.md#by-hand)
-    rows, 016 Phase 07 and the By hand rows 017–022 add (022's are H21–H26:
+    rows, 016 Phase 07 and the By hand rows 017–023 add (022's are H21–H26:
     a real install and update, the login service after a reboot, the
     keyboard notice and keys in each terminal, the image check, the 022
-    captures, and the getting-started guide on the owner's machines), each
+    captures, and the getting-started guide on the owner's machines; 023's
+    are H27 and H28: PDF pages and video frames in each terminal, and the
+    `45-previews` captures), each
     naming the terminal or platform only a person can check, on Linux,
     macOS and Windows. Fixes found go to a short follow-up spec, not back into a
     closed one.
 11. [ ] [023 previews](specs/023-previews-spec.md)
     ([questions](specs/023-previews-questions-01.md)): JSON, YAML, TOML,
     CSV, archives, PDF and media, with daemon-made thumbnails (protocol
-    0.4), and Source unavailable for binary files. Runs after daily use
-    starts. Questions 01 are folded; no questions 02 are open. Its plan
-    bumps `scryned` to 0.4.0 with the protocol, as
-    [022](specs/022-getting-started-spec.md)'s version numbering requires.
+    0.4, `scryned` 0.4.0), and Source unavailable for binary files.
+    Questions 01 are folded; nothing is open. Phases 01–08 are done
+    (Scenario 18 of the [walkthrough](docs/tui-walkthrough.md)); Phase 09,
+    developer testing, waits.
 
 ## Findings from the 016–022 run, waiting for a spec
 
@@ -317,8 +319,13 @@ neither scheduled nor approved.
   ranges) separately from rendering; label extraction and unavailable content.
 - [ ] Candidate previews: standalone Mermaid, fonts, notebooks, SQLite, 3D and
   office formats, each through a bounded adapter.
-- [ ] Candidate: a hex view and editor for binary files in Source, which 023
-  leaves unavailable for them.
+- [ ] Candidate, low priority: a hex view and editor for binary files in
+  Source, which 023 leaves unavailable for them. The developer rarely edits
+  binary files ([023 questions 01](specs/023-previews-questions-01.md) 4).
+- [ ] Candidate: 023's formatted views keep less than they could. A YAML
+  Preview drops comments, anchors on collections and tags; Copy in a table
+  gives the drawn line, gaps and cut cells included, not cells separated by
+  tabs, and Find in a table finds only the text drawn.
 - [ ] Data files: CSV/TSV, JSON and Parquet models, paging/schema/decoding and
   an explicit read/edit policy; no default whole-file loads for large data.
 

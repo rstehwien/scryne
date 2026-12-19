@@ -620,7 +620,7 @@ Every interactive or stateful element, the states it draws, and the reference to
 | Filter bar | under `FILES` | All, Changed, name filter; Show hidden files in its menu | replaces the separate Changes section |
 | Text view | Source, Diff, terminal history | cursor, selection, search match, gutter, current line | selection by drag, double and triple click, Shift+click |
 | Diff view | Diff | added, removed, changed-word, hunk header | background tints, not only foreground colour |
-| Preview | Markdown, images, diagrams; later media (below) | loading, fallback reason | |
+| Preview | Markdown, images, diagrams; data files, tables, archives, PDF and media ([Previews](#previews)) | loading, fallback reason | |
 | Menu | Ctrl+K, context menus, the Layout menu | item normal, hover, selected, disabled (reason in the status line); separator; More… | label and key only, the key in `text.muted`; a visible "Command palette  /" row at the Ctrl+K root; a context menu holds at most eight entries in groups divided by `text.muted` lines, then More… |
 | Palette and pickers | palette, Find file, Go to tab, Theme | input, scope chips, results with match highlight | Fresh's one palette: `>` for commands, no prefix for files; command rows are label and key only |
 | Dialog and prompt | confirm, New file, Review | buttons normal, hover, default, focused | buttons drawn as buttons |
@@ -671,12 +671,50 @@ Git status stays as letters (A M D R ? !) coloured by role (V5).
 
 ## Previews
 
-Today Preview shows Markdown, images and Mermaid. yazi shows that a file browser can preview much more; candidates, each with a fallback naming the reason:
+Preview shows Markdown, images and Mermaid, and since spec 023 more, each on
+any workspace:
 
-- Video: a frame thumbnail plus duration, resolution and codec. Playing video is out of scope; Open with the default app (`host.open`) plays it.
-- PDF first page; archives as a listing; fonts as a sample; audio as metadata; JSON and YAML pretty-printed; CSV as a table.
+| File | Preview | Opens in |
+| --- | --- | --- |
+| JSON, YAML, TOML | Formatted in the file's own key order and syntax, highlighted, with `▾`/`▸` in `gutter` on each object and array; a click on the marker, or Enter with the caret on its line, folds it to `{ … }`, `[ … ]` or `[table] …`. A file that does not parse shows `Not valid JSON at line L, column C: …`, then its source | Source |
+| CSV, TSV | A table of the header and the first 1000 rows: the header in `title` on `surface.strip`, columns divided by `│` in `divider`, each as wide as its widest shown cell up to a third of the view, cut with `…`. A longer file ends in `Showing 1,000 of 48,213 rows · Source shows all` in `text.muted`; a wide table scrolls sideways with its bar on the view's bottom row | Source |
+| `.zip`, `.tar`, `.tar.gz`, `.tgz`, `.tar.xz`, `.tar.zst` | A tree of entries, folders first, then by name ignoring case, drawn as navigator rows with size and UTC date columns in `text.muted`; folders fold as data files do; entries do not open. The daemon lists the archive (`file.archive`), so a remote one is never downloaded | Preview |
+| PDF | The first page as a picture, then `2 pages · 650 B` in `text.muted` | Preview |
+| Video | A frame from about a tenth of its length, then `0:02 · 320×180 · mpeg4 · 7 KiB` | Preview |
+| Audio | `0:02 · mp3 · 4 KiB`, then a `name: value` line per tag | Preview |
 
-Video, PDF and audio need tools (`ffmpeg`/`ffprobe`, `pdftoppm`) where the file is, which for a remote workspace is the daemon's host: thumbnails are a daemon or protocol question (V8).
+Formatted views (data files, tables, archives) are read only, and the status
+line says so: `formatted, read only · Source edits the file`, or for an
+archive `read only · entries do not open here`. Data files and tables open in
+Source, as they are edited as text daily; Edit › Preview formats them.
+Copy and Find in Preview work on the text shown, and Go to line lands on
+the line showing a source line, but an archive has no lines.
+
+The daemon makes the PDF page, the video frame and the details on request
+(`file.preview`) with `pdftoppm`, `ffmpeg` and `ffprobe` on its host, never
+installing them, and caches them under its state directory, keyed by the
+file's SHA-256 and the size asked for, up to 256 MiB per workspace. Scry asks
+for a PDF or video at the view's pixel size, and again when the view changes
+size. A file of
+these formats is never read with `file.read`.
+
+A file is binary when a NUL byte appears in its first 8000 bytes. Source is
+unavailable for a binary file (the switch dims it; hover says `Source: binary
+file`), it opens in Preview, and Diff says `binary: no text to compare`.
+
+**Fallback.** A file Preview cannot show draws one line: an icon, the reason,
+then `[ Source ]` for a text file and `[ Open in default app ]`, in
+`text.muted` and as buttons. The reasons: too large (past 16 MiB, or past 16
+MiB to format a data file or table), a binary file of a type Preview does not
+show, a tool missing on the workspace's host (`Needs pdftoppm, which beta's
+host does not have: install it there`), a terminal that draws no images (the
+half blocks shown beneath), or a read error. The line is cut with `…` at any
+width, the buttons giving way first, and hover names the whole reason in the
+status line.
+
+Still candidates, each needing its own spec: fonts as a sample, standalone
+Mermaid, notebooks, SQLite and office formats; a hex Source view for binary
+files; playing media, which Open in default app (`host.open`) does.
 
 ## Empty states and first run
 
@@ -699,7 +737,7 @@ Every empty panel says what goes there and offers its action as a button. `scrip
 | V5 Git status | Status letters coloured by role; folders above a change marked; an untracked folder, which Git names without its files, is marked and its files show `?`, and Changed draws it as a folder holding them; colours show in every filter mode |
 | V6 File-type icons | In the tree, tabs and Find file |
 | V7 Hover | Every control and row, named in the status line; redraw only when the hovered target changes |
-| V8 Media previews | Daily-use spec; thumbnails made by the daemon on request |
+| V8 Media previews | Spec 023: PDF pages, video frames and media details made by the daemon on request (`file.preview`) and cached there; archives listed by the daemon (`file.archive`) |
 | V9 Empty start | `scripts/tui-sandbox.sh --empty` and a walkthrough scenario, in the daily-use spec |
 | V10 Where it lands | All visual work in the daily-use spec; 014 Phase 09 fixes behaviour only |
 
@@ -721,7 +759,8 @@ Every empty panel says what goes there and offers its action as a button. `scrip
 # Client state and implementation boundaries
 
 Scry speaks protocol 0.4 ([reference](scryned-protocol.md)), which adds
-spec 023's archive listings to protocol 0.3. Spec 021 completed 0.3:
+spec 023's archive listings (`file.archive`) and PDF, video and audio
+previews (`file.preview`) to protocol 0.3. Spec 021 completed 0.3:
 detected launch profiles, which give New agent here and New shell here their
 choices without hand-written settings, the daemon's Git program
 (shown in About), daemon settings in TOML edited from Scry and reloaded,

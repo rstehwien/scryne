@@ -22,11 +22,14 @@ and Scenario 16 spec 021's protocol 0.3: daemon settings, detected launch
 profiles, the Git program, opening on the host, resize admission and folder
 completion
 ([spec](../specs/021-protocol-next-spec.md), [plan](../specs/021-protocol-next-plan.md)),
-and Scenario 17 spec 022's getting started: the install script, versions,
+Scenario 17 spec 022's getting started: the install script, versions,
 `scryned service`, starting Scry and its daemon, the keyboard and image
 checks, Detect profiles, and the getting-started guide followed in the
 sandbox
-([spec](../specs/022-getting-started-spec.md), [plan](../specs/022-getting-started-plan.md)).
+([spec](../specs/022-getting-started-spec.md), [plan](../specs/022-getting-started-plan.md)),
+and Scenario 18 spec 023's previews: data files, tables, archives, PDF and
+media, binary files and the fallback
+([spec](../specs/023-previews-spec.md), [plan](../specs/023-previews-plan.md)).
 Terms follow [the TUI design](tui-design.md).
 
 Every scenario starts from `--reset`, so it begins with known fixtures. A part
@@ -142,6 +145,8 @@ terminal). If you used `--keep` or `--no-tui`, run `scripts/tui-sandbox.sh --sto
   - `docs/design.md` with two Mermaid diagrams, a Decision and tasks;
   - an unpushed commit (`CHANGELOG.md`), a staged change (`docs/design.md`),
     an unstaged change (`README.md`) and an untracked `TODO.md`.
+- `beacon` also holds `release.zip`, committed with it. `notes` holds a
+  `samples` folder with one file of each kind Preview shows (Scenario 18).
 - Both daemons offer two launch profiles from their `settings.toml`:
   **Shell**, and **Fixture agent**, marked as an agent. Profile detection is
   off, so no agent or shell on this machine's `PATH` is listed; Scenario
@@ -574,11 +579,14 @@ Spec area: Documents and visual rendering 1–4.
 
 1. `scripts/tui-sandbox.sh --reset`. Expand `atlas`, then `images` in its
    Files (select it and press →).
-2. Select `checker.png` and press Enter. Switch to Source.
+2. Select `checker.png` and press Enter. Point at Source in the
+   presentation row, then click it.
+3. Git › Diff (Ctrl+K g d).
 
-**Expected:** Preview shows the picture. Source says the file is binary. The
-file is unchanged, so it has no status letter: Files and Find file open any
-file.
+**Expected:** Preview shows the picture. Source is unavailable: it is dim,
+and pointing at it or clicking it says `Source: binary file`. Diff reads
+`binary: no text to compare`. The file is unchanged, so it has no status
+letter: Files and Find file open any file.
 
 ### 5.5 Highlighted code
 
@@ -589,7 +597,7 @@ file.
 
 **Expected:** each opens in Source with numbered lines and Rust or Python
 syntax colours (keywords, strings, comments). Preview is dim: it renders
-Markdown and images, and the status line says so. Diff is available, though
+Markdown, images and data files, and the status line says so. Diff is available, though
 the files are unchanged. Typing edits them as in 6.1.
 
 ## 6. Editing and saving
@@ -2998,6 +3006,163 @@ the sandbox's daemons: alpha as this machine's and beta as a remote one.
 - Step 9: `profiles.json`, `tui.toml`, `tui-state.toml`, `recovery`,
   `secrets.json` and their locks: `SCRYNE_CLIENT_DIR` holds both of Scry's
   directories, as the guide's Files says.
+
+## 18. Previews: data files, tables, archives, PDF and media
+
+Spec area: 023 Data files 1–4, Binary files 1–2, Archives 1–2, PDF and
+media 1, 2 and 4, Fallbacks 1–2
+([spec](../specs/023-previews-spec.md), [plan](../specs/023-previews-plan.md)).
+
+Each scenario starts past the Glyph check with `-- --glyphs unicode`, in a
+window about 140 columns by 36 rows. The files are in notes' `samples`
+folder: `settings.json`, `compose.yaml`, `config.toml`, `rows.csv` (a header
+and 1001 rows), `columns.tsv`, `bundle.zip`, `backup.tar.gz`,
+`two-pages.pdf`, `clip.mp4`, `tone.mp3`, and `blob.bin`, a binary file of no
+known type. Open each with Find file (Ctrl+P, Backspace, part of its name,
+Enter), or from notes' Files: expand `notes`, then `samples`. For room,
+Maximize Documents (`⊞ Layout`, then Maximize).
+
+The PDF page, the video frame and the media details are made by the
+workspace's daemon with `pdftoppm`, `ffmpeg` and `ffprobe` on its host
+(`poppler-utils` and `ffmpeg` on Ubuntu, `brew install poppler ffmpeg` on
+macOS). Without them, 18.4 shows the fallback naming the missing tool, as
+18.5 does on purpose. Capture `45-previews` shows 18.1–18.5's screens in
+three themes. On Windows, the same with `tui-sandbox.ps1` and the tools on
+`PATH`. Not run by the agent.
+
+### 18.1 JSON, YAML and TOML
+
+1. `scripts/tui-sandbox.sh --reset -- --glyphs unicode`. Open
+   `settings.json`.
+2. Edit › Preview (Ctrl+K e p).
+3. Click the `▾` beside `"scripts": {`, then click it again. Click the
+   text of the `"authors": [` line and press Enter, twice. Type a letter.
+4. Open `compose.yaml` and `config.toml`, each with Edit › Preview.
+5. Select `notes`, New shell here (Ctrl+K a t), Enter, and run
+   `printf '{\n  "a": 1,\n  "b" 2\n}\n' > samples/broken.json`. Open
+   `broken.json` (Ctrl+K /, as the shell has the keys, then Backspace) and
+   choose Edit › Preview.
+6. Edit › Source (Ctrl+K e s) on `settings.json`.
+
+**Expected:**
+- Step 1: the file opens in Source, one long line as written. Data files
+  open in Source; Preview formats them.
+- Step 2: the object over lines, in the file's own key order (`name`,
+  `version`, `private`, `scripts`, …), highlighted, with `▾` in the gutter
+  beside each object and array. The presentation row reads `Following file
+  · formatted, read only · Source edits the file`, with `JSON` at its right;
+  the status line says `Enter or a click on a marker folds`.
+- Step 3: the click folds `scripts` to `▸   "scripts": { … },` and the
+  second unfolds it. A click on the text only moves the cursor; Enter
+  folds and unfolds `authors`. Typing changes
+  nothing: the view is read only.
+- Step 4: `compose.yaml` shows `▾ services:` with `web` before `api`, as
+  written, and the ports' flow sequence over lines (`- "8080:80"`).
+  `config.toml` shows `title = "Notes"` and `owner.name = "Ada"`, then
+  `▾ [server]` and the two `[[mirrors]]`.
+- Step 5: ``Not valid JSON at line 3, column 7: expected `:` ``, a blank
+  line, then the file as written.
+- Step 6: Source shows and edits the file as written.
+
+### 18.2 CSV and TSV tables
+
+1. `scripts/tui-sandbox.sh --reset -- --glyphs unicode`. Open `rows.csv`
+   and choose Edit › Preview (Ctrl+K e p).
+2. Go to line (Ctrl+K s l): `1003`, Enter. Or scroll to the end with the
+   wheel.
+3. Open `columns.tsv`, Edit › Preview.
+
+**Expected:**
+- Step 1: a table: the header
+  `id  │city     │region │amount│updated   │note` on the strip's shade,
+  rows under it, each column as wide as its
+  widest shown cell; the long notes are cut at a third of the view with
+  `…` (`restocked after the spring count,…`). The row reads `formatted,
+  read only · Source edits the file`, and the status line `↑↓ move the
+  cursor · Shift selects · Ctrl+C copies`.
+- Step 2: the table ends at `1000│City 1000`, and under it the row
+  `Showing 1,000 of 1,001 rows · Source shows all` in the muted colour,
+  spanning every column.
+- Step 3: `name  │kind   │size│owner` and its four rows, with no notice.
+
+### 18.3 Archives, here and on beta
+
+1. `scripts/tui-sandbox.sh --reset -- --glyphs unicode`. Open
+   `bundle.zip`.
+2. Click the `▾` beside `docs`, then again. Click `guide.md`'s row. Point
+   at Source.
+3. Open `backup.tar.gz`.
+4. Expand `beacon` on beta and open `release.zip` from its Files.
+
+**Expected:**
+- Step 1: the archive opens in Preview, `Archive` at the row's right and
+  `read only · entries do not open here` beside the state. A tree, folders
+  first: `▾ docs` with `▾ images` (`· logo.png`) and `· guide.md`, then
+  `▾ src` with `· main.rs`, then `· CHANGES.txt` and `· README.md`. Each
+  file has its size (`689 B`) and date (`2026-03-14 09:30`, UTC) at the
+  right in the muted colour; folders a date only.
+- Step 2: `docs` folds and unfolds. The click moves the cursor and opens
+  nothing. Source is dim: `Source: binary file`.
+- Step 3: `▾ backup`, then `▾ 2026` with `· february.md` dated
+  `2026-02-01`, before `· notes.md`.
+- Step 4: `▾ beacon-1.0` with `▾ bin` first, and `· LICENSE` at `630 B`.
+  Beta's daemon reads the listing; the archive never crosses the
+  connection (`tests/previews.rs` checks beta's record of reads).
+
+### 18.4 PDF, video and audio
+
+1. `scripts/tui-sandbox.sh --reset -- --glyphs unicode`. Open
+   `two-pages.pdf`.
+2. Restore Documents (`⊞ Layout`, Maximize again), then maximize it
+   again.
+3. Views › Toggle inline graphics (Ctrl+K w i), twice.
+4. Open `clip.mp4`, then `tone.mp3`.
+
+**Expected:**
+- Step 1: it opens in Preview, `PDF` at the row's right, `Rendering…`
+  while alpha's daemon makes the page. Then the first page, fitted above
+  `2 pages · 650 B` in the muted colour: Kitty or Sixel graphics where the
+  terminal has them, half blocks with truecolor under the line `This
+  terminal draws no images: shown in half blocks  [ Open in default app ]`.
+- Step 2: each size asks the daemon again, and the page is redrawn to fit.
+- Step 3: off, `The image is not shown: …`, then the details; on, the page
+  again.
+- Step 4: the video's frame, then `0:02 · 320×180 · mpeg4 · 7 KiB`. The
+  audio file has no picture: `0:02 · mp3 · 4 KiB`, then `artist: Scryne`
+  and `title: A tone`. Neither plays; Open in default app (Scenario 4.4)
+  does.
+
+### 18.5 Binary files and the fallback
+
+1. `scripts/tui-sandbox.sh --reset -- --glyphs unicode`. Open `blob.bin`.
+2. Point at the reason, then at `[ Open in default app ]` (clicking it
+   opens the file on this machine), then at Source.
+3. Restore Documents (`⊞ Layout`, Maximize), and drag the divider at
+   Documents' left to the right as far as it goes. Point at the line. Quit
+   (Ctrl+Q).
+4. Start alpha's daemon without two of the tools, as the tests do with
+   `SCRYNED_TEST_HIDE_TOOLS`, which makes the daemon treat the names it
+   lists as missing:
+   ```
+   scripts/tui-sandbox.sh --reset --no-tui
+   scripts/tui-sandbox.sh --stop alpha
+   SCRYNED_TEST_HIDE_TOOLS=pdftoppm,ffprobe scripts/tui-sandbox.sh -- --glyphs unicode
+   ```
+   Open `two-pages.pdf`, then `clip.mp4`.
+
+**Expected:**
+- Step 1: it opens in Preview, `Binary` at the row's right, with one line:
+  `A binary file of a type Preview does not show  [ Open in default app ]`.
+  No `[ Source ]`: Source is unavailable for a binary file.
+- Step 2: the status line names the whole reason, then `Click: Open in
+  default app, the application its host opens it with; also in the
+  palette`, then `Source: binary file`.
+- Step 3: where the line does not fit, the reason is cut with `…`, and the
+  button gives way before the reason does; pointing names the whole
+  reason.
+- Step 4: `Needs pdftoppm, which alpha's host does not have: install it
+  there  [ Open in default app ]`, and for the video the same naming
+  `ffprobe`. The next `--reset` starts alpha with every tool.
 
 ## Checking without an interactive terminal
 

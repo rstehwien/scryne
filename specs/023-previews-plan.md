@@ -1,7 +1,7 @@
 # Plan 023-previews
 
 Spec: [023-previews-spec.md](023-previews-spec.md).
-Status: Phases 01–07 complete (2026-12-19); Phase 08 not started. Approved for implementation by the developer's instruction to plan and implement the whole spec in one run (2026-12-19).
+Status: Phases 01–08 complete (2026-12-19); Phase 09 is the developer's. Approved for implementation by the developer's instruction to plan and implement the whole spec in one run (2026-12-19).
 
 ## Run rules
 
@@ -833,12 +833,65 @@ with the Values table is already there).
 Goal: docs describe 023 as built.
 
 ### Tasks
-- [ ] `docs/tui-design.md` Previews, `docs/handoff.md`,
+- [x] `docs/tui-design.md` Previews, `docs/handoff.md`,
       `docs/tui-walkthrough.md` a previews scenario, `TODO.md` 023 state
       and a hex Source candidate.
 
 ### Acceptance criteria
 - `tests/docs.rs` passes.
+
+### Evidence
+
+Phase 08 subagent, 2026-12-19.
+
+- `docs/tui-design.md`: Previews rewritten as built (a table per file kind
+  with what it draws and where it opens; read-only formatted views; the
+  daemon's tools and cache; binary files; the fallback's reasons, cut and
+  hover; what stays a candidate); the Widgets table's Preview row; V8 says
+  what 023 built; Client state names `file.archive` and `file.preview`.
+- `docs/handoff.md`: `scryned` and protocol 0.4, specs 014–023, 023's
+  previews and Scenario 18.
+- `docs/tui-walkthrough.md`: the opening names Scenario 18; What the
+  sandbox holds names notes' `samples` and beacon's `release.zip`; 5.4
+  (Source unavailable for an image, `Source: binary file`, Diff's
+  `binary: no text to compare`) and 5.5 (Preview renders data files too)
+  fixed. New Scenario 18: 18.1 JSON, YAML and TOML (folding by click and
+  Enter, a parse error from a file made in a shell), 18.2 CSV and TSV (the
+  notice row by Go to line), 18.3 archives, beta's `release.zip` too, 18.4
+  PDF, video and audio (a new size, graphics off), 18.5 the binary
+  fallback, narrow, and a missing tool through `SCRYNED_TEST_HIDE_TOOLS`.
+- `TODO.md`: 023's row (Phases 01–08 complete, Phase 09 deferred), item 10
+  names H27 and H28, item 11 says Phases 01–08 done and Phase 09 waits; the
+  hex Source candidate marked low priority (questions 01, 4); one
+  candidate for what Phases 04 and 05 left out (YAML comments, anchors on
+  collections and tags; Copy of table rows as tab-separated cells, and Find
+  past a cut).
+- `docs/platform-testing.md`: By hand rows H27 (pictures in Kitty, iTerm2,
+  WezTerm, Windows Terminal) and H28 (`45-previews` against the Values
+  table), the rows scripts' and W04's `protocol 0.3` now 0.4.
+- `docs/scryned-design.html`: 0.4 in its title, chips, wire examples and
+  mockup, the 023 spec linked, `file.archive` and `file.preview` rows.
+- `scry` `tui/mod.rs`: module table rows for `fallback`, `data`, `table`,
+  `archive` and `media`; 023's phases on `document`, `docview`, `render`
+  and `fetch`.
+- `README.md`, `app/README.md` and `docs/scryned-protocol.md` already said
+  0.4 and named both methods; unchanged.
+- How checked: Scenario 18 was written from `tests/previews.rs`, capture
+  `45-previews` (its text read from `app/target/captures`) and the model
+  tests' strings; it was not run through the terminal driver, which this
+  phase's tasks do not ask for.
+- Tests added: none. Test count: 1379 before, 1379 after.
+- Checks: `cargo fmt --check` pass; `cargo clippy` (pedantic, `-D
+  warnings`) pass; `cargo test --workspace` pass (1379, `tests/docs.rs`
+  included); wasm32 `scryne-protocol` pass; wasm32 `scryne-client` pass;
+  Windows clippy pass; Windows build pass; `cargo audit` pass (8 allowed
+  warnings, unchanged); `cargo deny check licenses` pass.
+- Deviations: `platform-testing.md`, `scryned-design.html` and
+  `tui/mod.rs` were updated too, as 021's and 022's docs phases did; the
+  existing hex-view candidate in `TODO.md` was reworded rather than a
+  second one added.
+- Developer observations added to Phase 09: none (H27 and H28 restate its
+  two rows in the By hand table).
 
 ## Phase 09 - Developer testing
 

@@ -233,7 +233,7 @@ never changes `~/.ssh`.
 | Section | Rows | Checks | Routes |
 | --- | --- | --- | --- |
 | 1 | M1, A1 | The integration suite against `<bin>` | all, with `scryned` in `<bin>` |
-| 2 | A03; M7, M9, L3, L4 | `scryned start` (local) or login through the route; on macOS's local route, the token is in the Keychain; `version` at protocol 0.3 with the same workspace | all |
+| 2 | A03; M7, M9, L3, L4 | `scryned start` (local) or login through the route; on macOS's local route, the token is in the Keychain; `version` at protocol 0.4 with the same workspace | all |
 | 3 | A05 | The daemon host's state and run directories `0700` and its descriptor `0600`, all the daemon user's | SSH, Podman |
 | 4 | A03, A19 | `root add`, `new` with the host's shell, `ls` running and free; through `scry attach`, the screen and typed input; on a route, `uname -s` in the session names the daemon's system; `Ctrl+]` exits 0 | all |
 | 5 | A10 | The route helper (`ssh`, `podman`) killed under an attach: exit 1, the session keeps running, a new attach works | SSH, Podman exec |
@@ -289,7 +289,7 @@ runs on the host, so it is skipped unless `-Agent` is given.
 | Section | Steps | Checks | Routes |
 | --- | --- | --- | --- |
 | 1 | | The integration suite against `<bin>` | both |
-| 2 | W03, W04, W19 | `scryned start` returns and one daemon runs (local); login; the token in Credential Manager; `version` at protocol 0.3 | both |
+| 2 | W03, W04, W19 | `scryned start` returns and one daemon runs (local); login; the token in Credential Manager; `version` at protocol 0.4 | both |
 | 3 | W06, W07, W19 | `root add`, `new` (Windows PowerShell; `bash -l` over SSH), `ls` running and free; through pipes, the prompt and typed input; `uname -s` over SSH names the host's system; Ctrl+] exits 0 | both |
 | 4 | W19 | The route's `ssh.exe` ended: exit 1, the session keeps running, a new attach works | SSH |
 | 5 | W19, W20 | The host's volume: on ext4 another spelling is another file, and `ls-files` lists both; on APFS a create through an alias is refused | SSH |
@@ -317,7 +317,7 @@ missing and writes `scryne-prereqs-<time>.log`. It cannot check that
 
 ## By hand
 
-What spec 014's developer observations, and H21–H26 spec 022's, ask that no test reaches: a
+What spec 014's developer observations, H21–H26 spec 022's and H27–H28 spec 023's, ask that no test reaches: a
 particular terminal emulator's keys, mouse or graphics, the desktop, a real
 agent, or a judgment by eye. The rest of that list are tests (`tests/tui.rs`,
 `tests/platform.rs`) or tasks of specs 016, 018 and 020; [plan
@@ -354,6 +354,8 @@ platform, in the daily-use hand testing.
 | H24 | The image check's picture shows, or its absence is told right, and it clears when the dialog closes (17.4) | Each terminal above; tmux with `allow-passthrough on` | Whether a picture shows is a visual judgment of the terminal's graphics | `getting_started::the_image_checks_no_turns_images_off_until_about_turns_them_on`; capture `41-first-start` |
 | H25 | The 022 captures read well against the mockup in each theme | The review page | A visual judgment | Captures `41-first-start`, `42-starting`, `43-help`, `44-detect` |
 | H26 | Follow [getting started](getting-started.md) from a fresh checkout to agents on your own projects, local and over SSH between machines (17.7) | Each owner machine | Real hosts, keys, networks and projects | `tests/docs.rs`; walkthrough 17.7 in the sandbox |
+| H27 | A PDF's first page and a video's frame show in Preview, fitted above their details (walkthrough 18.4) | Kitty, iTerm2, WezTerm, Windows Terminal | Graphics protocols are drawn by the terminal emulator | `previews::a_pdf_a_video_and_audio_open_in_preview_on_a_temporary_daemon` (half blocks); capture `45-previews` |
+| H28 | The 023 captures match the Values table of [spec 023](../specs/023-previews-spec.md) in each theme | The review page | A visual judgment | Capture `45-previews` |
 
 Some observations that are tests now also asked a question; they wait here
 for the developer's answer:
@@ -651,7 +653,7 @@ app\integration-tests\platform\rows.ps1 -Manual $HOME\scryne-bin`. Expect
 **W04. Connect.** `scryned token new --label windows-manual` prints an ID
 and a secret. `scry login win`, and paste the secret at the prompt: it
 prints `win`, a tab and the workspace ID. `cmdkey /list:win.scryne` shows
-one entry. `scry version` shows `protocol 0.3` and the same workspace,
+one entry. `scry version` shows `protocol 0.4` and the same workspace,
 and the line `git` with the Git the daemon resolved and its version.
 
 **W05. Descriptor protection (A05).** `icacls

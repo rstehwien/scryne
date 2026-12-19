@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>scryned 0.3 design</title>
-<meta name="description" content="Human design document for the scryned 0.3 application protocol, with an interactive scry mockup that exercises it.">
+<title>scryned 0.4 design</title>
+<meta name="description" content="Human design document for the scryned 0.4 application protocol, with an interactive scry mockup that exercises it.">
 <style>
 :root {
   --bg: #fbfbf9; --panel: #ffffff; --panel2: #f3f3ef; --ink: #1d1f22; --ink2: #50555c; --ink3: #80868e;
@@ -206,7 +206,7 @@ button:disabled { opacity: 0.45; cursor: default; }
 <button class="themebtn sm" id="themeBtn" title="Switch light or dark">◐ Theme</button>
 <div class="layout">
 <nav class="toc" id="toc">
-  <div class="brand">scryned 0.3</div>
+  <div class="brand">scryned 0.4</div>
   <ol>
     <li><a href="#summary">1. Summary</a></li>
     <li><a href="#words">2. Words</a></li>
@@ -230,9 +230,9 @@ button:disabled { opacity: 0.45; cursor: default; }
 </nav>
 <main>
 <div class="doc">
-<h1>scryned 0.3 design</h1>
+<h1>scryned 0.4 design</h1>
 <div class="chips">
-  <span class="chip k">Protocol 0.3</span>
+  <span class="chip k">Protocol 0.4</span>
   <span class="chip">Implemented by scryned and scry</span>
   <span class="chip">Specs 012-scryned-design and 021-protocol-next</span>
   <span class="chip">2026-12-11</span>
@@ -248,6 +248,7 @@ button:disabled { opacity: 0.45; cursor: default; }
     <li><a href="client-editing.md">client-editing.md</a>: editor, recovery and preview rules that clients implement.</li>
     <li><a href="../specs/012-scryned-design-spec.md">012 spec</a> and <a href="../specs/012-scryned-design-final-review.md">final review</a>: requirements, decisions and the acceptance matrix.</li>
     <li><a href="../specs/021-protocol-next-spec.md">021 spec</a>: what protocol 0.3 added: one exact version, settings in TOML with reload, detected launch profiles, the Git program, host open, resize admission and folder completion.</li>
+    <li><a href="../specs/023-previews-spec.md">023 spec</a>: what protocol 0.4 added: archive listings and PDF, video and audio previews made on the daemon.</li>
   </ul>
   <p>The <a href="#play">scry playground</a> at the end is a mockup. Its command names are illustrative. Its wire messages follow the protocol reference.</p>
 </div>
@@ -365,7 +366,7 @@ button:disabled { opacity: 0.45; cursor: default; }
 <pre><code>{
   "workspaceId": "w-7f3a9c21",
   "incarnation": "inc-41b2e0",
-  "version": {"major": 0, "minor": 3},
+  "version": {"major": 0, "minor": 4},
   "url": "wss://127.0.0.1:7457/rpc",
   "spkiSha256": "9c1e…(64 hex)…"
 }</code></pre>
@@ -395,14 +396,14 @@ button:disabled { opacity: 0.45; cursor: default; }
 
 <h3>Initialize</h3>
 <pre><code>→ {"jsonrpc":"2.0","id":"r1","method":"connection.initialize","params":{
-    "version":{"major":0,"minor":3},
+    "version":{"major":0,"minor":4},
     "workspaceId":"w-7f3a9c21",
     "client":{"installationId":"inst-laptop","instanceId":"run-0193","name":"scry",
-              "version":"0.3","kind":"cli","profile":"light"},
+              "version":"0.1.0","kind":"cli","profile":"light"},
     "auth":{"kind":"token","secret":"«43-character base64url secret»"}}}
-← {"jsonrpc":"2.0","id":"r1","result":{"version":{"major":0,"minor":3},
+← {"jsonrpc":"2.0","id":"r1","result":{"version":{"major":0,"minor":4},
     "workspaceId":"w-7f3a9c21","incarnation":"inc-41b2e0","connectionId":"conn-A1",
-    "credentialId":"cr-2","daemonVersion":"0.3.0","platform":"linux",
+    "credentialId":"cr-2","daemonVersion":"0.4.0","platform":"linux",
     "state":"running","limits":{…every limit key…}}}</code></pre>
 <ul>
   <li>The descriptor and initialize each carry one protocol <code>version</code>. Its major and minor must match exactly; the programs' own versions are not compared.</li>
@@ -586,6 +587,8 @@ button:disabled { opacity: 0.45; cursor: default; }
 <tr><td><code>project.remove</code></td><td>Sessions: <code>refuse</code>, <code>orphan</code> or <code>end</code> (with the confirmed session list).</td></tr>
 <tr><td><code>session.move</code></td><td>The only way a session changes project.</td></tr>
 <tr><td><code>file.list</code> <span class="tag v">V</span></td><td>Paginated directory entries with optional file versions.</td></tr>
+<tr><td><code>file.archive</code> <span class="tag v">V</span></td><td>An archive's entries (zip and tar, plain or compressed), read on the daemon and paginated, so a remote archive is never downloaded. Added in 0.4.</td></tr>
+<tr><td><code>file.preview</code> <span class="tag v">V</span></td><td>A PDF's first page, a video's frame or an audio file's details, made on the daemon with <code>pdftoppm</code>, <code>ffmpeg</code> and <code>ffprobe</code> and cached there; <code>unsupported</code> names a missing tool. Added in 0.4.</td></tr>
 <tr><td><code>host.listFolders</code> <span class="tag v">V</span></td><td>The readable subfolders of any folder on the daemon's host, root or not, by native path (absolute, or <code>~</code>-led). Paginated, with <code>total</code>. Lists no file and registers nothing. A client completes a typed path with it before <code>root.add</code>.</td></tr>
 </table></div>
 <p>The daemon never prunes a project. A root whose folder vanished stays visible with <code>exists: false</code>.</p>
@@ -632,7 +635,7 @@ agent = true</code></pre>
 
 <h3>Git and search</h3>
 <ul>
-  <li>Git in 0.3 is read-only: <code>git.discover</code>, <code>git.refresh</code>, <code>git.status</code>, <code>git.diff</code>, <code>git.log</code>, <code>git.worktrees</code>.</li>
+  <li>Git in 0.4 is read-only: <code>git.discover</code>, <code>git.refresh</code>, <code>git.status</code>, <code>git.diff</code>, <code>git.log</code>, <code>git.worktrees</code>.</li>
   <li>The daemon resolves its Git program at start and on every settings reload: the <code>git.path</code> setting, else <code>git</code> on the login <code>PATH</code>, else on its own <code>PATH</code>. On macOS <code>/usr/bin/git</code> counts only when the command-line tools are installed. <code>daemon.settings</code> reports the path and <code>git --version</code>. With none, Git requests fail <code>unsupported</code> naming the places searched.</li>
   <li>Status uses <code>git --no-optional-locks status --porcelain=v2</code>. It never changes the index. At most 8 Git processes run at once.</li>
   <li>Writes (stage, commit, worktree add, merge, push) are a future coordinated protocol revision. The first write is worktree creation for a derived project.</li>
@@ -678,7 +681,7 @@ agent = true</code></pre>
   {"n":2,"text":"$ "},
   {"n":71}                      ← 71 blank cells: no text, default colours
 ]}</code></pre>
-<p class="small">Output records are a 4-byte big-endian length plus JSON <code>{sequence, changes}</code>. A change is <code>row</code>, <code>scrollback</code>, <code>state</code> or <code>bell</code>. The daemon answers OSC 4/10/11 colour queries and CSI 14/16/18 t size queries itself. Images, sixel, kitty graphics and OSC 52 clipboard are reported limitations in 0.3.</p>
+<p class="small">Output records are a 4-byte big-endian length plus JSON <code>{sequence, changes}</code>. A change is <code>row</code>, <code>scrollback</code>, <code>state</code> or <code>bell</code>. The daemon answers OSC 4/10/11 colour queries and CSI 14/16/18 t size queries itself. Images, sixel, kitty graphics and OSC 52 clipboard are reported limitations in 0.4.</p>
 
 <h3>Input and control</h3>
 <p>Input is a binary stream, not a request. Each attachment has its own input stream. Each key or paste chunk is one frame of at most 4 KiB. There is no round trip before the PTY sees a key.</p>
@@ -721,7 +724,7 @@ agent = true</code></pre>
 <tr><td><code>sha256</code>, <code>length</code></td><td>Exact stored bytes: BOM, line endings and final newline included. No decoding.</td></tr>
 <tr><td><code>nativeId</code></td><td>Inode or file index. Advisory. A change means "replaced in place".</td></tr>
 <tr><td><code>kind</code>, <code>encodingHint</code>, <code>lineEndings</code></td><td>From an 8 KiB sniff. Hints for routing, not authority.</td></tr>
-<tr><td><code>consistency</code></td><td><code>checked</code> only in 0.3. Stronger snapshot reads require a future protocol revision.</td></tr>
+<tr><td><code>consistency</code></td><td><code>checked</code> only in 0.4. Stronger snapshot reads require a future protocol revision.</td></tr>
 </table></div>
 <div class="box why"><span class="t">Why "replaced" is treated like "changed"</span><p>Agents, formatters, <code>git checkout</code> and most editors write a temporary file and rename it into place. That changes the inode. The design treats it as an ordinary change: a Following file document reloads, an Editing draft document gets a merge preview. Nobody gets an identity prompt.</p></div>
 
@@ -848,7 +851,7 @@ agent = true</code></pre>
 
 <!-- 17 -->
 <h2 id="acceptance">17. Acceptance and the role of scry</h2>
-<p><code>scry</code> exercises daemon services before any desktop client is built on them. An independent client in TypeScript on Node implements the light profile from the protocol reference alone. Both must agree on the same observations. For 0.3, the integration tests (<code>tests/conformance.rs</code>) run that TypeScript client and the WebAssembly client core against a temporary daemon. The playground below is a simulation; each row names the acceptance scenarios it illustrates.</p>
+<p><code>scry</code> exercises daemon services before any desktop client is built on them. An independent client in TypeScript on Node implements the light profile from the protocol reference alone. Both must agree on the same observations. For 0.4, the integration tests (<code>tests/conformance.rs</code>) run that TypeScript client and the WebAssembly client core against a temporary daemon. The playground below is a simulation; each row names the acceptance scenarios it illustrates.</p>
 <div class="tablewrap"><table>
 <tr><th>Playground scenario</th><th>Acceptance rows</th><th>What it shows</th></tr>
 <tr><td>First token and login</td><td>A03, A05, A07</td><td>One bootstrap path. Secrets print once.</td></tr>
@@ -1225,8 +1228,8 @@ function createSim(hooks) {
     note(p, "TLS pin spkiSha256 9c1e…f04a verified · Sec-WebSocket-Protocol: scryne.rpc");
     const tok = P.tokens[P.profile];
     const id = send(conn, "connection.initialize", {
-      version: { major: 0, minor: 3 }, workspaceId: S.workspaceId,
-      client: { installationId: P.inst, instanceId: "run-" + hex(4), name: "scry", version: "0.3", kind: "cli", profile: "light" },
+      version: { major: 0, minor: 4 }, workspaceId: S.workspaceId,
+      client: { installationId: P.inst, instanceId: "run-" + hex(4), name: "scry", version: "0.1.0", kind: "cli", profile: "light" },
       auth: { kind: "token", secret: "«" + P.profile + " token, 43 chars, masked in logs»" } });
     const cred = S.credentials.find(c => c.secret === tok);
     if (!cred || cred.revoked) {
@@ -1236,8 +1239,8 @@ function createSim(hooks) {
       return null;
     }
     conn.credentialId = cred.credentialId;
-    reply(conn, id, { version: { major: 0, minor: 3 }, workspaceId: S.workspaceId, incarnation: S.incarnation,
-      connectionId: conn.id, credentialId: cred.credentialId, daemonVersion: "0.3.0", platform: "linux",
+    reply(conn, id, { version: { major: 0, minor: 4 }, workspaceId: S.workspaceId, incarnation: S.incarnation,
+      connectionId: conn.id, credentialId: cred.credentialId, daemonVersion: "0.4.0", platform: "linux",
       state: "running", limits: limitsObject() }, "token " + cred.credentialId);
     S.conns.push(conn);
     if (sync) syncRows(conn);
@@ -1571,7 +1574,7 @@ function createSim(hooks) {
       P.profile = args[0]; say(p, "Using profile " + args[0] + ".", "d");
     },
     version(p) {
-      oneShot(p, false, () => { say(p, `scry 0.3 · scryned 0.3.0 on linux · protocol 0.3 · workspace ${S.workspaceId} · ${S.incarnation}`); say(p, "git /usr/bin/git · git version 2.43.0", "d"); });
+      oneShot(p, false, () => { say(p, `scry 0.1.0 · scryned 0.4.0 on linux · protocol 0.4 · workspace ${S.workspaceId} · ${S.incarnation}`); say(p, "git /usr/bin/git · git version 2.43.0", "d"); });
     },
     ls(p) {
       oneShot(p, true, () => {
