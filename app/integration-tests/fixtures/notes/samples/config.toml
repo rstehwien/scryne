@@ -1,0 +1,14 @@
+title = "Notes"
+owner.name = "Ada"
+
+[server]
+host = "127.0.0.1"
+port = 8080
+tags = ["local", "sandbox"]
+
+[[mirrors]]
+name = "north"
+url = "https://north.example.invalid"
+
+[[mirrors]]
+name = "south"

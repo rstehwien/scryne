@@ -221,6 +221,11 @@ pub async fn start(paths: &Paths, settings: Settings, clock: Clock) -> io::Resul
             hidden_tools: paths.test_hide_tools.clone(),
         },
     );
+    // A test's daemon records each file.read.
+    if let Some(file) = &paths.test_reads {
+        crate::log!("file.read is recorded in {} (SCRYNED_TEST_READS)", file.display());
+        shared.read_log.set(file.clone()).expect("set once, at start");
+    }
     // A settings.jsonc left beside a missing settings.toml is named.
     if let Some(error) = crate::settings::leftover(&paths.settings) {
         crate::log!("{}", error.message);

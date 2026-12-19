@@ -1,0 +1,1 @@
+{"name":"notes","version":"1.2.0","private":true,"scripts":{"build":"make all","test":"make check"},"keywords":["notes","preview","sample"],"authors":[{"name":"Ada","email":"ada@example.invalid"},{"name":"Grace"}],"limits":{"pages":40,"ratio":1.5,"spare":null}}

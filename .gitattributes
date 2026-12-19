@@ -11,3 +11,11 @@ app/integration-tests/fixtures/** text=auto eol=lf
 
 # A PDF fixture's cross-reference table counts bytes: it is never converted.
 app/integration-tests/fixtures/**/*.pdf binary
+
+# The preview fixtures' archives, media and unknown binary are never
+# converted either.
+app/integration-tests/fixtures/**/*.zip binary
+app/integration-tests/fixtures/**/*.gz binary
+app/integration-tests/fixtures/**/*.mp4 binary
+app/integration-tests/fixtures/**/*.mp3 binary
+app/integration-tests/fixtures/**/*.bin binary

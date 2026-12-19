@@ -201,12 +201,17 @@ function Invoke-FixtureGit([string]$Path, [string[]]$GitArgs) {
     if ($LASTEXITCODE -ne 0) { throw "git $GitArgs failed in $Path" }
 }
 
-# The fixture repository: committed and pushed, then an unpushed commit, a
-# staged change, an unstaged change and an untracked file.
+# The fixture repository, with the files of fixtures\<name> when there is
+# such a folder (beacon's release.zip): committed and pushed, then an
+# unpushed commit, a staged change, an unstaged change and an untracked file.
 function New-Repository([string]$Work, [string]$Name) {
     New-Item -ItemType Directory -Force -Path $Work | Out-Null
     $path = Join-Path $Work $Name
     Copy-Item -Recurse -LiteralPath (Join-Path $fixtures 'repo') -Destination $path
+    $own = Join-Path $fixtures $Name
+    if (Test-Path -LiteralPath $own -PathType Container) {
+        Copy-Item -Recurse -Force -Path (Join-Path $own '*') -Destination $path
+    }
     $remote = Join-Path $Work "$Name-remote.git"
     & git init -q --bare $remote | Out-Null
     Invoke-FixtureGit $path 'init', '-q'

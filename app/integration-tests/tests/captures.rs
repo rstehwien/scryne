@@ -64,6 +64,7 @@ scripts! {
     starting_the_local_daemon_and_connect_to_this_machine => "42-starting",
     about_and_keyboard_shortcuts_without_the_keyboard_protocol => "43-help",
     detect_profiles_in_the_no_profile_dialog_and_its_status_line => "44-detect",
+    data_table_archive_pdf_video_and_audio_previews_and_the_fallback => "45-previews",
 }
 
 #[test]
@@ -551,6 +552,24 @@ const GETTING_STARTED: &[(&str, &[Shown])] = &[
     ),
 ];
 
+/// Each row of spec 023's Values table, and audio, which `PDF and media`
+/// adds, with each state and the script and capture that show it.
+const PREVIEWS: &[(&str, &[Shown])] = &[
+    ("JSON, YAML, TOML", &[("formatted, with fold markers", "45-previews", "data")]),
+    ("CSV, TSV", &[("a table", "45-previews", "table")]),
+    ("CSV, TSV cut short", &[("the notice row at the table's end", "45-previews", "cut-short")]),
+    ("Archive", &[("a tree of entries with size and date columns", "45-previews", "archive")]),
+    (
+        "PDF, video",
+        &[
+            ("a PDF's first page and details", "45-previews", "pdf"),
+            ("a video's frame and details", "45-previews", "video"),
+        ],
+    ),
+    ("Audio", &[("details and tags", "45-previews", "audio")]),
+    ("Fallback", &[("a binary of no known type", "45-previews", "fallback")]),
+];
+
 /// States no screen draws today, so no capture can show them, with why;
 /// unit tests cover each.
 const NOT_DRAWN: &[(&str, &str, &str)] = &[("Button", "disabled", "no dialog has a button that cannot be chosen")];
@@ -657,6 +676,19 @@ fn first_start_starting_help_and_detect_profiles_have_review_captures() {
     assert!(first.setup.first_start, "41-first-start starts as on a first start");
     assert_eq!(first.setup.env.get("COLORTERM").map(String::as_str), Some("truecolor"), "the image check's picture");
     assert!(capture::load("42-starting").setup.stopped, "42-starting stops alpha's daemon for scry tui to start");
+}
+
+/// Spec 023 acceptance 6: review captures show each preview, a cut-short
+/// CSV table and a fallback, in three themes; each script's runs check no
+/// RGB colour is drawn under 16 colours and `NO_COLOR`.
+#[test]
+fn each_preview_a_cut_short_table_and_a_fallback_have_review_captures() {
+    let shown: Vec<&str> = PREVIEWS.iter().map(|(what, _)| *what).collect();
+    for row in values_table("023-previews-spec.md", "| Preview") {
+        assert!(shown.contains(&row.as_str()), "{row} of 023's Values table is mapped to its captures");
+    }
+    let missing = uncovered(PREVIEWS);
+    assert!(missing.is_empty(), "{}", missing.join("\n"));
 }
 
 /// Each built-in theme has the 172 × 48 Documents-focused screen the v3.1

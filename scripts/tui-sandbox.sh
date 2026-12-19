@@ -185,12 +185,16 @@ fixture_git() {
         -c user.name="Sandbox" -c user.email="sandbox@example.invalid" "${@:2}" >/dev/null
 }
 
-# The fixture repository: committed and pushed, then an unpushed commit, a
-# staged change, an unstaged change and an untracked file.
+# The fixture repository, with the files of fixtures/<name> when there is
+# such a folder (beacon's release.zip): committed and pushed, then an
+# unpushed commit, a staged change, an unstaged change and an untracked file.
 make_repository() {
     local work=$1 name=$2
     mkdir -p "$work"
     cp -R "$fixtures/repo" "$work/$name"
+    if [ -d "$fixtures/$name" ]; then
+        cp -R "$fixtures/$name/." "$work/$name"
+    fi
     git init -q --bare "$work/$name-remote.git"
     fixture_git "$work/$name" init -q
     fixture_git "$work/$name" add -A

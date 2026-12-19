@@ -1,7 +1,7 @@
 # Plan 023-previews
 
 Spec: [023-previews-spec.md](023-previews-spec.md).
-Status: Phases 01–06 complete (2026-12-19); Phases 07–08 not started. Approved for implementation by the developer's instruction to plan and implement the whole spec in one run (2026-12-19).
+Status: Phases 01–07 complete (2026-12-19); Phase 08 not started. Approved for implementation by the developer's instruction to plan and implement the whole spec in one run (2026-12-19).
 
 ## Run rules
 
@@ -725,12 +725,12 @@ Developer observations added to Phase 09: none.
 Goal: each type opens in Preview on a temporary daemon, and captures show every preview.
 
 ### Tasks
-- [ ] Sandbox `notes` gains one file of each type: JSON, YAML, TOML,
+- [x] Sandbox `notes` gains one file of each type: JSON, YAML, TOML,
       CSV of 1001 rows, TSV, zip, tar.gz, PDF, a short video, audio and
       an unknown binary; beta's `beacon` gains an archive.
-- [ ] `tests/previews.rs`: each fixture in Preview; beta's archive
+- [x] `tests/previews.rs`: each fixture in Preview; beta's archive
       listed while the daemon's read counter shows no whole-file read.
-- [ ] Capture `45-previews`: each preview, the cut-short table and a
+- [x] Capture `45-previews`: each preview, the cut-short table and a
       fallback.
 
 ### Acceptance criteria
@@ -739,6 +739,94 @@ Goal: each type opens in Preview on a temporary daemon, and captures show every 
 ### Risks / blockers
 - Media fixtures must stay small (a few KiB) and drawn deterministically
   in captures; tests needing the tools skip without them.
+
+### Evidence
+
+Modules changed:
+- Fixtures: `integration-tests/fixtures/notes/samples/` (new):
+  `settings.json` (one line, keys out of alphabetical order),
+  `compose.yaml`, `config.toml`, `rows.csv` (a header and 1001 rows, a
+  quoted note with a comma), `columns.tsv`, `bundle.zip` (deflate, fixed
+  dates, an implied folder), `backup.tar.gz`, `two-pages.pdf` (Phase 02's),
+  `clip.mp4` (2 s, 320×180 mpeg4, 8 KiB), `tone.mp3` (2 s, title and
+  artist, 4.5 KiB), `blob.bin` (520 bytes with NULs);
+  `integration-tests/fixtures/beacon/release.zip` (new). Archives and
+  media made once with Python's `zipfile`/`tarfile` and `ffmpeg` and
+  committed, so `scripts/tui-sandbox.sh` and `.ps1` copy the same files;
+  `.gitattributes` marks `*.zip`, `*.gz`, `*.mp4`, `*.mp3`, `*.bin` under
+  the fixtures binary.
+- `integration-tests/src/sandbox.rs` and both `scripts/tui-sandbox.*`: a
+  repository also takes the files of `fixtures/<name>` when that folder
+  exists (beacon's `release.zip`), before its first commit, so beacon's
+  Git status is unchanged.
+- Seam `SCRYNED_TEST_READS` (`scryned` `paths.rs` `test_reads`): a file
+  where each `file.read` is appended as a JSON line (`path`, `offset`,
+  `length`); `Shared.read_log` (`server/mod.rs`), set in `daemon.rs`
+  (logged), written in `files/calls.rs` `record_read`. Every test-built
+  `Paths` gains `test_reads: None`.
+- `integration-tests/src/capture.rs`: leading step `needs PROGRAM ...`
+  (`Setup.needs`): a script whose program is missing skips through
+  `require::skip`, failing when `SCRYNE_TEST_REQUIRE` names it.
+  `captures/README.md` documents it.
+- `captures/45-previews.capture` (new; tokyo-night, catppuccin-latte,
+  terminal; 140×36, `COLORTERM truecolor`, Documents maximized; `needs
+  pdftoppm pdfinfo ffmpeg ffprobe`): `data`, `table`, `cut-short`,
+  `archive`, `pdf`, `video`, `audio`, `fallback`.
+- `docs/platform-testing.md`: `tests/previews.rs`' new tests and the seam.
+
+Tests added:
+- `integration-tests/tests/previews.rs`:
+  `data_tables_archives_and_an_unknown_binary_open_in_preview_on_a_temporary_daemon`
+  (JSON, YAML, TOML formatted in file order with markers; the CSV table,
+  Go to line past it landing on `Showing 1,000 of 1,001 rows · Source
+  shows all` under row 1000; the TSV with no notice; zip and tar.gz trees,
+  folders first, size and date columns; `blob.bin`'s fallback with Open
+  and no Source), `a_pdf_a_video_and_audio_open_in_preview_on_a_temporary_daemon`
+  (half-block picture above `2 pages · 650 B` and `0:02 · 320×180 · mpeg4
+  · 7 KiB`; `0:02 · mp3 · 4 KiB` with its tags and no picture; skips
+  without the tools), `a_remote_archive_is_listed_without_being_read_whole`
+  (beta restarted with `SCRYNED_TEST_READS`; beacon's README.md's read is
+  recorded, then `release.zip`'s tree shows and no read names it).
+- `tests/captures.rs`: `data_table_archive_pdf_video_and_audio_previews_and_the_fallback`
+  (the script, its colour checks passing under the terminal theme, 16
+  colours and `NO_COLOR`) and
+  `each_preview_a_cut_short_table_and_a_fallback_have_review_captures`
+  (each row of 023's Values table, and audio, mapped to a capture in
+  three themes).
+- `paths.rs` `overrides_win_…` and `capture.rs`'s parse tests check the
+  seam and `needs`.
+
+Test count: 1374 before, 1379 after (`cargo test --workspace`, Linux,
+with `SCRYNE_TEST_REQUIRE="pdftoppm pdfinfo ffmpeg ffprobe"`: nothing
+skipped). The captures were written once with `SCRYNE_CAPTURES` to
+`app/target/captures` (not tracked).
+
+Expected text changed: none. Adding `samples/` to notes and
+`release.zip` to beacon changed no existing test's or capture's
+expected text.
+
+Checks: `cargo fmt --check` pass; `cargo clippy` (pedantic, `-D warnings`)
+pass; `cargo test --workspace` pass (1379); wasm32 `scryne-protocol` pass;
+wasm32 `scryne-client` pass; Windows clippy pass; Windows build pass;
+`cargo audit` pass (8 allowed warnings, unchanged); `cargo deny check
+licenses` pass. No crate added.
+
+Deviations:
+- The read counter is a record file, `SCRYNED_TEST_READS`, a seam the
+  Run rules did not list; a test sees reads of a daemon in another
+  process through it, as `SCRYNED_TEST_OPENER` does for `host.open`.
+- The fixtures sit in a `samples` folder of notes, not at its top, and
+  are committed rather than made in the sandbox build, so the developer's
+  `tui-sandbox` has them too.
+- `45-previews` needs the preview tools as a whole script (new `needs`
+  step), so it skips on hosts without them (macOS and Windows CI as
+  configured); Linux CI requires the tools and runs it.
+- Data files and tables open in Source, so the script and tests choose
+  Preview (Ctrl+K e p); the cut-short capture reaches the notice with Go
+  to line.
+
+Developer observations added to Phase 09: none (comparing `45-previews`
+with the Values table is already there).
 
 ## Phase 08 - Walkthrough and docs
 

@@ -96,6 +96,7 @@ async fn start(programs: &[&str], settings: &Value) -> Daemon {
         test_opener: None,
         test_no_desktop: false,
         test_hide_tools: Vec::new(),
+        test_reads: None,
     };
     std::fs::create_dir_all(paths.settings.parent().unwrap()).unwrap();
     std::fs::write(&paths.settings, settings_text(&bin, settings)).unwrap();

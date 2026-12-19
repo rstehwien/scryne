@@ -77,6 +77,7 @@ impl World {
             test_opener: Some(root.join("opener.jsonl")),
             test_no_desktop: false,
             test_hide_tools: Vec::new(),
+            test_reads: None,
         };
         std::fs::write(&paths.settings, SETTINGS).unwrap();
         let client = root.join("client");

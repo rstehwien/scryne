@@ -73,6 +73,10 @@ pub struct Setup {
     /// Whether alpha's daemon is stopped before `scry tui` starts, which
     /// starts it again and says so.
     pub stopped: bool,
+    /// Programs the daemons need on this host, such as the preview tools:
+    /// without one, the script's test says why and runs nothing, unless
+    /// `SCRYNE_TEST_REQUIRE` names it.
+    pub needs: Vec<String>,
 }
 
 impl Default for Setup {
@@ -91,6 +95,7 @@ impl Default for Setup {
             settings: Vec::new(),
             first_start: false,
             stopped: false,
+            needs: Vec::new(),
         }
     }
 }
@@ -261,7 +266,7 @@ fn named(name: &str) -> bool {
 }
 
 /// The steps that may only lead a script, before `scry tui` starts.
-const LEADING: [&str; 13] = [
+const LEADING: [&str; 14] = [
     "theme",
     "themes",
     "env",
@@ -275,6 +280,7 @@ const LEADING: [&str; 13] = [
     "program",
     "first-start",
     "stopped",
+    "needs",
 ];
 
 /// Parses the script `name`; an error names the line.
@@ -393,6 +399,19 @@ fn lead(word: &str, rest: &str, setup: &mut Setup) -> Result<(), String> {
         "stopped" if setup.stopped => return Err("a second stopped alpha".into()),
         "stopped" => setup.stopped = true,
         "setting" => setup.settings.push(only_text(rest)?),
+        "needs" if !setup.needs.is_empty() => return Err("a second needs".into()),
+        "needs" => {
+            for program in rest.split_whitespace() {
+                let fine = program.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+                if !fine {
+                    return Err(format!("a program's name is letters, digits, hyphens and underscores: {program}"));
+                }
+                setup.needs.push(program.to_string());
+            }
+            if setup.needs.is_empty() {
+                return Err("needs names at least one program".into());
+            }
+        }
         "file" => {
             let (path, text) = quoted(rest)?;
             setup.writes.push(Write::File(relative(&path)?, only_text(text)?));
@@ -901,9 +920,16 @@ pub fn write(dir: &Path, script: &Script, runs: &[(Option<String>, Vec<Taken>)])
 /// runs, once per theme it names; under the `terminal` theme, with 16
 /// colours and with `NO_COLOR` no capture draws an RGB colour; and with
 /// `SCRYNE_CAPTURES` set its captures are written. A check whose variant
-/// a review run already is reuses that run.
+/// a review run already is reuses that run. A script that `needs` a
+/// program this host lacks skips, unless `SCRYNE_TEST_REQUIRE` names it.
 pub fn check(name: &str) {
     let script = load(name);
+    for program in &script.setup.needs {
+        if crate::find(program, &[]).is_none() {
+            crate::require::skip(&format!("captures {name}"), program, &format!("no {program} on this host"));
+            return;
+        }
+    }
     let runs = script.runs();
     let mut ran: Vec<(Variant, Vec<Taken>)> =
         runs.iter().map(|(_, variant)| (variant.clone(), run(&script, variant))).collect();
@@ -1008,6 +1034,7 @@ env EMPTY ""
 glyphs ascii
 agent
 detect
+needs pdftoppm ffmpeg
 daemon-env beta SCRYNED_TEST_PROTOCOL_VERSION 0.4
 daemon-env alpha LABEL "two words"
 program "atlas/build.cmd" "echo built"
@@ -1048,6 +1075,7 @@ capture start
                 settings: vec!["[documents]".into(), "line-numbers = false".into()],
                 first_start: false,
                 stopped: false,
+                needs: vec!["pdftoppm".into(), "ffmpeg".into()],
             }
         );
         let first = parse("41-first", "first-start\nstopped alpha\nkey Enter\ncapture start").unwrap();
@@ -1145,6 +1173,10 @@ capture start
             ("glyphs emoji", "bad line 1: glyphs is nerd, unicode or ascii, not \"emoji\""),
             ("glyphs ascii\nglyphs nerd", "bad line 2: a second glyphs"),
             ("agent\nagent", "bad line 2: a second agent"),
+            ("needs", "bad line 1: needs names at least one program"),
+            ("needs ffmpeg\nneeds pdftoppm", "bad line 2: a second needs"),
+            ("needs ./ffmpeg", "bad line 1: a program's name is letters, digits, hyphens and underscores: ./ffmpeg"),
+            ("key Enter\nneeds ffmpeg", "bad line 2: needs comes before every other step"),
             ("agent fixture", "bad line 1: nothing may follow agent: fixture"),
             ("key Enter\nagent", "bad line 2: agent comes before every other step"),
             ("env NO_COLOR", "bad line 1: env NAME VALUE"),

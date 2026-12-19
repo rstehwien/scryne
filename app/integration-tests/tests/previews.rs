@@ -4,8 +4,14 @@
 //! page tree when `pdfinfo` is hidden), a video's frame with its duration,
 //! resolution and codec, and an audio file's duration, codec and tags; a
 //! daemon started again with every tool hidden still serves them from its
-//! cache. The video and audio are made here with `ffmpeg`. Each test skips
-//! when a tool it needs is missing, unless `SCRYNE_TEST_REQUIRE` names it.
+//! cache. The video and audio are made here with `ffmpeg`. Phase 07: `scry
+//! tui` on the sandbox opens each of notes' `samples` in Preview (JSON,
+//! YAML and TOML formatted, CSV and TSV tables, the cut-short table's
+//! notice, zip and tar.gz trees, a PDF, a video, audio and an unknown
+//! binary's fallback), and lists beta's remote `release.zip` while beta's
+//! record of `file.read`s (`SCRYNED_TEST_READS`) names no read of it. Each
+//! test skips when a tool it needs is missing, unless `SCRYNE_TEST_REQUIRE`
+//! names it.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -13,7 +19,7 @@ use std::time::Duration;
 
 use scry::native::{Endpoint, Session, describe};
 use scryne_client::connection::Config;
-use scryne_integration_tests::{World, find, fixtures, require, serve, settings};
+use scryne_integration_tests::{Key, Sandbox, Shot, Tty, World, find, fixtures, require, serve, settings};
 use scryne_protocol::frame::Frame;
 use scryne_protocol::methods::{ClientInfo, ClientKind, ClientProfile, Preview};
 use scryne_protocol::types::{Digest, Location, U64};
@@ -241,4 +247,170 @@ fn a_second_request_is_served_from_the_cache() {
         session.close().await;
     });
     drop(daemon);
+}
+
+/// `scry tui` on a new sandbox at 140 by 36, with truecolor claimed so
+/// pictures draw in half blocks, notes expanded, and Documents maximized
+/// once `settings.json` of notes' samples is open in it.
+fn samples(sandbox: &Sandbox) -> Tty {
+    let tty = sandbox.started_with(140, 36, "unicode", &[("COLORTERM", "truecolor")]);
+    tty.click(tty.shot().locate("▸ ◇ notes"));
+    tty.key(Key::Right);
+    tty.wait_for("▸ samples");
+    open(&tty, "settings.json");
+    tty.click(tty.shot().locate("⊞ Layout"));
+    tty.click(tty.wait_for("Maximize").locate("Maximize"));
+    tty.wait_for("Documents ⊟");
+    tty
+}
+
+/// Opens `name` of notes' samples folder with Find file, once its tab
+/// shows.
+fn open(tty: &Tty, name: &str) {
+    tty.key(Key::Ctrl('p'));
+    tty.key(Key::Backspace);
+    tty.type_text(name);
+    tty.wait_for(&format!("samples/{name}"));
+    tty.key(Key::Enter);
+    tty.wait_for(&format!("· {name} ×"));
+}
+
+/// Show Preview on the focused document.
+fn preview_shown(tty: &Tty) {
+    tty.keys(&[Key::Ctrl('k'), Key::Char('e'), Key::Char('p')]);
+    tty.wait_for("formatted, read only");
+}
+
+/// The row of `shot` where `text` first shows.
+fn row(shot: &Shot, text: &str) -> u16 {
+    shot.find(text).unwrap_or_else(|| panic!("{text:?} is shown:\n{}", shot.text())).1
+}
+
+/// Spec 023 acceptance 5, the files Preview shows without a tool: JSON,
+/// YAML and TOML formatted in their own key order with fold markers, a
+/// CSV of 1001 rows as a table that ends, past its 1000th row, with the
+/// notice, a TSV table with none, zip and tar.gz trees with sizes and
+/// dates, folders first, and an unknown binary's fallback with Open in
+/// default app and no Source.
+#[test]
+fn data_tables_archives_and_an_unknown_binary_open_in_preview_on_a_temporary_daemon() {
+    let sandbox = Sandbox::new();
+    let tty = samples(&sandbox);
+
+    preview_shown(&tty);
+    let shot = tty.wait_for("▾ {");
+    let order: Vec<u16> = ["\"name\": \"notes\"", "\"version\": \"1.2.0\"", "\"private\": true", "▾   \"scripts\": {"]
+        .iter()
+        .map(|text| row(&shot, text))
+        .collect();
+    assert!(order.is_sorted() && order[0] < order[3], "the file's own key order:\n{}", shot.text());
+    assert!(shot.contains("\"email\": \"ada@example.invalid\""), "{}", shot.text());
+    open(&tty, "compose.yaml");
+    preview_shown(&tty);
+    let shot = tty.wait_for("▾ services:");
+    assert!(row(&shot, "▾   web:") < row(&shot, "▾   api:"), "web, then api, as written:\n{}", shot.text());
+    assert!(shot.contains("- \"8080:80\""), "a flow sequence over lines:\n{}", shot.text());
+    open(&tty, "config.toml");
+    preview_shown(&tty);
+    let shot = tty.wait_for("▾ [server]");
+    assert!(row(&shot, "title = \"Notes\"") < row(&shot, "▾ [server]"), "{}", shot.text());
+    assert!(shot.contains("port = 8080") && shot.contains("[[mirrors]]"), "{}", shot.text());
+
+    open(&tty, "rows.csv");
+    preview_shown(&tty);
+    let shot = tty.wait_for("1   │City 0001│South");
+    assert!(shot.contains("id  │city     │region"), "the first row is the header:\n{}", shot.text());
+    assert!(!shot.contains("Showing 1,000"), "the notice ends the table:\n{}", shot.text());
+    // Go to line past the table lands on the notice, under row 1000.
+    tty.keys(&[Key::Ctrl('k'), Key::Char('s'), Key::Char('l')]);
+    tty.type_text("1003");
+    tty.key(Key::Enter);
+    let shot = tty.wait_for("Showing 1,000 of 1,001 rows · Source shows all");
+    assert_eq!(row(&shot, "1000│City 1000") + 1, row(&shot, "Showing 1,000"), "{}", shot.text());
+    open(&tty, "columns.tsv");
+    preview_shown(&tty);
+    let shot = tty.wait_for("beacon│project│7");
+    assert!(shot.contains("name  │kind") && !shot.contains("Showing"), "a whole table has no notice:\n{}", shot.text());
+
+    // Archives open in Preview, as their tree.
+    open(&tty, "bundle.zip");
+    let shot = tty.wait_for("· guide.md");
+    assert!(row(&shot, "▾ docs") < row(&shot, "· CHANGES.txt"), "folders first:\n{}", shot.text());
+    let guide = shot.line(row(&shot, "· guide.md"));
+    assert!(guide.contains("689 B") && guide.contains("2026-03-14"), "size and date columns: {guide}");
+    open(&tty, "backup.tar.gz");
+    let shot = tty.wait_for("· february.md");
+    assert!(row(&shot, "▾ backup") < row(&shot, "▾ 2026"), "{}", shot.text());
+    assert!(row(&shot, "▾ 2026") < row(&shot, "· notes.md"), "a folder before its files:\n{}", shot.text());
+    assert!(shot.line(row(&shot, "· february.md")).contains("2026-02-01"), "{}", shot.text());
+
+    open(&tty, "blob.bin");
+    let shot = tty.wait_for("A binary file of a type Preview does not show");
+    assert!(shot.contains("[ Open in default app ]") && !shot.contains("[ Source ]"), "{}", shot.text());
+}
+
+/// Spec 023 acceptance 5, the files Preview shows with the daemon's tools:
+/// a PDF's first page, in half blocks, with its page count; a video's
+/// frame with its duration, resolution and codec; audio's duration, codec
+/// and tags.
+#[test]
+fn a_pdf_a_video_and_audio_open_in_preview_on_a_temporary_daemon() {
+    let test = "a_pdf_a_video_and_audio_open_in_preview_on_a_temporary_daemon";
+    if tools(test, &["pdftoppm", "pdfinfo", "ffmpeg", "ffprobe"]).is_none() {
+        return;
+    }
+    let sandbox = Sandbox::new();
+    let tty = samples(&sandbox);
+    let pictured = |details: &str| {
+        tty.wait_for(details);
+        let shot = tty.wait_gone("Rendering…");
+        assert!(shot.contains("shown in half blocks"), "{}", shot.text());
+        let blocks = shot.lines().iter().filter(|line| line.contains(['▀', '▄'])).count();
+        assert!(blocks > 1, "the picture above the details:\n{}", shot.text());
+        assert!(shot.lines().iter().rposition(|line| line.contains(['▀', '▄'])) < Some(row(&shot, details).into()));
+    };
+    open(&tty, "two-pages.pdf");
+    pictured("2 pages · 650 B");
+    open(&tty, "clip.mp4");
+    pictured("0:02 · 320×180 · mpeg4 · 7 KiB");
+    open(&tty, "tone.mp3");
+    let shot = tty.wait_for("0:02 · mp3 · 4 KiB");
+    assert!(shot.contains("artist: Scryne") && shot.contains("title: A tone"), "{}", shot.text());
+    assert!(!shot.lines().iter().any(|line| line.contains(['▀', '▄'])), "audio has no picture:\n{}", shot.text());
+}
+
+/// Spec 023 acceptance 5's remote archive: beta's `release.zip` in beacon
+/// lists in Preview, while beta's record of `file.read`s, which names
+/// beacon's README.md once it is open, names no read of the archive.
+#[test]
+fn a_remote_archive_is_listed_without_being_read_whole() {
+    let mut sandbox = Sandbox::new();
+    let record = sandbox.beta.root.join("reads.jsonl");
+    let at = record.to_string_lossy().into_owned();
+    sandbox.restart_with("beta", &[("SCRYNED_TEST_READS", &at)]);
+    let reads = || -> Vec<String> {
+        let text = std::fs::read_to_string(&record).unwrap_or_default();
+        text.lines()
+            .map(|line| {
+                serde_json::from_str::<Value>(line).expect("a recorded read is JSON")["path"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string()
+            })
+            .collect()
+    };
+    let tty = sandbox.started(140, 36);
+    tty.click(tty.shot().locate("▸ ◇ beacon"));
+    tty.key(Key::Right);
+    tty.click(tty.wait_for("· README.md").locate("README.md"));
+    tty.key(Key::Enter);
+    tty.wait_for("A fixture repository for the Scry TUI");
+    assert!(reads().iter().any(|path| path.contains("README.md")), "the record holds reads: {:?}", reads());
+    tty.click(tty.wait_for("· release.zip").locate("release.zip"));
+    tty.key(Key::Enter);
+    let shot = tty.wait_for("· LICENSE");
+    assert!(row(&shot, "▾ beacon-1.0") < row(&shot, "▾ bin"), "{}", shot.text());
+    assert!(shot.line(row(&shot, "· LICENSE")).contains("630 B"), "{}", shot.text());
+    let read = reads();
+    assert!(!read.iter().any(|path| path.contains("release.zip")), "the archive was never read: {read:?}");
 }

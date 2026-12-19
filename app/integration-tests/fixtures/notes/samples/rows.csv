@@ -1,0 +1,1002 @@
+id,city,region,amount,updated,note
+1,City 0001,South,37.01,2026-02-02,
+2,City 0002,East,74.02,2026-03-03,
+3,City 0003,West,111.03,2026-04-04,checked
+4,City 0004,Central,148.04,2026-05-05,
+5,City 0005,North,185.05,2026-06-06,
+6,City 0006,South,222.06,2026-07-07,checked
+7,City 0007,East,259.07,2026-08-08,"restocked after the spring count, see the ledger"
+8,City 0008,West,296.08,2026-09-09,
+9,City 0009,Central,333.09,2026-10-10,checked
+10,City 0010,North,370.10,2026-11-11,
+11,City 0011,South,407.11,2026-12-12,
+12,City 0012,East,444.12,2026-01-13,checked
+13,City 0013,West,481.13,2026-02-14,
+14,City 0014,Central,518.14,2026-03-15,"restocked after the spring count, see the ledger"
+15,City 0015,North,555.15,2026-04-16,checked
+16,City 0016,South,592.16,2026-05-17,
+17,City 0017,East,629.17,2026-06-18,
+18,City 0018,West,666.18,2026-07-19,checked
+19,City 0019,Central,703.19,2026-08-20,
+20,City 0020,North,740.20,2026-09-21,
+21,City 0021,South,777.21,2026-10-22,"restocked after the spring count, see the ledger"
+22,City 0022,East,814.22,2026-11-23,
+23,City 0023,West,851.23,2026-12-24,
+24,City 0024,Central,888.24,2026-01-25,checked
+25,City 0025,North,925.25,2026-02-26,
+26,City 0026,South,962.26,2026-03-27,
+27,City 0027,East,999.27,2026-04-28,checked
+28,City 0028,West,36.28,2026-05-01,"restocked after the spring count, see the ledger"
+29,City 0029,Central,73.29,2026-06-02,
+30,City 0030,North,110.30,2026-07-03,checked
+31,City 0031,South,147.31,2026-08-04,
+32,City 0032,East,184.32,2026-09-05,
+33,City 0033,West,221.33,2026-10-06,checked
+34,City 0034,Central,258.34,2026-11-07,
+35,City 0035,North,295.35,2026-12-08,"restocked after the spring count, see the ledger"
+36,City 0036,South,332.36,2026-01-09,checked
+37,City 0037,East,369.37,2026-02-10,
+38,City 0038,West,406.38,2026-03-11,
+39,City 0039,Central,443.39,2026-04-12,checked
+40,City 0040,North,480.40,2026-05-13,
+41,City 0041,South,517.41,2026-06-14,
+42,City 0042,East,554.42,2026-07-15,"restocked after the spring count, see the ledger"
+43,City 0043,West,591.43,2026-08-16,
+44,City 0044,Central,628.44,2026-09-17,
+45,City 0045,North,665.45,2026-10-18,checked
+46,City 0046,South,702.46,2026-11-19,
+47,City 0047,East,739.47,2026-12-20,
+48,City 0048,West,776.48,2026-01-21,checked
+49,City 0049,Central,813.49,2026-02-22,"restocked after the spring count, see the ledger"
+50,City 0050,North,850.50,2026-03-23,
+51,City 0051,South,887.51,2026-04-24,checked
+52,City 0052,East,924.52,2026-05-25,
+53,City 0053,West,961.53,2026-06-26,
+54,City 0054,Central,998.54,2026-07-27,checked
+55,City 0055,North,35.55,2026-08-28,
+56,City 0056,South,72.56,2026-09-01,"restocked after the spring count, see the ledger"
+57,City 0057,East,109.57,2026-10-02,checked
+58,City 0058,West,146.58,2026-11-03,
+59,City 0059,Central,183.59,2026-12-04,
+60,City 0060,North,220.60,2026-01-05,checked
+61,City 0061,South,257.61,2026-02-06,
+62,City 0062,East,294.62,2026-03-07,
+63,City 0063,West,331.63,2026-04-08,"restocked after the spring count, see the ledger"
+64,City 0064,Central,368.64,2026-05-09,
+65,City 0065,North,405.65,2026-06-10,
+66,City 0066,South,442.66,2026-07-11,checked
+67,City 0067,East,479.67,2026-08-12,
+68,City 0068,West,516.68,2026-09-13,
+69,City 0069,Central,553.69,2026-10-14,checked
+70,City 0070,North,590.70,2026-11-15,"restocked after the spring count, see the ledger"
+71,City 0071,South,627.71,2026-12-16,
+72,City 0072,East,664.72,2026-01-17,checked
+73,City 0073,West,701.73,2026-02-18,
+74,City 0074,Central,738.74,2026-03-19,
+75,City 0075,North,775.75,2026-04-20,checked
+76,City 0076,South,812.76,2026-05-21,
+77,City 0077,East,849.77,2026-06-22,"restocked after the spring count, see the ledger"
+78,City 0078,West,886.78,2026-07-23,checked
+79,City 0079,Central,923.79,2026-08-24,
+80,City 0080,North,960.80,2026-09-25,
+81,City 0081,South,997.81,2026-10-26,checked
+82,City 0082,East,34.82,2026-11-27,
+83,City 0083,West,71.83,2026-12-28,
+84,City 0084,Central,108.84,2026-01-01,"restocked after the spring count, see the ledger"
+85,City 0085,North,145.85,2026-02-02,
+86,City 0086,South,182.86,2026-03-03,
+87,City 0087,East,219.87,2026-04-04,checked
+88,City 0088,West,256.88,2026-05-05,
+89,City 0089,Central,293.89,2026-06-06,
+90,City 0090,North,330.90,2026-07-07,checked
+91,City 0091,South,367.91,2026-08-08,"restocked after the spring count, see the ledger"
+92,City 0092,East,404.92,2026-09-09,
+93,City 0093,West,441.93,2026-10-10,checked
+94,City 0094,Central,478.94,2026-11-11,
+95,City 0095,North,515.95,2026-12-12,
+96,City 0096,South,552.96,2026-01-13,checked
+97,City 0097,East,589.97,2026-02-14,
+98,City 0098,West,626.98,2026-03-15,"restocked after the spring count, see the ledger"
+99,City 0099,Central,663.99,2026-04-16,checked
+100,City 0100,North,700.00,2026-05-17,
+101,City 0101,South,737.01,2026-06-18,
+102,City 0102,East,774.02,2026-07-19,checked
+103,City 0103,West,811.03,2026-08-20,
+104,City 0104,Central,848.04,2026-09-21,
+105,City 0105,North,885.05,2026-10-22,"restocked after the spring count, see the ledger"
+106,City 0106,South,922.06,2026-11-23,
+107,City 0107,East,959.07,2026-12-24,
+108,City 0108,West,996.08,2026-01-25,checked
+109,City 0109,Central,33.09,2026-02-26,
+110,City 0110,North,70.10,2026-03-27,
+111,City 0111,South,107.11,2026-04-28,checked
+112,City 0112,East,144.12,2026-05-01,"restocked after the spring count, see the ledger"
+113,City 0113,West,181.13,2026-06-02,
+114,City 0114,Central,218.14,2026-07-03,checked
+115,City 0115,North,255.15,2026-08-04,
+116,City 0116,South,292.16,2026-09-05,
+117,City 0117,East,329.17,2026-10-06,checked
+118,City 0118,West,366.18,2026-11-07,
+119,City 0119,Central,403.19,2026-12-08,"restocked after the spring count, see the ledger"
+120,City 0120,North,440.20,2026-01-09,checked
+121,City 0121,South,477.21,2026-02-10,
+122,City 0122,East,514.22,2026-03-11,
+123,City 0123,West,551.23,2026-04-12,checked
+124,City 0124,Central,588.24,2026-05-13,
+125,City 0125,North,625.25,2026-06-14,
+126,City 0126,South,662.26,2026-07-15,"restocked after the spring count, see the ledger"
+127,City 0127,East,699.27,2026-08-16,
+128,City 0128,West,736.28,2026-09-17,
+129,City 0129,Central,773.29,2026-10-18,checked
+130,City 0130,North,810.30,2026-11-19,
+131,City 0131,South,847.31,2026-12-20,
+132,City 0132,East,884.32,2026-01-21,checked
+133,City 0133,West,921.33,2026-02-22,"restocked after the spring count, see the ledger"
+134,City 0134,Central,958.34,2026-03-23,
+135,City 0135,North,995.35,2026-04-24,checked
+136,City 0136,South,32.36,2026-05-25,
+137,City 0137,East,69.37,2026-06-26,
+138,City 0138,West,106.38,2026-07-27,checked
+139,City 0139,Central,143.39,2026-08-28,
+140,City 0140,North,180.40,2026-09-01,"restocked after the spring count, see the ledger"
+141,City 0141,South,217.41,2026-10-02,checked
+142,City 0142,East,254.42,2026-11-03,
+143,City 0143,West,291.43,2026-12-04,
+144,City 0144,Central,328.44,2026-01-05,checked
+145,City 0145,North,365.45,2026-02-06,
+146,City 0146,South,402.46,2026-03-07,
+147,City 0147,East,439.47,2026-04-08,"restocked after the spring count, see the ledger"
+148,City 0148,West,476.48,2026-05-09,
+149,City 0149,Central,513.49,2026-06-10,
+150,City 0150,North,550.50,2026-07-11,checked
+151,City 0151,South,587.51,2026-08-12,
+152,City 0152,East,624.52,2026-09-13,
+153,City 0153,West,661.53,2026-10-14,checked
+154,City 0154,Central,698.54,2026-11-15,"restocked after the spring count, see the ledger"
+155,City 0155,North,735.55,2026-12-16,
+156,City 0156,South,772.56,2026-01-17,checked
+157,City 0157,East,809.57,2026-02-18,
+158,City 0158,West,846.58,2026-03-19,
+159,City 0159,Central,883.59,2026-04-20,checked
+160,City 0160,North,920.60,2026-05-21,
+161,City 0161,South,957.61,2026-06-22,"restocked after the spring count, see the ledger"
+162,City 0162,East,994.62,2026-07-23,checked
+163,City 0163,West,31.63,2026-08-24,
+164,City 0164,Central,68.64,2026-09-25,
+165,City 0165,North,105.65,2026-10-26,checked
+166,City 0166,South,142.66,2026-11-27,
+167,City 0167,East,179.67,2026-12-28,
+168,City 0168,West,216.68,2026-01-01,"restocked after the spring count, see the ledger"
+169,City 0169,Central,253.69,2026-02-02,
+170,City 0170,North,290.70,2026-03-03,
+171,City 0171,South,327.71,2026-04-04,checked
+172,City 0172,East,364.72,2026-05-05,
+173,City 0173,West,401.73,2026-06-06,
+174,City 0174,Central,438.74,2026-07-07,checked
+175,City 0175,North,475.75,2026-08-08,"restocked after the spring count, see the ledger"
+176,City 0176,South,512.76,2026-09-09,
+177,City 0177,East,549.77,2026-10-10,checked
+178,City 0178,West,586.78,2026-11-11,
+179,City 0179,Central,623.79,2026-12-12,
+180,City 0180,North,660.80,2026-01-13,checked
+181,City 0181,South,697.81,2026-02-14,
+182,City 0182,East,734.82,2026-03-15,"restocked after the spring count, see the ledger"
+183,City 0183,West,771.83,2026-04-16,checked
+184,City 0184,Central,808.84,2026-05-17,
+185,City 0185,North,845.85,2026-06-18,
+186,City 0186,South,882.86,2026-07-19,checked
+187,City 0187,East,919.87,2026-08-20,
+188,City 0188,West,956.88,2026-09-21,
+189,City 0189,Central,993.89,2026-10-22,"restocked after the spring count, see the ledger"
+190,City 0190,North,30.90,2026-11-23,
+191,City 0191,South,67.91,2026-12-24,
+192,City 0192,East,104.92,2026-01-25,checked
+193,City 0193,West,141.93,2026-02-26,
+194,City 0194,Central,178.94,2026-03-27,
+195,City 0195,North,215.95,2026-04-28,checked
+196,City 0196,South,252.96,2026-05-01,"restocked after the spring count, see the ledger"
+197,City 0197,East,289.97,2026-06-02,
+198,City 0198,West,326.98,2026-07-03,checked
+199,City 0199,Central,363.99,2026-08-04,
+200,City 0200,North,400.00,2026-09-05,
+201,City 0201,South,437.01,2026-10-06,checked
+202,City 0202,East,474.02,2026-11-07,
+203,City 0203,West,511.03,2026-12-08,"restocked after the spring count, see the ledger"
+204,City 0204,Central,548.04,2026-01-09,checked
+205,City 0205,North,585.05,2026-02-10,
+206,City 0206,South,622.06,2026-03-11,
+207,City 0207,East,659.07,2026-04-12,checked
+208,City 0208,West,696.08,2026-05-13,
+209,City 0209,Central,733.09,2026-06-14,
+210,City 0210,North,770.10,2026-07-15,"restocked after the spring count, see the ledger"
+211,City 0211,South,807.11,2026-08-16,
+212,City 0212,East,844.12,2026-09-17,
+213,City 0213,West,881.13,2026-10-18,checked
+214,City 0214,Central,918.14,2026-11-19,
+215,City 0215,North,955.15,2026-12-20,
+216,City 0216,South,992.16,2026-01-21,checked
+217,City 0217,East,29.17,2026-02-22,"restocked after the spring count, see the ledger"
+218,City 0218,West,66.18,2026-03-23,
+219,City 0219,Central,103.19,2026-04-24,checked
+220,City 0220,North,140.20,2026-05-25,
+221,City 0221,South,177.21,2026-06-26,
+222,City 0222,East,214.22,2026-07-27,checked
+223,City 0223,West,251.23,2026-08-28,
+224,City 0224,Central,288.24,2026-09-01,"restocked after the spring count, see the ledger"
+225,City 0225,North,325.25,2026-10-02,checked
+226,City 0226,South,362.26,2026-11-03,
+227,City 0227,East,399.27,2026-12-04,
+228,City 0228,West,436.28,2026-01-05,checked
+229,City 0229,Central,473.29,2026-02-06,
+230,City 0230,North,510.30,2026-03-07,
+231,City 0231,South,547.31,2026-04-08,"restocked after the spring count, see the ledger"
+232,City 0232,East,584.32,2026-05-09,
+233,City 0233,West,621.33,2026-06-10,
+234,City 0234,Central,658.34,2026-07-11,checked
+235,City 0235,North,695.35,2026-08-12,
+236,City 0236,South,732.36,2026-09-13,
+237,City 0237,East,769.37,2026-10-14,checked
+238,City 0238,West,806.38,2026-11-15,"restocked after the spring count, see the ledger"
+239,City 0239,Central,843.39,2026-12-16,
+240,City 0240,North,880.40,2026-01-17,checked
+241,City 0241,South,917.41,2026-02-18,
+242,City 0242,East,954.42,2026-03-19,
+243,City 0243,West,991.43,2026-04-20,checked
+244,City 0244,Central,28.44,2026-05-21,
+245,City 0245,North,65.45,2026-06-22,"restocked after the spring count, see the ledger"
+246,City 0246,South,102.46,2026-07-23,checked
+247,City 0247,East,139.47,2026-08-24,
+248,City 0248,West,176.48,2026-09-25,
+249,City 0249,Central,213.49,2026-10-26,checked
+250,City 0250,North,250.50,2026-11-27,
+251,City 0251,South,287.51,2026-12-28,
+252,City 0252,East,324.52,2026-01-01,"restocked after the spring count, see the ledger"
+253,City 0253,West,361.53,2026-02-02,
+254,City 0254,Central,398.54,2026-03-03,
+255,City 0255,North,435.55,2026-04-04,checked
+256,City 0256,South,472.56,2026-05-05,
+257,City 0257,East,509.57,2026-06-06,
+258,City 0258,West,546.58,2026-07-07,checked
+259,City 0259,Central,583.59,2026-08-08,"restocked after the spring count, see the ledger"
+260,City 0260,North,620.60,2026-09-09,
+261,City 0261,South,657.61,2026-10-10,checked
+262,City 0262,East,694.62,2026-11-11,
+263,City 0263,West,731.63,2026-12-12,
+264,City 0264,Central,768.64,2026-01-13,checked
+265,City 0265,North,805.65,2026-02-14,
+266,City 0266,South,842.66,2026-03-15,"restocked after the spring count, see the ledger"
+267,City 0267,East,879.67,2026-04-16,checked
+268,City 0268,West,916.68,2026-05-17,
+269,City 0269,Central,953.69,2026-06-18,
+270,City 0270,North,990.70,2026-07-19,checked
+271,City 0271,South,27.71,2026-08-20,
+272,City 0272,East,64.72,2026-09-21,
+273,City 0273,West,101.73,2026-10-22,"restocked after the spring count, see the ledger"
+274,City 0274,Central,138.74,2026-11-23,
+275,City 0275,North,175.75,2026-12-24,
+276,City 0276,South,212.76,2026-01-25,checked
+277,City 0277,East,249.77,2026-02-26,
+278,City 0278,West,286.78,2026-03-27,
+279,City 0279,Central,323.79,2026-04-28,checked
+280,City 0280,North,360.80,2026-05-01,"restocked after the spring count, see the ledger"
+281,City 0281,South,397.81,2026-06-02,
+282,City 0282,East,434.82,2026-07-03,checked
+283,City 0283,West,471.83,2026-08-04,
+284,City 0284,Central,508.84,2026-09-05,
+285,City 0285,North,545.85,2026-10-06,checked
+286,City 0286,South,582.86,2026-11-07,
+287,City 0287,East,619.87,2026-12-08,"restocked after the spring count, see the ledger"
+288,City 0288,West,656.88,2026-01-09,checked
+289,City 0289,Central,693.89,2026-02-10,
+290,City 0290,North,730.90,2026-03-11,
+291,City 0291,South,767.91,2026-04-12,checked
+292,City 0292,East,804.92,2026-05-13,
+293,City 0293,West,841.93,2026-06-14,
+294,City 0294,Central,878.94,2026-07-15,"restocked after the spring count, see the ledger"
+295,City 0295,North,915.95,2026-08-16,
+296,City 0296,South,952.96,2026-09-17,
+297,City 0297,East,989.97,2026-10-18,checked
+298,City 0298,West,26.98,2026-11-19,
+299,City 0299,Central,63.99,2026-12-20,
+300,City 0300,North,100.00,2026-01-21,checked
+301,City 0301,South,137.01,2026-02-22,"restocked after the spring count, see the ledger"
+302,City 0302,East,174.02,2026-03-23,
+303,City 0303,West,211.03,2026-04-24,checked
+304,City 0304,Central,248.04,2026-05-25,
+305,City 0305,North,285.05,2026-06-26,
+306,City 0306,South,322.06,2026-07-27,checked
+307,City 0307,East,359.07,2026-08-28,
+308,City 0308,West,396.08,2026-09-01,"restocked after the spring count, see the ledger"
+309,City 0309,Central,433.09,2026-10-02,checked
+310,City 0310,North,470.10,2026-11-03,
+311,City 0311,South,507.11,2026-12-04,
+312,City 0312,East,544.12,2026-01-05,checked
+313,City 0313,West,581.13,2026-02-06,
+314,City 0314,Central,618.14,2026-03-07,
+315,City 0315,North,655.15,2026-04-08,"restocked after the spring count, see the ledger"
+316,City 0316,South,692.16,2026-05-09,
+317,City 0317,East,729.17,2026-06-10,
+318,City 0318,West,766.18,2026-07-11,checked
+319,City 0319,Central,803.19,2026-08-12,
+320,City 0320,North,840.20,2026-09-13,
+321,City 0321,South,877.21,2026-10-14,checked
+322,City 0322,East,914.22,2026-11-15,"restocked after the spring count, see the ledger"
+323,City 0323,West,951.23,2026-12-16,
+324,City 0324,Central,988.24,2026-01-17,checked
+325,City 0325,North,25.25,2026-02-18,
+326,City 0326,South,62.26,2026-03-19,
+327,City 0327,East,99.27,2026-04-20,checked
+328,City 0328,West,136.28,2026-05-21,
+329,City 0329,Central,173.29,2026-06-22,"restocked after the spring count, see the ledger"
+330,City 0330,North,210.30,2026-07-23,checked
+331,City 0331,South,247.31,2026-08-24,
+332,City 0332,East,284.32,2026-09-25,
+333,City 0333,West,321.33,2026-10-26,checked
+334,City 0334,Central,358.34,2026-11-27,
+335,City 0335,North,395.35,2026-12-28,
+336,City 0336,South,432.36,2026-01-01,"restocked after the spring count, see the ledger"
+337,City 0337,East,469.37,2026-02-02,
+338,City 0338,West,506.38,2026-03-03,
+339,City 0339,Central,543.39,2026-04-04,checked
+340,City 0340,North,580.40,2026-05-05,
+341,City 0341,South,617.41,2026-06-06,
+342,City 0342,East,654.42,2026-07-07,checked
+343,City 0343,West,691.43,2026-08-08,"restocked after the spring count, see the ledger"
+344,City 0344,Central,728.44,2026-09-09,
+345,City 0345,North,765.45,2026-10-10,checked
+346,City 0346,South,802.46,2026-11-11,
+347,City 0347,East,839.47,2026-12-12,
+348,City 0348,West,876.48,2026-01-13,checked
+349,City 0349,Central,913.49,2026-02-14,
+350,City 0350,North,950.50,2026-03-15,"restocked after the spring count, see the ledger"
+351,City 0351,South,987.51,2026-04-16,checked
+352,City 0352,East,24.52,2026-05-17,
+353,City 0353,West,61.53,2026-06-18,
+354,City 0354,Central,98.54,2026-07-19,checked
+355,City 0355,North,135.55,2026-08-20,
+356,City 0356,South,172.56,2026-09-21,
+357,City 0357,East,209.57,2026-10-22,"restocked after the spring count, see the ledger"
+358,City 0358,West,246.58,2026-11-23,
+359,City 0359,Central,283.59,2026-12-24,
+360,City 0360,North,320.60,2026-01-25,checked
+361,City 0361,South,357.61,2026-02-26,
+362,City 0362,East,394.62,2026-03-27,
+363,City 0363,West,431.63,2026-04-28,checked
+364,City 0364,Central,468.64,2026-05-01,"restocked after the spring count, see the ledger"
+365,City 0365,North,505.65,2026-06-02,
+366,City 0366,South,542.66,2026-07-03,checked
+367,City 0367,East,579.67,2026-08-04,
+368,City 0368,West,616.68,2026-09-05,
+369,City 0369,Central,653.69,2026-10-06,checked
+370,City 0370,North,690.70,2026-11-07,
+371,City 0371,South,727.71,2026-12-08,"restocked after the spring count, see the ledger"
+372,City 0372,East,764.72,2026-01-09,checked
+373,City 0373,West,801.73,2026-02-10,
+374,City 0374,Central,838.74,2026-03-11,
+375,City 0375,North,875.75,2026-04-12,checked
+376,City 0376,South,912.76,2026-05-13,
+377,City 0377,East,949.77,2026-06-14,
+378,City 0378,West,986.78,2026-07-15,"restocked after the spring count, see the ledger"
+379,City 0379,Central,23.79,2026-08-16,
+380,City 0380,North,60.80,2026-09-17,
+381,City 0381,South,97.81,2026-10-18,checked
+382,City 0382,East,134.82,2026-11-19,
+383,City 0383,West,171.83,2026-12-20,
+384,City 0384,Central,208.84,2026-01-21,checked
+385,City 0385,North,245.85,2026-02-22,"restocked after the spring count, see the ledger"
+386,City 0386,South,282.86,2026-03-23,
+387,City 0387,East,319.87,2026-04-24,checked
+388,City 0388,West,356.88,2026-05-25,
+389,City 0389,Central,393.89,2026-06-26,
+390,City 0390,North,430.90,2026-07-27,checked
+391,City 0391,South,467.91,2026-08-28,
+392,City 0392,East,504.92,2026-09-01,"restocked after the spring count, see the ledger"
+393,City 0393,West,541.93,2026-10-02,checked
+394,City 0394,Central,578.94,2026-11-03,
+395,City 0395,North,615.95,2026-12-04,
+396,City 0396,South,652.96,2026-01-05,checked
+397,City 0397,East,689.97,2026-02-06,
+398,City 0398,West,726.98,2026-03-07,
+399,City 0399,Central,763.99,2026-04-08,"restocked after the spring count, see the ledger"
+400,City 0400,North,800.00,2026-05-09,
+401,City 0401,South,837.01,2026-06-10,
+402,City 0402,East,874.02,2026-07-11,checked
+403,City 0403,West,911.03,2026-08-12,
+404,City 0404,Central,948.04,2026-09-13,
+405,City 0405,North,985.05,2026-10-14,checked
+406,City 0406,South,22.06,2026-11-15,"restocked after the spring count, see the ledger"
+407,City 0407,East,59.07,2026-12-16,
+408,City 0408,West,96.08,2026-01-17,checked
+409,City 0409,Central,133.09,2026-02-18,
+410,City 0410,North,170.10,2026-03-19,
+411,City 0411,South,207.11,2026-04-20,checked
+412,City 0412,East,244.12,2026-05-21,
+413,City 0413,West,281.13,2026-06-22,"restocked after the spring count, see the ledger"
+414,City 0414,Central,318.14,2026-07-23,checked
+415,City 0415,North,355.15,2026-08-24,
+416,City 0416,South,392.16,2026-09-25,
+417,City 0417,East,429.17,2026-10-26,checked
+418,City 0418,West,466.18,2026-11-27,
+419,City 0419,Central,503.19,2026-12-28,
+420,City 0420,North,540.20,2026-01-01,"restocked after the spring count, see the ledger"
+421,City 0421,South,577.21,2026-02-02,
+422,City 0422,East,614.22,2026-03-03,
+423,City 0423,West,651.23,2026-04-04,checked
+424,City 0424,Central,688.24,2026-05-05,
+425,City 0425,North,725.25,2026-06-06,
+426,City 0426,South,762.26,2026-07-07,checked
+427,City 0427,East,799.27,2026-08-08,"restocked after the spring count, see the ledger"
+428,City 0428,West,836.28,2026-09-09,
+429,City 0429,Central,873.29,2026-10-10,checked
+430,City 0430,North,910.30,2026-11-11,
+431,City 0431,South,947.31,2026-12-12,
+432,City 0432,East,984.32,2026-01-13,checked
+433,City 0433,West,21.33,2026-02-14,
+434,City 0434,Central,58.34,2026-03-15,"restocked after the spring count, see the ledger"
+435,City 0435,North,95.35,2026-04-16,checked
+436,City 0436,South,132.36,2026-05-17,
+437,City 0437,East,169.37,2026-06-18,
+438,City 0438,West,206.38,2026-07-19,checked
+439,City 0439,Central,243.39,2026-08-20,
+440,City 0440,North,280.40,2026-09-21,
+441,City 0441,South,317.41,2026-10-22,"restocked after the spring count, see the ledger"
+442,City 0442,East,354.42,2026-11-23,
+443,City 0443,West,391.43,2026-12-24,
+444,City 0444,Central,428.44,2026-01-25,checked
+445,City 0445,North,465.45,2026-02-26,
+446,City 0446,South,502.46,2026-03-27,
+447,City 0447,East,539.47,2026-04-28,checked
+448,City 0448,West,576.48,2026-05-01,"restocked after the spring count, see the ledger"
+449,City 0449,Central,613.49,2026-06-02,
+450,City 0450,North,650.50,2026-07-03,checked
+451,City 0451,South,687.51,2026-08-04,
+452,City 0452,East,724.52,2026-09-05,
+453,City 0453,West,761.53,2026-10-06,checked
+454,City 0454,Central,798.54,2026-11-07,
+455,City 0455,North,835.55,2026-12-08,"restocked after the spring count, see the ledger"
+456,City 0456,South,872.56,2026-01-09,checked
+457,City 0457,East,909.57,2026-02-10,
+458,City 0458,West,946.58,2026-03-11,
+459,City 0459,Central,983.59,2026-04-12,checked
+460,City 0460,North,20.60,2026-05-13,
+461,City 0461,South,57.61,2026-06-14,
+462,City 0462,East,94.62,2026-07-15,"restocked after the spring count, see the ledger"
+463,City 0463,West,131.63,2026-08-16,
+464,City 0464,Central,168.64,2026-09-17,
+465,City 0465,North,205.65,2026-10-18,checked
+466,City 0466,South,242.66,2026-11-19,
+467,City 0467,East,279.67,2026-12-20,
+468,City 0468,West,316.68,2026-01-21,checked
+469,City 0469,Central,353.69,2026-02-22,"restocked after the spring count, see the ledger"
+470,City 0470,North,390.70,2026-03-23,
+471,City 0471,South,427.71,2026-04-24,checked
+472,City 0472,East,464.72,2026-05-25,
+473,City 0473,West,501.73,2026-06-26,
+474,City 0474,Central,538.74,2026-07-27,checked
+475,City 0475,North,575.75,2026-08-28,
+476,City 0476,South,612.76,2026-09-01,"restocked after the spring count, see the ledger"
+477,City 0477,East,649.77,2026-10-02,checked
+478,City 0478,West,686.78,2026-11-03,
+479,City 0479,Central,723.79,2026-12-04,
+480,City 0480,North,760.80,2026-01-05,checked
+481,City 0481,South,797.81,2026-02-06,
+482,City 0482,East,834.82,2026-03-07,
+483,City 0483,West,871.83,2026-04-08,"restocked after the spring count, see the ledger"
+484,City 0484,Central,908.84,2026-05-09,
+485,City 0485,North,945.85,2026-06-10,
+486,City 0486,South,982.86,2026-07-11,checked
+487,City 0487,East,19.87,2026-08-12,
+488,City 0488,West,56.88,2026-09-13,
+489,City 0489,Central,93.89,2026-10-14,checked
+490,City 0490,North,130.90,2026-11-15,"restocked after the spring count, see the ledger"
+491,City 0491,South,167.91,2026-12-16,
+492,City 0492,East,204.92,2026-01-17,checked
+493,City 0493,West,241.93,2026-02-18,
+494,City 0494,Central,278.94,2026-03-19,
+495,City 0495,North,315.95,2026-04-20,checked
+496,City 0496,South,352.96,2026-05-21,
+497,City 0497,East,389.97,2026-06-22,"restocked after the spring count, see the ledger"
+498,City 0498,West,426.98,2026-07-23,checked
+499,City 0499,Central,463.99,2026-08-24,
+500,City 0500,North,500.00,2026-09-25,
+501,City 0501,South,537.01,2026-10-26,checked
+502,City 0502,East,574.02,2026-11-27,
+503,City 0503,West,611.03,2026-12-28,
+504,City 0504,Central,648.04,2026-01-01,"restocked after the spring count, see the ledger"
+505,City 0505,North,685.05,2026-02-02,
+506,City 0506,South,722.06,2026-03-03,
+507,City 0507,East,759.07,2026-04-04,checked
+508,City 0508,West,796.08,2026-05-05,
+509,City 0509,Central,833.09,2026-06-06,
+510,City 0510,North,870.10,2026-07-07,checked
+511,City 0511,South,907.11,2026-08-08,"restocked after the spring count, see the ledger"
+512,City 0512,East,944.12,2026-09-09,
+513,City 0513,West,981.13,2026-10-10,checked
+514,City 0514,Central,18.14,2026-11-11,
+515,City 0515,North,55.15,2026-12-12,
+516,City 0516,South,92.16,2026-01-13,checked
+517,City 0517,East,129.17,2026-02-14,
+518,City 0518,West,166.18,2026-03-15,"restocked after the spring count, see the ledger"
+519,City 0519,Central,203.19,2026-04-16,checked
+520,City 0520,North,240.20,2026-05-17,
+521,City 0521,South,277.21,2026-06-18,
+522,City 0522,East,314.22,2026-07-19,checked
+523,City 0523,West,351.23,2026-08-20,
+524,City 0524,Central,388.24,2026-09-21,
+525,City 0525,North,425.25,2026-10-22,"restocked after the spring count, see the ledger"
+526,City 0526,South,462.26,2026-11-23,
+527,City 0527,East,499.27,2026-12-24,
+528,City 0528,West,536.28,2026-01-25,checked
+529,City 0529,Central,573.29,2026-02-26,
+530,City 0530,North,610.30,2026-03-27,
+531,City 0531,South,647.31,2026-04-28,checked
+532,City 0532,East,684.32,2026-05-01,"restocked after the spring count, see the ledger"
+533,City 0533,West,721.33,2026-06-02,
+534,City 0534,Central,758.34,2026-07-03,checked
+535,City 0535,North,795.35,2026-08-04,
+536,City 0536,South,832.36,2026-09-05,
+537,City 0537,East,869.37,2026-10-06,checked
+538,City 0538,West,906.38,2026-11-07,
+539,City 0539,Central,943.39,2026-12-08,"restocked after the spring count, see the ledger"
+540,City 0540,North,980.40,2026-01-09,checked
+541,City 0541,South,17.41,2026-02-10,
+542,City 0542,East,54.42,2026-03-11,
+543,City 0543,West,91.43,2026-04-12,checked
+544,City 0544,Central,128.44,2026-05-13,
+545,City 0545,North,165.45,2026-06-14,
+546,City 0546,South,202.46,2026-07-15,"restocked after the spring count, see the ledger"
+547,City 0547,East,239.47,2026-08-16,
+548,City 0548,West,276.48,2026-09-17,
+549,City 0549,Central,313.49,2026-10-18,checked
+550,City 0550,North,350.50,2026-11-19,
+551,City 0551,South,387.51,2026-12-20,
+552,City 0552,East,424.52,2026-01-21,checked
+553,City 0553,West,461.53,2026-02-22,"restocked after the spring count, see the ledger"
+554,City 0554,Central,498.54,2026-03-23,
+555,City 0555,North,535.55,2026-04-24,checked
+556,City 0556,South,572.56,2026-05-25,
+557,City 0557,East,609.57,2026-06-26,
+558,City 0558,West,646.58,2026-07-27,checked
+559,City 0559,Central,683.59,2026-08-28,
+560,City 0560,North,720.60,2026-09-01,"restocked after the spring count, see the ledger"
+561,City 0561,South,757.61,2026-10-02,checked
+562,City 0562,East,794.62,2026-11-03,
+563,City 0563,West,831.63,2026-12-04,
+564,City 0564,Central,868.64,2026-01-05,checked
+565,City 0565,North,905.65,2026-02-06,
+566,City 0566,South,942.66,2026-03-07,
+567,City 0567,East,979.67,2026-04-08,"restocked after the spring count, see the ledger"
+568,City 0568,West,16.68,2026-05-09,
+569,City 0569,Central,53.69,2026-06-10,
+570,City 0570,North,90.70,2026-07-11,checked
+571,City 0571,South,127.71,2026-08-12,
+572,City 0572,East,164.72,2026-09-13,
+573,City 0573,West,201.73,2026-10-14,checked
+574,City 0574,Central,238.74,2026-11-15,"restocked after the spring count, see the ledger"
+575,City 0575,North,275.75,2026-12-16,
+576,City 0576,South,312.76,2026-01-17,checked
+577,City 0577,East,349.77,2026-02-18,
+578,City 0578,West,386.78,2026-03-19,
+579,City 0579,Central,423.79,2026-04-20,checked
+580,City 0580,North,460.80,2026-05-21,
+581,City 0581,South,497.81,2026-06-22,"restocked after the spring count, see the ledger"
+582,City 0582,East,534.82,2026-07-23,checked
+583,City 0583,West,571.83,2026-08-24,
+584,City 0584,Central,608.84,2026-09-25,
+585,City 0585,North,645.85,2026-10-26,checked
+586,City 0586,South,682.86,2026-11-27,
+587,City 0587,East,719.87,2026-12-28,
+588,City 0588,West,756.88,2026-01-01,"restocked after the spring count, see the ledger"
+589,City 0589,Central,793.89,2026-02-02,
+590,City 0590,North,830.90,2026-03-03,
+591,City 0591,South,867.91,2026-04-04,checked
+592,City 0592,East,904.92,2026-05-05,
+593,City 0593,West,941.93,2026-06-06,
+594,City 0594,Central,978.94,2026-07-07,checked
+595,City 0595,North,15.95,2026-08-08,"restocked after the spring count, see the ledger"
+596,City 0596,South,52.96,2026-09-09,
+597,City 0597,East,89.97,2026-10-10,checked
+598,City 0598,West,126.98,2026-11-11,
+599,City 0599,Central,163.99,2026-12-12,
+600,City 0600,North,200.00,2026-01-13,checked
+601,City 0601,South,237.01,2026-02-14,
+602,City 0602,East,274.02,2026-03-15,"restocked after the spring count, see the ledger"
+603,City 0603,West,311.03,2026-04-16,checked
+604,City 0604,Central,348.04,2026-05-17,
+605,City 0605,North,385.05,2026-06-18,
+606,City 0606,South,422.06,2026-07-19,checked
+607,City 0607,East,459.07,2026-08-20,
+608,City 0608,West,496.08,2026-09-21,
+609,City 0609,Central,533.09,2026-10-22,"restocked after the spring count, see the ledger"
+610,City 0610,North,570.10,2026-11-23,
+611,City 0611,South,607.11,2026-12-24,
+612,City 0612,East,644.12,2026-01-25,checked
+613,City 0613,West,681.13,2026-02-26,
+614,City 0614,Central,718.14,2026-03-27,
+615,City 0615,North,755.15,2026-04-28,checked
+616,City 0616,South,792.16,2026-05-01,"restocked after the spring count, see the ledger"
+617,City 0617,East,829.17,2026-06-02,
+618,City 0618,West,866.18,2026-07-03,checked
+619,City 0619,Central,903.19,2026-08-04,
+620,City 0620,North,940.20,2026-09-05,
+621,City 0621,South,977.21,2026-10-06,checked
+622,City 0622,East,14.22,2026-11-07,
+623,City 0623,West,51.23,2026-12-08,"restocked after the spring count, see the ledger"
+624,City 0624,Central,88.24,2026-01-09,checked
+625,City 0625,North,125.25,2026-02-10,
+626,City 0626,South,162.26,2026-03-11,
+627,City 0627,East,199.27,2026-04-12,checked
+628,City 0628,West,236.28,2026-05-13,
+629,City 0629,Central,273.29,2026-06-14,
+630,City 0630,North,310.30,2026-07-15,"restocked after the spring count, see the ledger"
+631,City 0631,South,347.31,2026-08-16,
+632,City 0632,East,384.32,2026-09-17,
+633,City 0633,West,421.33,2026-10-18,checked
+634,City 0634,Central,458.34,2026-11-19,
+635,City 0635,North,495.35,2026-12-20,
+636,City 0636,South,532.36,2026-01-21,checked
+637,City 0637,East,569.37,2026-02-22,"restocked after the spring count, see the ledger"
+638,City 0638,West,606.38,2026-03-23,
+639,City 0639,Central,643.39,2026-04-24,checked
+640,City 0640,North,680.40,2026-05-25,
+641,City 0641,South,717.41,2026-06-26,
+642,City 0642,East,754.42,2026-07-27,checked
+643,City 0643,West,791.43,2026-08-28,
+644,City 0644,Central,828.44,2026-09-01,"restocked after the spring count, see the ledger"
+645,City 0645,North,865.45,2026-10-02,checked
+646,City 0646,South,902.46,2026-11-03,
+647,City 0647,East,939.47,2026-12-04,
+648,City 0648,West,976.48,2026-01-05,checked
+649,City 0649,Central,13.49,2026-02-06,
+650,City 0650,North,50.50,2026-03-07,
+651,City 0651,South,87.51,2026-04-08,"restocked after the spring count, see the ledger"
+652,City 0652,East,124.52,2026-05-09,
+653,City 0653,West,161.53,2026-06-10,
+654,City 0654,Central,198.54,2026-07-11,checked
+655,City 0655,North,235.55,2026-08-12,
+656,City 0656,South,272.56,2026-09-13,
+657,City 0657,East,309.57,2026-10-14,checked
+658,City 0658,West,346.58,2026-11-15,"restocked after the spring count, see the ledger"
+659,City 0659,Central,383.59,2026-12-16,
+660,City 0660,North,420.60,2026-01-17,checked
+661,City 0661,South,457.61,2026-02-18,
+662,City 0662,East,494.62,2026-03-19,
+663,City 0663,West,531.63,2026-04-20,checked
+664,City 0664,Central,568.64,2026-05-21,
+665,City 0665,North,605.65,2026-06-22,"restocked after the spring count, see the ledger"
+666,City 0666,South,642.66,2026-07-23,checked
+667,City 0667,East,679.67,2026-08-24,
+668,City 0668,West,716.68,2026-09-25,
+669,City 0669,Central,753.69,2026-10-26,checked
+670,City 0670,North,790.70,2026-11-27,
+671,City 0671,South,827.71,2026-12-28,
+672,City 0672,East,864.72,2026-01-01,"restocked after the spring count, see the ledger"
+673,City 0673,West,901.73,2026-02-02,
+674,City 0674,Central,938.74,2026-03-03,
+675,City 0675,North,975.75,2026-04-04,checked
+676,City 0676,South,12.76,2026-05-05,
+677,City 0677,East,49.77,2026-06-06,
+678,City 0678,West,86.78,2026-07-07,checked
+679,City 0679,Central,123.79,2026-08-08,"restocked after the spring count, see the ledger"
+680,City 0680,North,160.80,2026-09-09,
+681,City 0681,South,197.81,2026-10-10,checked
+682,City 0682,East,234.82,2026-11-11,
+683,City 0683,West,271.83,2026-12-12,
+684,City 0684,Central,308.84,2026-01-13,checked
+685,City 0685,North,345.85,2026-02-14,
+686,City 0686,South,382.86,2026-03-15,"restocked after the spring count, see the ledger"
+687,City 0687,East,419.87,2026-04-16,checked
+688,City 0688,West,456.88,2026-05-17,
+689,City 0689,Central,493.89,2026-06-18,
+690,City 0690,North,530.90,2026-07-19,checked
+691,City 0691,South,567.91,2026-08-20,
+692,City 0692,East,604.92,2026-09-21,
+693,City 0693,West,641.93,2026-10-22,"restocked after the spring count, see the ledger"
+694,City 0694,Central,678.94,2026-11-23,
+695,City 0695,North,715.95,2026-12-24,
+696,City 0696,South,752.96,2026-01-25,checked
+697,City 0697,East,789.97,2026-02-26,
+698,City 0698,West,826.98,2026-03-27,
+699,City 0699,Central,863.99,2026-04-28,checked
+700,City 0700,North,900.00,2026-05-01,"restocked after the spring count, see the ledger"
+701,City 0701,South,937.01,2026-06-02,
+702,City 0702,East,974.02,2026-07-03,checked
+703,City 0703,West,11.03,2026-08-04,
+704,City 0704,Central,48.04,2026-09-05,
+705,City 0705,North,85.05,2026-10-06,checked
+706,City 0706,South,122.06,2026-11-07,
+707,City 0707,East,159.07,2026-12-08,"restocked after the spring count, see the ledger"
+708,City 0708,West,196.08,2026-01-09,checked
+709,City 0709,Central,233.09,2026-02-10,
+710,City 0710,North,270.10,2026-03-11,
+711,City 0711,South,307.11,2026-04-12,checked
+712,City 0712,East,344.12,2026-05-13,
+713,City 0713,West,381.13,2026-06-14,
+714,City 0714,Central,418.14,2026-07-15,"restocked after the spring count, see the ledger"
+715,City 0715,North,455.15,2026-08-16,
+716,City 0716,South,492.16,2026-09-17,
+717,City 0717,East,529.17,2026-10-18,checked
+718,City 0718,West,566.18,2026-11-19,
+719,City 0719,Central,603.19,2026-12-20,
+720,City 0720,North,640.20,2026-01-21,checked
+721,City 0721,South,677.21,2026-02-22,"restocked after the spring count, see the ledger"
+722,City 0722,East,714.22,2026-03-23,
+723,City 0723,West,751.23,2026-04-24,checked
+724,City 0724,Central,788.24,2026-05-25,
+725,City 0725,North,825.25,2026-06-26,
+726,City 0726,South,862.26,2026-07-27,checked
+727,City 0727,East,899.27,2026-08-28,
+728,City 0728,West,936.28,2026-09-01,"restocked after the spring count, see the ledger"
+729,City 0729,Central,973.29,2026-10-02,checked
+730,City 0730,North,10.30,2026-11-03,
+731,City 0731,South,47.31,2026-12-04,
+732,City 0732,East,84.32,2026-01-05,checked
+733,City 0733,West,121.33,2026-02-06,
+734,City 0734,Central,158.34,2026-03-07,
+735,City 0735,North,195.35,2026-04-08,"restocked after the spring count, see the ledger"
+736,City 0736,South,232.36,2026-05-09,
+737,City 0737,East,269.37,2026-06-10,
+738,City 0738,West,306.38,2026-07-11,checked
+739,City 0739,Central,343.39,2026-08-12,
+740,City 0740,North,380.40,2026-09-13,
+741,City 0741,South,417.41,2026-10-14,checked
+742,City 0742,East,454.42,2026-11-15,"restocked after the spring count, see the ledger"
+743,City 0743,West,491.43,2026-12-16,
+744,City 0744,Central,528.44,2026-01-17,checked
+745,City 0745,North,565.45,2026-02-18,
+746,City 0746,South,602.46,2026-03-19,
+747,City 0747,East,639.47,2026-04-20,checked
+748,City 0748,West,676.48,2026-05-21,
+749,City 0749,Central,713.49,2026-06-22,"restocked after the spring count, see the ledger"
+750,City 0750,North,750.50,2026-07-23,checked
+751,City 0751,South,787.51,2026-08-24,
+752,City 0752,East,824.52,2026-09-25,
+753,City 0753,West,861.53,2026-10-26,checked
+754,City 0754,Central,898.54,2026-11-27,
+755,City 0755,North,935.55,2026-12-28,
+756,City 0756,South,972.56,2026-01-01,"restocked after the spring count, see the ledger"
+757,City 0757,East,9.57,2026-02-02,
+758,City 0758,West,46.58,2026-03-03,
+759,City 0759,Central,83.59,2026-04-04,checked
+760,City 0760,North,120.60,2026-05-05,
+761,City 0761,South,157.61,2026-06-06,
+762,City 0762,East,194.62,2026-07-07,checked
+763,City 0763,West,231.63,2026-08-08,"restocked after the spring count, see the ledger"
+764,City 0764,Central,268.64,2026-09-09,
+765,City 0765,North,305.65,2026-10-10,checked
+766,City 0766,South,342.66,2026-11-11,
+767,City 0767,East,379.67,2026-12-12,
+768,City 0768,West,416.68,2026-01-13,checked
+769,City 0769,Central,453.69,2026-02-14,
+770,City 0770,North,490.70,2026-03-15,"restocked after the spring count, see the ledger"
+771,City 0771,South,527.71,2026-04-16,checked
+772,City 0772,East,564.72,2026-05-17,
+773,City 0773,West,601.73,2026-06-18,
+774,City 0774,Central,638.74,2026-07-19,checked
+775,City 0775,North,675.75,2026-08-20,
+776,City 0776,South,712.76,2026-09-21,
+777,City 0777,East,749.77,2026-10-22,"restocked after the spring count, see the ledger"
+778,City 0778,West,786.78,2026-11-23,
+779,City 0779,Central,823.79,2026-12-24,
+780,City 0780,North,860.80,2026-01-25,checked
+781,City 0781,South,897.81,2026-02-26,
+782,City 0782,East,934.82,2026-03-27,
+783,City 0783,West,971.83,2026-04-28,checked
+784,City 0784,Central,8.84,2026-05-01,"restocked after the spring count, see the ledger"
+785,City 0785,North,45.85,2026-06-02,
+786,City 0786,South,82.86,2026-07-03,checked
+787,City 0787,East,119.87,2026-08-04,
+788,City 0788,West,156.88,2026-09-05,
+789,City 0789,Central,193.89,2026-10-06,checked
+790,City 0790,North,230.90,2026-11-07,
+791,City 0791,South,267.91,2026-12-08,"restocked after the spring count, see the ledger"
+792,City 0792,East,304.92,2026-01-09,checked
+793,City 0793,West,341.93,2026-02-10,
+794,City 0794,Central,378.94,2026-03-11,
+795,City 0795,North,415.95,2026-04-12,checked
+796,City 0796,South,452.96,2026-05-13,
+797,City 0797,East,489.97,2026-06-14,
+798,City 0798,West,526.98,2026-07-15,"restocked after the spring count, see the ledger"
+799,City 0799,Central,563.99,2026-08-16,
+800,City 0800,North,600.00,2026-09-17,
+801,City 0801,South,637.01,2026-10-18,checked
+802,City 0802,East,674.02,2026-11-19,
+803,City 0803,West,711.03,2026-12-20,
+804,City 0804,Central,748.04,2026-01-21,checked
+805,City 0805,North,785.05,2026-02-22,"restocked after the spring count, see the ledger"
+806,City 0806,South,822.06,2026-03-23,
+807,City 0807,East,859.07,2026-04-24,checked
+808,City 0808,West,896.08,2026-05-25,
+809,City 0809,Central,933.09,2026-06-26,
+810,City 0810,North,970.10,2026-07-27,checked
+811,City 0811,South,7.11,2026-08-28,
+812,City 0812,East,44.12,2026-09-01,"restocked after the spring count, see the ledger"
+813,City 0813,West,81.13,2026-10-02,checked
+814,City 0814,Central,118.14,2026-11-03,
+815,City 0815,North,155.15,2026-12-04,
+816,City 0816,South,192.16,2026-01-05,checked
+817,City 0817,East,229.17,2026-02-06,
+818,City 0818,West,266.18,2026-03-07,
+819,City 0819,Central,303.19,2026-04-08,"restocked after the spring count, see the ledger"
+820,City 0820,North,340.20,2026-05-09,
+821,City 0821,South,377.21,2026-06-10,
+822,City 0822,East,414.22,2026-07-11,checked
+823,City 0823,West,451.23,2026-08-12,
+824,City 0824,Central,488.24,2026-09-13,
+825,City 0825,North,525.25,2026-10-14,checked
+826,City 0826,South,562.26,2026-11-15,"restocked after the spring count, see the ledger"
+827,City 0827,East,599.27,2026-12-16,
+828,City 0828,West,636.28,2026-01-17,checked
+829,City 0829,Central,673.29,2026-02-18,
+830,City 0830,North,710.30,2026-03-19,
+831,City 0831,South,747.31,2026-04-20,checked
+832,City 0832,East,784.32,2026-05-21,
+833,City 0833,West,821.33,2026-06-22,"restocked after the spring count, see the ledger"
+834,City 0834,Central,858.34,2026-07-23,checked
+835,City 0835,North,895.35,2026-08-24,
+836,City 0836,South,932.36,2026-09-25,
+837,City 0837,East,969.37,2026-10-26,checked
+838,City 0838,West,6.38,2026-11-27,
+839,City 0839,Central,43.39,2026-12-28,
+840,City 0840,North,80.40,2026-01-01,"restocked after the spring count, see the ledger"
+841,City 0841,South,117.41,2026-02-02,
+842,City 0842,East,154.42,2026-03-03,
+843,City 0843,West,191.43,2026-04-04,checked
+844,City 0844,Central,228.44,2026-05-05,
+845,City 0845,North,265.45,2026-06-06,
+846,City 0846,South,302.46,2026-07-07,checked
+847,City 0847,East,339.47,2026-08-08,"restocked after the spring count, see the ledger"
+848,City 0848,West,376.48,2026-09-09,
+849,City 0849,Central,413.49,2026-10-10,checked
+850,City 0850,North,450.50,2026-11-11,
+851,City 0851,South,487.51,2026-12-12,
+852,City 0852,East,524.52,2026-01-13,checked
+853,City 0853,West,561.53,2026-02-14,
+854,City 0854,Central,598.54,2026-03-15,"restocked after the spring count, see the ledger"
+855,City 0855,North,635.55,2026-04-16,checked
+856,City 0856,South,672.56,2026-05-17,
+857,City 0857,East,709.57,2026-06-18,
+858,City 0858,West,746.58,2026-07-19,checked
+859,City 0859,Central,783.59,2026-08-20,
+860,City 0860,North,820.60,2026-09-21,
+861,City 0861,South,857.61,2026-10-22,"restocked after the spring count, see the ledger"
+862,City 0862,East,894.62,2026-11-23,
+863,City 0863,West,931.63,2026-12-24,
+864,City 0864,Central,968.64,2026-01-25,checked
+865,City 0865,North,5.65,2026-02-26,
+866,City 0866,South,42.66,2026-03-27,
+867,City 0867,East,79.67,2026-04-28,checked
+868,City 0868,West,116.68,2026-05-01,"restocked after the spring count, see the ledger"
+869,City 0869,Central,153.69,2026-06-02,
+870,City 0870,North,190.70,2026-07-03,checked
+871,City 0871,South,227.71,2026-08-04,
+872,City 0872,East,264.72,2026-09-05,
+873,City 0873,West,301.73,2026-10-06,checked
+874,City 0874,Central,338.74,2026-11-07,
+875,City 0875,North,375.75,2026-12-08,"restocked after the spring count, see the ledger"
+876,City 0876,South,412.76,2026-01-09,checked
+877,City 0877,East,449.77,2026-02-10,
+878,City 0878,West,486.78,2026-03-11,
+879,City 0879,Central,523.79,2026-04-12,checked
+880,City 0880,North,560.80,2026-05-13,
+881,City 0881,South,597.81,2026-06-14,
+882,City 0882,East,634.82,2026-07-15,"restocked after the spring count, see the ledger"
+883,City 0883,West,671.83,2026-08-16,
+884,City 0884,Central,708.84,2026-09-17,
+885,City 0885,North,745.85,2026-10-18,checked
+886,City 0886,South,782.86,2026-11-19,
+887,City 0887,East,819.87,2026-12-20,
+888,City 0888,West,856.88,2026-01-21,checked
+889,City 0889,Central,893.89,2026-02-22,"restocked after the spring count, see the ledger"
+890,City 0890,North,930.90,2026-03-23,
+891,City 0891,South,967.91,2026-04-24,checked
+892,City 0892,East,4.92,2026-05-25,
+893,City 0893,West,41.93,2026-06-26,
+894,City 0894,Central,78.94,2026-07-27,checked
+895,City 0895,North,115.95,2026-08-28,
+896,City 0896,South,152.96,2026-09-01,"restocked after the spring count, see the ledger"
+897,City 0897,East,189.97,2026-10-02,checked
+898,City 0898,West,226.98,2026-11-03,
+899,City 0899,Central,263.99,2026-12-04,
+900,City 0900,North,300.00,2026-01-05,checked
+901,City 0901,South,337.01,2026-02-06,
+902,City 0902,East,374.02,2026-03-07,
+903,City 0903,West,411.03,2026-04-08,"restocked after the spring count, see the ledger"
+904,City 0904,Central,448.04,2026-05-09,
+905,City 0905,North,485.05,2026-06-10,
+906,City 0906,South,522.06,2026-07-11,checked
+907,City 0907,East,559.07,2026-08-12,
+908,City 0908,West,596.08,2026-09-13,
+909,City 0909,Central,633.09,2026-10-14,checked
+910,City 0910,North,670.10,2026-11-15,"restocked after the spring count, see the ledger"
+911,City 0911,South,707.11,2026-12-16,
+912,City 0912,East,744.12,2026-01-17,checked
+913,City 0913,West,781.13,2026-02-18,
+914,City 0914,Central,818.14,2026-03-19,
+915,City 0915,North,855.15,2026-04-20,checked
+916,City 0916,South,892.16,2026-05-21,
+917,City 0917,East,929.17,2026-06-22,"restocked after the spring count, see the ledger"
+918,City 0918,West,966.18,2026-07-23,checked
+919,City 0919,Central,3.19,2026-08-24,
+920,City 0920,North,40.20,2026-09-25,
+921,City 0921,South,77.21,2026-10-26,checked
+922,City 0922,East,114.22,2026-11-27,
+923,City 0923,West,151.23,2026-12-28,
+924,City 0924,Central,188.24,2026-01-01,"restocked after the spring count, see the ledger"
+925,City 0925,North,225.25,2026-02-02,
+926,City 0926,South,262.26,2026-03-03,
+927,City 0927,East,299.27,2026-04-04,checked
+928,City 0928,West,336.28,2026-05-05,
+929,City 0929,Central,373.29,2026-06-06,
+930,City 0930,North,410.30,2026-07-07,checked
+931,City 0931,South,447.31,2026-08-08,"restocked after the spring count, see the ledger"
+932,City 0932,East,484.32,2026-09-09,
+933,City 0933,West,521.33,2026-10-10,checked
+934,City 0934,Central,558.34,2026-11-11,
+935,City 0935,North,595.35,2026-12-12,
+936,City 0936,South,632.36,2026-01-13,checked
+937,City 0937,East,669.37,2026-02-14,
+938,City 0938,West,706.38,2026-03-15,"restocked after the spring count, see the ledger"
+939,City 0939,Central,743.39,2026-04-16,checked
+940,City 0940,North,780.40,2026-05-17,
+941,City 0941,South,817.41,2026-06-18,
+942,City 0942,East,854.42,2026-07-19,checked
+943,City 0943,West,891.43,2026-08-20,
+944,City 0944,Central,928.44,2026-09-21,
+945,City 0945,North,965.45,2026-10-22,"restocked after the spring count, see the ledger"
+946,City 0946,South,2.46,2026-11-23,
+947,City 0947,East,39.47,2026-12-24,
+948,City 0948,West,76.48,2026-01-25,checked
+949,City 0949,Central,113.49,2026-02-26,
+950,City 0950,North,150.50,2026-03-27,
+951,City 0951,South,187.51,2026-04-28,checked
+952,City 0952,East,224.52,2026-05-01,"restocked after the spring count, see the ledger"
+953,City 0953,West,261.53,2026-06-02,
+954,City 0954,Central,298.54,2026-07-03,checked
+955,City 0955,North,335.55,2026-08-04,
+956,City 0956,South,372.56,2026-09-05,
+957,City 0957,East,409.57,2026-10-06,checked
+958,City 0958,West,446.58,2026-11-07,
+959,City 0959,Central,483.59,2026-12-08,"restocked after the spring count, see the ledger"
+960,City 0960,North,520.60,2026-01-09,checked
+961,City 0961,South,557.61,2026-02-10,
+962,City 0962,East,594.62,2026-03-11,
+963,City 0963,West,631.63,2026-04-12,checked
+964,City 0964,Central,668.64,2026-05-13,
+965,City 0965,North,705.65,2026-06-14,
+966,City 0966,South,742.66,2026-07-15,"restocked after the spring count, see the ledger"
+967,City 0967,East,779.67,2026-08-16,
+968,City 0968,West,816.68,2026-09-17,
+969,City 0969,Central,853.69,2026-10-18,checked
+970,City 0970,North,890.70,2026-11-19,
+971,City 0971,South,927.71,2026-12-20,
+972,City 0972,East,964.72,2026-01-21,checked
+973,City 0973,West,1.73,2026-02-22,"restocked after the spring count, see the ledger"
+974,City 0974,Central,38.74,2026-03-23,
+975,City 0975,North,75.75,2026-04-24,checked
+976,City 0976,South,112.76,2026-05-25,
+977,City 0977,East,149.77,2026-06-26,
+978,City 0978,West,186.78,2026-07-27,checked
+979,City 0979,Central,223.79,2026-08-28,
+980,City 0980,North,260.80,2026-09-01,"restocked after the spring count, see the ledger"
+981,City 0981,South,297.81,2026-10-02,checked
+982,City 0982,East,334.82,2026-11-03,
+983,City 0983,West,371.83,2026-12-04,
+984,City 0984,Central,408.84,2026-01-05,checked
+985,City 0985,North,445.85,2026-02-06,
+986,City 0986,South,482.86,2026-03-07,
+987,City 0987,East,519.87,2026-04-08,"restocked after the spring count, see the ledger"
+988,City 0988,West,556.88,2026-05-09,
+989,City 0989,Central,593.89,2026-06-10,
+990,City 0990,North,630.90,2026-07-11,checked
+991,City 0991,South,667.91,2026-08-12,
+992,City 0992,East,704.92,2026-09-13,
+993,City 0993,West,741.93,2026-10-14,checked
+994,City 0994,Central,778.94,2026-11-15,"restocked after the spring count, see the ledger"
+995,City 0995,North,815.95,2026-12-16,
+996,City 0996,South,852.96,2026-01-17,checked
+997,City 0997,East,889.97,2026-02-18,
+998,City 0998,West,926.98,2026-03-19,
+999,City 0999,Central,963.99,2026-04-20,checked
+1000,City 1000,North,0.00,2026-05-21,
+1001,City 1001,South,37.01,2026-06-22,"restocked after the spring count, see the ledger"

@@ -107,6 +107,7 @@ fn paths(root: &Path) -> Paths {
         test_opener: None,
         test_no_desktop: false,
         test_hide_tools: Vec::new(),
+        test_reads: None,
     }
 }
 

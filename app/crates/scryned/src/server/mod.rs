@@ -120,6 +120,10 @@ pub struct Shared {
     /// The settings file a started daemon watches and saves; unset for a
     /// daemon built without one.
     pub settings_file: OnceLock<reload::SettingsFile>,
+    /// For tests only: the file each `file.read` is recorded in, as a JSON
+    /// line, when a test daemon names one (`SCRYNED_TEST_READS`); unset
+    /// otherwise.
+    pub read_log: OnceLock<std::path::PathBuf>,
     /// Set once, when a stop or a finished retirement ends the daemon: why.
     exit: tokio::sync::watch::Sender<Option<&'static str>>,
     registry: Mutex<HashMap<Id, Registered>>,
@@ -268,6 +272,7 @@ impl Shared {
             ops,
             draining: AtomicBool::new(false),
             settings_file: OnceLock::new(),
+            read_log: OnceLock::new(),
             exit: tokio::sync::watch::Sender::new(None),
             registry: Mutex::new(HashMap::new()),
             connections: AtomicUsize::new(0),

@@ -1,0 +1,12 @@
+services:
+  web:
+    image: nginx:1.27
+    ports: ["8080:80"]
+    depends_on: [api]
+  api:
+    build: ./api
+    environment:
+      LOG_LEVEL: info
+      WORKERS: 4
+volumes:
+  data: {}

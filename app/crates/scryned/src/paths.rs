@@ -43,6 +43,11 @@ pub struct Paths {
     /// `pdftoppm,ffmpeg`, so a test sees a host without a tool that its own
     /// machine has.
     pub test_hide_tools: Vec<String>,
+    /// For tests only: a file where the daemon appends each `file.read`
+    /// request as a JSON line (the file's path, offset and length), from
+    /// `SCRYNED_TEST_READS`, so a test sees which files a client read and
+    /// which it only listed or previewed.
+    pub test_reads: Option<PathBuf>,
 }
 
 impl Paths {
@@ -70,6 +75,7 @@ impl Paths {
         let test_hide_tools = env("SCRYNED_TEST_HIDE_TOOLS")
             .map(|list| crate::previews::tools::hidden_names(&list.to_string_lossy()))
             .unwrap_or_default();
+        let test_reads = overridden(env, "SCRYNED_TEST_READS")?;
         Ok(Self {
             settings,
             state,
@@ -80,6 +86,7 @@ impl Paths {
             test_opener,
             test_no_desktop,
             test_hide_tools,
+            test_reads,
         })
     }
 
@@ -236,6 +243,10 @@ mod tests {
         assert_eq!(p.test_hide_tools, Vec::<String>::new(), "every tool on the host is found unless a test hides it");
         let hidden = paths(&[("HOME", "/h"), ("SCRYNED_TEST_HIDE_TOOLS", "pdftoppm, ffprobe")]).unwrap();
         assert_eq!(hidden.test_hide_tools, ["pdftoppm", "ffprobe"]);
+        assert_eq!(p.test_reads, None, "no read is recorded unless a test names a record file");
+        let reads = paths(&[("HOME", "/h"), ("SCRYNED_TEST_READS", "/r.jsonl")]).unwrap().test_reads;
+        assert_eq!(reads, Some(PathBuf::from("/r.jsonl")));
+        assert!(paths(&[("HOME", "/h"), ("SCRYNED_TEST_READS", "r.jsonl")]).is_err());
     }
 
     #[cfg(target_os = "linux")]

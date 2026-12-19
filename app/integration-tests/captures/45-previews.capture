@@ -1,0 +1,76 @@
+# Previews (spec 023 Phase 07), each from a file of notes' samples folder
+# with Documents maximized: settings.json formatted, its objects and arrays
+# with fold markers; rows.csv as a table, then at its end with the notice
+# row naming the 1,000 rows of 1,001 shown; bundle.zip's tree of entries,
+# folders first, with sizes and dates; two-pages.pdf's first page and
+# details; clip.mp4's frame and details; tone.mp3's details and tags; and
+# blob.bin, a binary of no known type, drawing the fallback. Pictures are
+# half blocks with truecolor; the 16-colour and terminal-theme checks draw
+# none and say why. Alpha's daemon makes the page, frame and details with
+# the preview tools, so the script skips on a host without them.
+themes tokyo-night catppuccin-latte terminal
+size 140 36
+env COLORTERM truecolor
+needs pdftoppm pdfinfo ffmpeg ffprobe
+click "notes"
+key Right
+wait "▸ samples"
+click "▸ samples" +2,0
+key Right
+wait "· settings.json"
+click "· settings.json" +2,0
+key Enter
+wait "settings.json ×"
+click "⊞ Layout"
+click "Maximize"
+wait "Documents ⊟"
+key Ctrl+K e p
+wait "formatted, read only"
+wait "▾ {"
+wait "ada@example.invalid"
+capture data
+key Ctrl+P Backspace
+type "rows.csv"
+wait "samples/rows.csv"
+key Enter
+wait "rows.csv ×"
+key Ctrl+K e p
+wait "City 0001"
+capture table
+key Ctrl+K s l
+type "1003"
+key Enter
+wait "Showing 1,000 of 1,001 rows · Source shows all"
+capture cut-short
+key Ctrl+P Backspace
+type "bundle.zip"
+wait "samples/bundle.zip"
+key Enter
+wait "guide.md"
+capture archive
+key Ctrl+P Backspace
+type "two-pages.pdf"
+wait "samples/two-pages.pdf"
+key Enter
+wait "2 pages · 650 B"
+gone "Rendering…"
+capture pdf
+key Ctrl+P Backspace
+type "clip.mp4"
+wait "samples/clip.mp4"
+key Enter
+wait "0:02 · 320×180 · mpeg4"
+gone "Rendering…"
+capture video
+key Ctrl+P Backspace
+type "tone.mp3"
+wait "samples/tone.mp3"
+key Enter
+wait "title: A tone"
+capture audio
+key Ctrl+P Backspace
+type "blob.bin"
+wait "samples/blob.bin"
+key Enter
+wait "A binary file of a type Preview does not show"
+capture fallback

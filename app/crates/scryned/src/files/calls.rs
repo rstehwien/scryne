@@ -157,12 +157,31 @@ pub async fn read(shared: &Arc<Shared>, context: &Context, params: FileRead) -> 
     let charge = shared.memory.admit(u64::from(params.length))?;
     let (version, bytes) = blocking(shared, move |shared| {
         let place = shared.files.place(shared, &file)?;
+        if let Some(log) = shared.read_log.get() {
+            record_read(log, &place.entry, offset, length);
+        }
         shared.files.read_range(&place, &expected, &Range { offset, length }, confine.as_ref())
     })
     .await?;
     let owner = Id::new(format!("rd{}", new_id().as_str())).expect("an Id");
     let stream = download(context, shared, &owner, &bytes, (credit, charge))?;
     Ok(to_value(&ReadResult { version, offset: params.offset, length: params.length, stream }))
+}
+
+/// Appends a `file.read` of `entry` to a test daemon's record
+/// (`SCRYNED_TEST_READS`) as a JSON line; a record it cannot write is
+/// logged, and the read goes on.
+fn record_read(log: &Path, entry: &Path, offset: u64, length: usize) {
+    use std::io::Write as _;
+    let line = serde_json::json!({"path": entry.display().to_string(), "offset": offset, "length": length});
+    let written = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log)
+        .and_then(|mut file| file.write_all(format!("{line}\n").as_bytes()));
+    if let Err(error) = written {
+        crate::log!("recording a read in {}: {error}", log.display());
+    }
 }
 
 /// `file.archive`: a page of an archive's entries in archive order, with

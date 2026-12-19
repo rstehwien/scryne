@@ -1,9 +1,10 @@
 //! The TUI sandbox as tests build it, from the same fixtures as
 //! `scripts/tui-sandbox.sh`: workspaces `alpha` (the local route; projects
 //! `atlas`, a Git repository, and `notes`, a folder) and `beta` (a pinned WSS
-//! route; project `beacon`), each a `scryned serve` with a Shell launch
-//! profile (alpha also the fixture agent's when asked), and the client
-//! profiles for both in alpha's client directory.
+//! route; project `beacon`, which also holds `fixtures/beacon`), each a
+//! `scryned serve` with a Shell launch profile (alpha also the fixture
+//! agent's when asked), and the client profiles for both in alpha's client
+//! directory.
 //! A third daemon, the host, runs `scry tui` in a terminal session.
 
 use std::path::Path;
@@ -519,12 +520,17 @@ fn project(client: &World, connection: &str, name: &str, dir: &Path) {
     scry(&["project", "add", name, "--root", &root]);
 }
 
-/// The fixture repository at `work/name`, as the sandbox makes it:
-/// committed and pushed, then an unpushed commit, a staged change, an
-/// unstaged change and an untracked file.
+/// The fixture repository at `work/name`, as the sandbox makes it, with
+/// the files of `fixtures/<name>` when there is such a folder (beacon's
+/// `release.zip`): committed and pushed, then an unpushed commit, a staged
+/// change, an unstaged change and an untracked file.
 fn repository(work: &Path, name: &str) -> std::path::PathBuf {
     let repo = work.join(name);
     copy(&fixtures().join("repo"), &repo);
+    let own = fixtures().join(name);
+    if own.is_dir() {
+        copy(&own, &repo);
+    }
     git(work, &["init", "-q", "--bare", &format!("{name}-remote.git")]);
     git(&repo, &["init", "-q"]);
     git(&repo, &["add", "-A"]);
