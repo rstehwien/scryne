@@ -348,16 +348,20 @@ fn files_tabs_and_find_file_carry_file_type_icons() {
     };
     assert_eq!(labels, ["notes/ideas.md"], "the icon is drawn, not matched");
 
-    // Outside `nerd` every file draws the generic file mark.
+    // Outside `nerd` every file draws the generic file mark: `·`, `-` in `ascii`.
     press(&mut app, KeyCode::Esc);
-    app.set_glyphs(GlyphSet::Unicode);
-    app.invoke(Cmd::FindFile, Target::none());
-    let shown = draw(&mut app);
-    assert!(shown.contains("› · src/lib.rs") && !shown.contains(rust), "{shown}");
-    press(&mut app, KeyCode::Esc);
-    app.activate_project("alpha", &id("p2"));
-    let shown = draw(&mut app);
-    assert!(shown.contains(" · main.rs × ") && shown.contains("· main.rs") && !shown.contains(rust), "{shown}");
+    for (set, pointer, mark, close) in [(GlyphSet::Unicode, "›", "·", "×"), (GlyphSet::Ascii, ">", "-", "x")] {
+        app.set_glyphs(set);
+        app.activate_project("alpha", &id("p1"));
+        app.invoke(Cmd::FindFile, Target::none());
+        let shown = draw(&mut app);
+        assert!(shown.contains(&format!("{pointer} {mark} src/lib.rs")) && !shown.contains(rust), "{shown}");
+        press(&mut app, KeyCode::Esc);
+        app.activate_project("alpha", &id("p2"));
+        let shown = draw(&mut app);
+        let (tab, row) = (format!(" {mark} main.rs {close} "), format!("{mark} main.rs"));
+        assert!(shown.contains(&tab) && shown.contains(&row) && !shown.contains(rust), "{shown}");
+    }
 }
 
 /// Opens New file here on atlas's root and enters `name`; returns the

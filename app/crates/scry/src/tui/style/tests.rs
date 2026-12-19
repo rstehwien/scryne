@@ -433,6 +433,41 @@ fn a_sessions_ansi_colours_draw_in_the_themes_terminal_palette() {
     assert_eq!((mono.session(&red).fg, mono.session(&red).bg), (Some(Color::Reset), Some(Color::Reset)));
 }
 
+/// Themes 3: `high-contrast` is VS Code's Default High Contrast, with its
+/// notice: black surfaces, white text, its orange focus colour and its
+/// terminal palette.
+#[test]
+fn high_contrast_is_vs_codes_black_white_and_terminal_palette_with_its_notice() {
+    let styles = Styles::new(built_in("high-contrast").unwrap(), true);
+    let surfaces = [Role::Surface, Role::SurfaceNavigation, Role::SurfaceRaised, Role::SurfaceStrip];
+    for role in surfaces {
+        assert_eq!(styles.of(role).bg, Some(hex("#000000")), "{}", role.name());
+    }
+    for role in [Role::Surface, Role::Text, Role::TextSoft] {
+        assert_eq!(styles.of(role).fg, Some(hex("#ffffff")), "{}", role.name());
+    }
+    for role in [Role::TextAccent, Role::BorderFocused, Role::TitleFocused] {
+        assert_eq!(styles.of(role).fg, Some(hex("#f38518")), "{}", role.name());
+    }
+    assert_eq!(styles.of(Role::TabActive).bg, Some(hex("#f38518")));
+    let palette = [
+        "#000000", "#cd0000", "#00cd00", "#cdcd00", "#0000ee", "#cd00cd", "#00cdcd", "#e5e5e5", "#7f7f7f", "#ff0000",
+        "#00ff00", "#ffff00", "#5c5cff", "#ff00ff", "#00ffff", "#ffffff",
+    ];
+    for (index, colour) in (0..16).zip(palette) {
+        let run = Run { n: 1, text: Some("r".into()), fg: Some(Ink::Index(index)), ..Run::default() };
+        assert_eq!(styles.session(&run).fg, Some(hex(colour)), "ANSI {index}");
+    }
+    let plain = styles.session(&Run { n: 1, text: Some("r".into()), ..Run::default() });
+    assert_eq!((plain.fg, plain.bg), (Some(hex("#ffffff")), Some(hex("#000000"))));
+    let file = include_str!("themes/high-contrast.toml");
+    for notice in
+        ["https://github.com/microsoft/vscode", "MIT License", "Copyright (c) 2015 - present Microsoft Corporation"]
+    {
+        assert!(file.contains(notice), "{notice}");
+    }
+}
+
 #[test]
 fn no_color_draws_every_theme_as_terminal_does_without_colour() {
     let terminal = Styles::terminal(false);

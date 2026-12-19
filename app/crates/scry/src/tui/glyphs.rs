@@ -424,4 +424,35 @@ mod tests {
         assert_eq!(Glyph::by_name("folder-open"), Some(Glyph::FolderOpen));
         assert_eq!(Glyph::by_name("workspace-container"), Some(Glyph::WorkspaceContainer));
     }
+
+    /// Icons 1 and 2: the spec's `unicode` and `ascii` forms of each chrome
+    /// icon, and the generic file mark every file carries outside `nerd`.
+    #[test]
+    fn chrome_icons_and_the_file_mark_have_the_specs_unicode_and_ascii_forms() {
+        let table = [
+            (Glyph::WorkspaceLocal, "▣", "#"),
+            (Glyph::WorkspaceRemote, "▣", "#"),
+            (Glyph::WorkspaceContainer, "▣", "#"),
+            (Glyph::Project, "◇", "*"),
+            (Glyph::Branch, "⎇", "@"),
+            (Glyph::FolderOpen, "▾", "v"),
+            (Glyph::Source, "≡", "{}"),
+            (Glyph::Preview, "◉", "o"),
+            (Glyph::Diff, "±", "+-"),
+            (Glyph::Close, "×", "x"),
+            (Glyph::Modified, "●", "+"),
+            (Glyph::Filter, "⌕", "="),
+            (Glyph::Search, "⌕", "/"),
+            (Glyph::History, "↺", "<<"),
+            (Glyph::File, "·", "-"),
+        ];
+        for (glyph, unicode, ascii) in table {
+            assert_eq!(
+                (glyph.text(GlyphSet::Unicode), glyph.text(GlyphSet::Ascii)),
+                (unicode, ascii),
+                "{}",
+                glyph.name()
+            );
+        }
+    }
 }

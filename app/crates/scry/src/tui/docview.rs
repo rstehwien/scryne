@@ -1315,7 +1315,9 @@ impl App {
         let state = x.saturating_add(if compact { 2 } else { 3 });
         let wanted = if status.is_empty() { 0 } else { super::glyphs::width(&status) + 2 };
         let used = u16::try_from(usize::from(state - body.x) + wanted).unwrap_or(u16::MAX);
-        let facts = self.document_facts(key, presentation);
+        // The facts go before the icons: a compact row has none, even
+        // where a short one would fit beside the narrower control.
+        let facts = if compact { Vec::new() } else { self.document_facts(key, presentation) };
         let group = self.panels().tab(tab).map(|found| found.group.clone()).unwrap_or_default();
         let end = self.draw_facts(&facts, (Rect { height: 1, ..body }, used), (&group, tab), buf);
         if state < end {

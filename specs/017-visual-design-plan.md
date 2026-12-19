@@ -1,7 +1,7 @@
 # Plan 017-visual-design
 
 Spec: [017-visual-design-spec.md](017-visual-design-spec.md).
-Status: Phases 01–14 and 16 complete (2026-12-10); Phase 15 deferred by the developer until the daily driver is ready. `017-visual-design-questions-03.md` folded (2026-12-19), every recommendation accepted.
+Status: Phases 01–14 and 16 complete (2026-12-10); Phase 15 deferred by the developer until the daily driver is ready. `017-visual-design-questions-03.md` folded (2026-12-19), every recommendation accepted; Phase 17 (2026-12-19) checked those decisions against code and tests and closed the gaps.
 
 ## Run rules
 
@@ -1676,4 +1676,72 @@ Goal: settings writes keep the user's `tui.toml`, and the status line fits at an
 - **Deviations.** With `[theme.roles]` alone, the added `[theme]` header and
   `name` (and an added `glyphs`) go in above the file's first line, with no
   blank line between; no existing line changes.
+- **Developer observations added to Phase 15:** none.
+
+## Phase 17 - Questions 03 decisions
+
+Runs before Phase 15, which stays deferred. Checks the requirements
+`017-visual-design-questions-03.md` folded into the spec against the code
+and its tests; questions 2, 3, 4 and 8 already hold.
+
+Goal: the presentation row drops its pieces in the spec's order, and tests pin `high-contrast` and the icons' `unicode` and `ascii` forms.
+
+### Tasks
+- [x] Values, Presentation row (question 7): once the segments drop their
+      icons, no fact shows (a one-letter language chip could show beside a
+      compact switch); a test narrows a row and checks `line:column`, then
+      the encoding and line ending, then the language chip, then the icons
+      go, with two cells before the state.
+- [x] Themes 3 (question 1): a test pins `high-contrast`'s black surfaces,
+      white text, `#f38518` focus colour, VS Code's terminal palette and the
+      kept MIT notice.
+- [x] Icons 1 (question 5): a test pins the spec's `unicode` and `ascii`
+      table for every chrome icon.
+- [x] Icons 2 (question 6): the generic mark `·`, `-` is pinned, and the
+      Find file and tab test also runs in `ascii`.
+
+### Acceptance criteria
+- The new tests pass; the presentation-row test fails before the fix.
+
+### Out of scope
+- Anything the questions did not settle; 019's Tabs 1, whose own test
+  already checks the caps as question 8 reads.
+
+### Risks / blockers
+- None.
+
+### Notes
+- `docview.rs` `draw_document` decides `compact` before `draw_facts` fits
+  the facts after the state.
+
+### Evidence
+
+- **Audit.** Question 2: `style/themes.rs` `Theme::read` (no `extends`
+  starts from `terminal`), `style::tests::a_user_theme_extends_a_theme_or_takes_terminals_syntax_and_session_colours`.
+  Question 3: `docview.rs` `pictures_off`,
+  `docview::tests::without_truecolor_half_blocks_give_way_to_text_as_with_graphics_off`.
+  Question 4: `style/themes.rs` `setting_name`, `config.rs` `save_theme`,
+  `config::tests::{a_theme_table_names_the_theme_beside_its_role_overrides,
+  saving_the_theme_keeps_other_keys_and_the_theme_table}`. Question 8:
+  `tabstrip.rs` `Strips::fit`, `scroll`, `reveal`;
+  `tabstrip::tests::an_overflowing_strip_scrolls_to_a_new_selection_and_the_caps_scroll_it`,
+  `app::tests::tabs_that_do_not_fit_scroll_between_caps_and_a_new_active_tab_scrolls_into_view`,
+  `tests/arrangement.rs` `tabs_that_overflow_scroll_by_their_caps_and_go_to_tab_switches_across_groups`.
+- **Modules changed.** `docview.rs` `draw_document`: a compact row (no
+  icons) draws no facts. At exactly one width a one-letter language chip
+  (`C`) showed beside the compact switch.
+- **Tests added:** `docview::tests::a_narrow_presentation_row_drops_the_facts_and_then_the_icons`
+  (red before the fix: `(false, 1)` in the sequence),
+  `style::tests::high_contrast_is_vs_codes_black_white_and_terminal_palette_with_its_notice`,
+  `glyphs::tests::chrome_icons_and_the_file_mark_have_the_specs_unicode_and_ascii_forms`.
+  Extended: `browse::tests::files_tabs_and_find_file_carry_file_type_icons`
+  runs Find file and the tab in `unicode` and `ascii`.
+- **Test count:** 1298 before, 1301 after, 0 failed, 0 ignored. No
+  capture or doc changed (`docs/tui-design.md` already gives the order).
+- **Checks** (Linux): `cargo fmt --check` pass; clippy (pedantic, `-D
+  warnings`) pass; `cargo test --workspace` pass; wasm32 builds of
+  `scryne-protocol` and `scryne-client` pass; Windows clippy and build
+  (`x86_64-pc-windows-gnu`) pass; `cargo audit` pass (8 allowed
+  warnings); `cargo deny check licenses` pass.
+- **Deviations.** None.
 - **Developer observations added to Phase 15:** none.

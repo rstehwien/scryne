@@ -536,6 +536,46 @@ fn the_presentation_row_shows_segments_with_icons_the_language_line_endings_and_
     assert!(header.contains(" Markdown ") && !header.contains("UTF-8"), "{header}");
 }
 
+/// Values, Presentation row: a group too narrow for the row drops the
+/// `line:column`, then the encoding and line ending, then the language
+/// chip, and only then the segments' icons, with two cells before the
+/// state.
+#[test]
+fn a_narrow_presentation_row_drops_the_facts_and_then_the_icons() {
+    let mut app = app();
+    opened(&mut app, "/s/atlas/src/main.c", "int main() {}\r\n");
+    let key = ("alpha".to_string(), "/s/atlas/src/main.c".to_string());
+    let tab = tab_of(&app, "/s/atlas/src/main.c").unwrap();
+    let row = |app: &mut App, width: u16| {
+        let body = ratatui::layout::Rect::new(0, 0, width, 4);
+        let mut buf = ratatui::buffer::Buffer::empty(body);
+        app.draw_document(&key, tab, body, &mut buf);
+        text(&buf)[0].clone()
+    };
+    // (icons, facts shown) at each width, widest first.
+    let mut seen: Vec<(bool, usize)> = Vec::new();
+    for width in (20..=120).rev() {
+        let shown = row(&mut app, width);
+        let line = shown.trim_end();
+        let facts = [" C   UTF-8 · CRLF   1:1", " C   UTF-8 · CRLF", " C"]
+            .iter()
+            .position(|end| line.ends_with(end))
+            .map_or(0, |at| 3 - at);
+        let state = (shown.contains("≡ Source"), facts);
+        if seen.last() != Some(&state) {
+            seen.push(state);
+        }
+    }
+    assert_eq!(seen, [(true, 3), (true, 2), (true, 1), (true, 0), (false, 0)]);
+    // The state just fits with the icons; a cell less and they go, with two cells before it.
+    let state = "Following file";
+    let fits = 1 + 31 + 3 + u16::try_from(state.len()).unwrap();
+    let shown = row(&mut app, fits);
+    assert!(shown.contains(&format!(" ± Diff    {state}")), "{shown}");
+    let shown = row(&mut app, fits - 1);
+    assert!(shown.contains(&format!("│ Diff   {state}")) && !shown.contains(" C "), "{shown}");
+}
+
 #[test]
 fn a_modified_tab_shows_its_mark_until_its_close_button_is_hovered() {
     use crossterm::event::{KeyCode, MouseButton, MouseEventKind};
