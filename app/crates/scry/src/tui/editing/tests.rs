@@ -1495,11 +1495,19 @@ fn save_as_saves_a_file_into_another_projects_new_folder_and_the_tab_becomes_tha
     assert_eq!(tab.home.as_ref().map(|home| home.project.as_str()), Some("p2"), "in notes now");
     let active = Some(("alpha".to_string(), Id::new("p2").unwrap()));
     assert_eq!(app.nav().active, active, "notes is active, so Focus mode shows the tab");
-    let doc = &app.docs()[&moved];
-    assert_eq!((doc.state, doc.text().unwrap().as_ref()), (State::Following, format!("Mine. {TEXT}").as_str()));
-    assert!(doc.buffer.as_ref().unwrap().can_undo(), "its undo history kept");
+    let new_doc = &app.docs()[&moved];
+    assert_eq!((new_doc.state, new_doc.text().unwrap().as_ref()), (State::Following, format!("Mine. {TEXT}").as_str()));
+    assert!(new_doc.buffer.as_ref().unwrap().can_undo(), "its undo history kept");
     let effects = settle(&mut app);
     assert!(effects.contains(&Effect::Link(0, Command::Files(FileCommand::Unwatch(location)))), "{effects:?}");
+
+    // The original, untouched, opens again in Following file with its own
+    // text and no draft, beside the new file's tab.
+    opened(&mut app, PATH, TEXT);
+    assert_eq!((doc(&app).state, text_of(&app)), (State::Following, TEXT.to_string()));
+    assert!(!doc(&app).buffer.as_ref().is_some_and(|buffer| buffer.can_undo()), "no draft's undo history");
+    assert!(tab_of(&app, PATH).is_some() && tab_of(&app, PATH) != tab_of(&app, notes));
+    assert_eq!(app.docs()[&moved].text().unwrap().as_ref(), format!("Mine. {TEXT}").as_str());
 
     // A failure leaves everything as it was.
     app.invoke(Cmd::SaveAs, target(&app, notes));

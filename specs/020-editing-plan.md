@@ -1,7 +1,7 @@
 # Plan 020-editing
 
 Spec: [020-editing-spec.md](020-editing-spec.md).
-Status: Phases 01–12 complete (2026-12-11); Phase 13 deferred by the developer until the daily driver is ready. `020-editing-questions-04.md` folded (2026-12-19), every recommendation accepted.
+Status: Phases 01–12 complete (2026-12-11); Phase 13 deferred by the developer until the daily driver is ready. `020-editing-questions-04.md` folded (2026-12-19), every recommendation accepted. Phase 14 (2026-12-19) checked its decisions against code and tests and added the one missing check.
 Open drafts: [020-editing-questions-04.md](020-editing-questions-04.md).
 
 Findings from earlier specs taken in: Phase 09 (each marked "Finding"); Phase 12 also fixes 018's Reveal in Files listing (see its Evidence).
@@ -1526,3 +1526,66 @@ Goal: the developer records the observations no test can make.
 
 ### Notes
 - Review captures: `SCRYNE_CAPTURES` per `captures/README.md`.
+
+## Phase 14 - Questions 04 decisions
+
+Runs after Phase 12; Phase 13 stays deferred.
+
+Goal: every decision of questions 04 is in the code and checked by a test.
+
+### Tasks
+- [x] New file and scratches 6 (question 2): a test that, after Save as of
+      an edited file is confirmed, opening the original again reads it in
+      Following file with the file's own text, no draft, beside the new
+      file's tab.
+
+### Acceptance criteria
+- The check runs in `editing::tests`' Save as test: the reopened original
+  is in Following file with the file's text, no undo history and a tab of
+  its own, and the new file keeps the edited text.
+
+### Out of scope
+- Clipboard 3–4 and Acceptance 3 (question 1), and Find in files 2 and 4
+  (question 3): code and tests already match.
+
+### Risks / blockers
+- None.
+
+### Notes
+- `tui/saveas.rs` `become_file` removes the original's document, so the
+  next open reads the file afresh.
+
+### Evidence
+- **Audit.** Question 1 (Clipboard 3, 4; Acceptance 3): `tui/host.rs`
+  `over_ssh`, `Host::detect`, `route`, `Host::perform` (clipboard, else
+  OSC 52, else the dialog; Paste's `paste_hint`); Copy path and Export
+  draft send the same `Action::Copy` (`actions.rs:714`, `editing.rs:1073`,
+  `recovery.rs:852`); `integration-tests/src/sandbox.rs:301` sets
+  `SSH_CONNECTION` and empties `DISPLAY` and `WAYLAND_DISPLAY`. Tests
+  `host::tests::{copies_go_to_scrys_own_clipboard_and_through_the_terminal_without_one,
+  ssh_variables_mean_no_clipboard_of_its_own,
+  a_host_without_a_clipboard_copies_through_the_terminal_and_paste_says_to_use_its_paste,
+  the_real_clipboard_takes_a_copy_and_gives_it_back_to_paste}`,
+  `tests/editing.rs`
+  `source_copy_goes_through_the_terminal_paste_says_to_use_its_paste_and_the_menu_starts_with_them`.
+  Question 2 (New file and scratches 6): `tui/saveas.rs` `saved_as`,
+  `become_file`; tests
+  `editing::tests::save_as_saves_a_file_into_another_projects_new_folder_and_the_tab_becomes_that_file`,
+  `recovery::tests::save_as_releases_an_edited_originals_record_and_a_scratchs_record_becomes_the_files`;
+  gap: nothing opened the original again. Question 3 (Find in files 2,
+  4): `tui/infiles.rs` (`Resource::Results` per project, `last` query);
+  test `app::tests::find_in_files_fills_its_projects_tab_in_batches_opens_hits_and_refines_from_it`.
+  Nothing superseded by 021 or 022.
+- **Modules changed.** `tui/editing/tests.rs` only (a local `doc` renamed
+  `new_doc` so the `doc` helper can be called).
+- **Tests added.** None new; the Save as test above now reopens the
+  original. A mutation leaving a draft at the original's key failed the
+  test, at its existing check that the original's document is gone.
+- **Test count.** 1303 before, 1303 after, all pass. No expected text
+  changed.
+- **Checks.** All nine pass: fmt, clippy, test, both wasm builds, Windows
+  clippy and build, `cargo audit` (8 allowed warnings), `cargo deny check
+  licenses`.
+- **Docs.** None stale; behaviour is unchanged.
+- **Deviations.** None.
+- **Developer observations.** None added.
