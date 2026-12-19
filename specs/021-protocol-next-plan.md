@@ -2,7 +2,6 @@
 
 Spec: [021-protocol-next-spec.md](021-protocol-next-spec.md).
 Status: Phases 01–15 complete (2026-12-11); Phase 16 deferred by the developer until the daily driver is ready. `021-protocol-next-questions-04.md` folded (2026-12-19), every recommendation accepted. Phase 17 (2026-12-19) checked its decisions against code and tests and added the missing checks.
-Open drafts: [021-protocol-next-questions-04.md](021-protocol-next-questions-04.md).
 
 Findings from earlier specs taken in: Phases 09, 11 and 12 (each marked "Finding").
 Not this spec (to 022 or later): Review changes setting the Changed filter, the glyph override notice overwritten, ratatui's `unstable-rendered-line-info`, two agents' tabs named alike, and the palette's target line at 100 columns.
@@ -41,8 +40,7 @@ each phase's end; Phase 16 is the developer's.
 - Change an existing test's expected text only where the behaviour, row,
   menu or status line itself changed; Evidence lists each. Settings
   fixtures rewritten as TOML are a format change.
-- Questions 04's recommendations are drafts. Build them, name them in
-  Evidence, and do not fold them into the spec.
+- Questions 04's recommendations are accepted and folded into the spec.
 - Each phase ends with an Evidence block: modules changed, tests added,
   test count, check results, deviations, drafts used, and developer
   observations added to Phase 16.
