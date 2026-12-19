@@ -2,7 +2,6 @@
 
 Spec: [018-navigator-spec.md](018-navigator-spec.md).
 Status: Phases 01–11 and 13 complete (2026-12-10); Phase 12 deferred by the developer until the daily driver is ready. `018-navigator-questions-03.md` folded (2026-12-19), every recommendation accepted. Phase 14 (2026-12-19) checked its decisions against code and tests and added the one missing test.
-Open drafts: [018-navigator-questions-03.md](018-navigator-questions-03.md).
 
 Findings from 016 and 017 taken in: Phases 01, 02 and 06 (each marked "Finding").
 Not this spec (to 019–022): a tab's context menu Rename, Ctrl+K pending after an unknown key, New folder's stale "Making folder …", the restored-draft notice after a save, and a moved document's tab staying with its old project.

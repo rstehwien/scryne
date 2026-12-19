@@ -2,7 +2,6 @@
 
 Spec: [019-arrangement-spec.md](019-arrangement-spec.md).
 Status: Phases 01–10 complete (2026-12-11); Phase 11 deferred by the developer until the daily driver is ready. `019-arrangement-questions-03.md` folded (2026-12-19), every recommendation accepted. Phase 12 (2026-12-19) checked those decisions, and Tabs 1 as it now agrees with 017, against code and tests and closed the one gap.
-Open drafts: [019-arrangement-questions-03.md](019-arrangement-questions-03.md).
 
 Findings from 016, 017 and 018 taken in: Phases 01, 03, 04 and 06 (each marked "Finding").
 Not this spec (to 020–022): New folder's stale "Making folder …", the restored-draft notice after a save, SSH BatchMode for the bridge, late messages after Remove, Review changes setting the Changed filter, the glyph override notice overwritten, Attention's `done` for a read exit, and ratatui's `unstable-rendered-line-info`.

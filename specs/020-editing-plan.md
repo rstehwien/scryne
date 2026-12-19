@@ -2,7 +2,6 @@
 
 Spec: [020-editing-spec.md](020-editing-spec.md).
 Status: Phases 01–12 complete (2026-12-11); Phase 13 deferred by the developer until the daily driver is ready. `020-editing-questions-04.md` folded (2026-12-19), every recommendation accepted. Phase 14 (2026-12-19) checked its decisions against code and tests and added the one missing check.
-Open drafts: [020-editing-questions-04.md](020-editing-questions-04.md).
 
 Findings from earlier specs taken in: Phase 09 (each marked "Finding"); Phase 12 also fixes 018's Reveal in Files listing (see its Evidence).
 Not this spec (to 021–022): SSH BatchMode for the bridge, late messages after Remove, Review changes setting the Changed filter, the glyph override notice overwritten, Attention's `done` for a read exit, ratatui's `unstable-rendered-line-info`, atlas's `? 2` count, two agents' tabs named alike, a lost shell's `❯ sh` row, Attention's `? input` for a lost session, and the palette's target line at 100 columns.
@@ -31,8 +30,7 @@ each phase's end; Phase 13 is the developer's.
   `tests/captures.rs`.
 - Changing an existing test's expected text is allowed only where the row,
   menu or status line itself changed; Evidence lists each such test.
-- Questions 04's recommendations are drafts: build them, name them in
-  Evidence, and do not fold them into the spec.
+- Questions 04's recommendations are accepted and folded into the spec.
 - Each phase ends with an Evidence block: modules changed, tests added,
   test count, check results, deviations, drafts used, developer
   observations added to Phase 13.
