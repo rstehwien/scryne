@@ -641,6 +641,29 @@ fn focus_mode_shows_each_projects_tabs_and_keeps_global_panels() {
     assert!(title.contains(" fixture agent ") && title.contains(" notes agent "), "Focus mode off shows both: {title}");
 }
 
+/// Spec Structure 7: in Focus mode, ← on the active project selects its
+/// workspace band and never collapses the project; with Focus mode off,
+/// ← collapses it.
+#[test]
+fn left_on_the_active_project_in_focus_mode_selects_its_band() {
+    let mut app = app();
+    assert!(app.nav.focus_mode, "Focus mode starts enabled");
+    app.activate_project("alpha", &id("p1"));
+    app.focus_group("projects");
+    app.select_row(Key::Project("alpha".into(), id("p1")));
+    press(&mut app, KeyCode::Left);
+    assert_eq!(app.nav.selected, Some(Key::Workspace("alpha".into())));
+    assert!(app.nav.is_expanded("alpha", &id("p1")), "the project stays expanded");
+    assert!(shown(&mut app).contains("▾ ◇ atlas"));
+
+    keys(&mut app, "ctrl+k,p,f");
+    assert!(!app.nav.focus_mode);
+    app.select_row(Key::Project("alpha".into(), id("p1")));
+    press(&mut app, KeyCode::Left);
+    assert_eq!(app.nav.selected, Some(Key::Project("alpha".into(), id("p1"))), "the selection stays");
+    assert!(!app.nav.is_expanded("alpha", &id("p1")), "outside Focus mode the project collapses");
+}
+
 #[test]
 fn compact_collapse_hides_navigation_keeps_attention_reachable_and_restores() {
     let mut app = app();

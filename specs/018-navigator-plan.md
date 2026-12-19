@@ -1,7 +1,7 @@
 # Plan 018-navigator
 
 Spec: [018-navigator-spec.md](018-navigator-spec.md).
-Status: Phases 01–11 and 13 complete (2026-12-10); Phase 12 deferred by the developer until the daily driver is ready. `018-navigator-questions-03.md` folded (2026-12-19), every recommendation accepted.
+Status: Phases 01–11 and 13 complete (2026-12-10); Phase 12 deferred by the developer until the daily driver is ready. `018-navigator-questions-03.md` folded (2026-12-19), every recommendation accepted. Phase 14 (2026-12-19) checked its decisions against code and tests and added the one missing test.
 Open drafts: [018-navigator-questions-03.md](018-navigator-questions-03.md).
 
 Findings from 016 and 017 taken in: Phases 01, 02 and 06 (each marked "Finding").
@@ -1315,4 +1315,64 @@ Goal: the navigator and its dialogs behave as the walkthrough describes.
   left for a later spec. The Attention panel words a read exit `done`,
   as before.
 - **Drafts used.** None.
+- **Developer observations.** None added.
+
+## Phase 14 - Questions 03 decisions
+
+Runs after Phase 13; Phase 12 stays deferred.
+
+Goal: every decision of questions 03 is in the code and checked by a test.
+
+### Tasks
+- [x] Structure 7: a test that ← on the active project in Focus mode
+      selects its workspace band and leaves the project expanded.
+
+### Acceptance criteria
+- The test drives ← through the app's key handling and fails when the
+  Focus mode guard in `Navigator::collapse` is removed.
+
+### Out of scope
+- Files tree 3–4 (`ignored`, `total`) and Empty states 3: code and tests
+  already match.
+- Management 4's completion and `~` on this machine, and Management 9's
+  unavailable Edit workspace settings…: superseded by 021 Folder
+  completion 1–3 and Settings file 6.
+
+### Risks / blockers
+- None.
+
+### Notes
+- The behaviour exists (`tui/navigator.rs` `collapse`); only its test is
+  missing.
+
+### Evidence
+- **Audit.** Files tree 3 (`ignored`): `scryned/src/files/calls.rs`
+  `list`, drawn in `tui/navigator.rs`; tests `scryned/tests/git.rs`
+  `file_list_says_which_entries_are_ignored_and_how_many_a_folder_holds`,
+  `status_letters_change_marks_and_hidden_and_ignored_entries_draw_in_their_roles`.
+  Files tree 4 (`total`): `server/dispatch.rs` sends it on every page,
+  the first included; tests the same daemon test and
+  `a_folder_past_2000_entries_says_how_many_more_find_file_reaches`.
+  Management 4: `root.add` expands `~` (`workspace.rs` `native_path`),
+  tested end to end by `tests/navigator.rs`
+  `new_project_with_a_home_path_then_add_remove_and_rename_its_folders`;
+  completion and `~` on this machine are superseded by 021 Folder
+  completion 1–3, which completes anywhere on every host through
+  `host.listFolders` (roots show by their path, not with `~`). Empty
+  states 3 and the required first folder: `tui/navigator.rs` project
+  entries, `tui/projects.rs` `folder_path`; tests
+  `a_project_without_sessions_offers_an_agent_and_a_shell_in_its_first_folder`,
+  `a_folder_is_absolute_or_starts_at_the_home`. Management 9 and
+  Structure 3: superseded by 021 Settings file 6–7 (available; New
+  agent's last row runs it and names the file and `agent = true`).
+  Structure 7: code matched; no test.
+- **Modules changed.** `tui/app/tests.rs` only.
+- **Tests added.** `tui::app::tests::left_on_the_active_project_in_focus_mode_selects_its_band`;
+  it failed with the Focus mode guard in `Navigator::collapse` removed.
+- **Test count.** 1301 before, 1302 after. No expected text changed.
+- **Checks.** All nine pass: fmt, clippy, test (1302 passed), both wasm
+  builds, Windows clippy and build, `cargo audit` (8 allowed warnings),
+  `cargo deny check licenses`.
+- **Docs.** None stale; no doc describes ← in Focus mode.
+- **Deviations.** None.
 - **Developer observations.** None added.
