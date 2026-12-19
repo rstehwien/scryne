@@ -127,16 +127,23 @@ pub enum Format {
 
 impl Format {
     /// Whether Preview draws the format itself: otherwise Preview shows
-    /// Source for a text file and the fallback for a binary one. Tables,
-    /// archives, PDFs and media are recognised and drawn as Text until
-    /// their own previews (023 Phases 05–06).
+    /// Source for a text file and the fallback for a binary one. Archives,
+    /// PDFs and media are recognised and drawn as Text until their own
+    /// previews (023 Phase 06).
     pub fn previews(self) -> bool {
-        matches!(self, Self::Markdown | Self::Image { .. } | Self::Data)
+        matches!(self, Self::Markdown | Self::Image { .. } | Self::Data | Self::Table)
+    }
+
+    /// Whether Preview lays the file's text out read only: a data file
+    /// formatted, or a CSV or TSV table (spec 023, Data files 4). Its
+    /// Preview has a caret, Copy, Find and Go to line, and no edits.
+    pub fn formatted(self) -> bool {
+        matches!(self, Self::Data | Self::Table)
     }
 
     /// Whether a file opens in Preview when no presentation was chosen:
-    /// Markdown and images. A data file is edited as text, so it opens in
-    /// Source, with its formatted Preview a switch away.
+    /// Markdown and images. A data file or table is edited as text, so it
+    /// opens in Source, with its formatted Preview a switch away.
     pub fn opens_in_preview(self) -> bool {
         matches!(self, Self::Markdown | Self::Image { .. })
     }
@@ -892,8 +899,10 @@ impl Document {
             match piece {
                 Piece::Line(line) => {
                     rows.push(Row::Line(index));
-                    // A block wider than the layout has its bar under its last line.
-                    if let Some(block) = line.block.filter(|block| wide.contains_key(block))
+                    // A block wider than the layout has its bar under its
+                    // last line, unless it is pinned to the view's bottom row.
+                    if let Some(block) =
+                        line.block.filter(|block| wide.contains_key(block) && rendered.pinned != Some(*block))
                         && rendered.pieces.get(index + 1).and_then(Piece::block) != Some(block)
                     {
                         rows.push(Row::Bar { piece: index, block });
@@ -1055,10 +1064,16 @@ mod tests {
         for (path, format) in cases {
             assert_eq!(format_of(path), format, "{path}");
         }
-        // Until their own previews, only Markdown, images and data files
-        // draw in Preview; data files open in Source.
+        // Until their own previews, only Markdown, images, data files and
+        // tables draw in Preview; data files and tables open in Source.
         let drawn: Vec<&str> = cases.iter().filter(|(_, format)| format.previews()).map(|(path, _)| *path).collect();
-        assert_eq!(drawn, ["README.md", "a/b.PNG", "logo.svg", "config.json", "ci.yml", "Cargo.toml"]);
+        assert_eq!(
+            drawn,
+            ["README.md", "a/b.PNG", "logo.svg", "config.json", "ci.yml", "Cargo.toml", "rows.csv", "rows.TSV"]
+        );
+        let formatted: Vec<&str> =
+            cases.iter().filter(|(_, format)| format.formatted()).map(|(path, _)| *path).collect();
+        assert_eq!(formatted, ["config.json", "ci.yml", "Cargo.toml", "rows.csv", "rows.TSV"]);
         let opened: Vec<&str> =
             cases.iter().filter(|(_, format)| format.opens_in_preview()).map(|(path, _)| *path).collect();
         assert_eq!(opened, ["README.md", "a/b.PNG", "logo.svg"]);

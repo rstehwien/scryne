@@ -126,6 +126,10 @@ pub struct Rendered {
     /// A data file's fold markers, by piece: the path each line's marker
     /// folds and unfolds (spec 023, Data files 1). Markdown has none.
     pub folds: BTreeMap<usize, String>,
+    /// The block whose sideways bar is on the view's bottom row, as
+    /// Source's is, rather than under its last line: a CSV or TSV table
+    /// (spec 023, Data files 2). Markdown has none.
+    pub pinned: Option<usize>,
 }
 
 impl Rendered {

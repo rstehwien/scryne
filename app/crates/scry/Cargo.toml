@@ -14,6 +14,9 @@ clap.workspace = true
 # `scry tui`'s terminal input: keys, mouse, resize and bracketed paste; OSC
 # 52 copies when the clipboard is not this machine's.
 crossterm.workspace = true
+# `scry tui`'s CSV and TSV Preview: records with their byte positions,
+# quoted fields and ragged rows. Pure Rust, Unlicense or MIT.
+csv = "1"
 # `scry tui`'s palette and pickers: fuzzy matching of commands, files and
 # panels.
 frizbee = "0.13"

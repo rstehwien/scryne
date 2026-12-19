@@ -42,6 +42,7 @@ use super::places;
 use super::render::{Done, For, Job, Work};
 use super::scrollbar::{self, Bar, Extent};
 use super::style::{self, Styles};
+use super::table;
 
 /// The largest document read whole.
 pub const TEXT_LIMIT: u64 = 16 * 1024 * 1024;
@@ -781,6 +782,22 @@ impl App {
                     }));
                 }
             }
+            (Presentation::Preview, Format::Table) => {
+                if let Some(delimiter) = table::Delimiter::of(&key.1)
+                    && !binary
+                    && text.len() <= data::FORMAT_LIMIT
+                {
+                    let stamp = format!("{generation} {width} {ascii} {}", styles.stamp());
+                    let made = doc.preview.as_ref().map(|made| made.stamp.clone());
+                    jobs.extend(doc.job(key, For::Preview, &stamp, made.as_deref(), || Work::Table {
+                        text,
+                        delimiter,
+                        ascii,
+                        width,
+                        styles: styles.clone(),
+                    }));
+                }
+            }
             (Presentation::Preview, Format::Image { svg }) => {
                 let visual = "document".to_string();
                 if let Some(off) = off {
@@ -1319,7 +1336,7 @@ impl App {
                 parts.push("Preview renders Markdown, images and data files; this is Source".into());
             }
             // Spec 023, Data files 4.
-            (Presentation::Preview, Format::Data) if !binary => {
+            (Presentation::Preview, Format::Data | Format::Table) if !binary => {
                 parts.push("formatted, read only · Source edits the file".into());
             }
             _ => {}
@@ -1426,12 +1443,13 @@ impl App {
                 }
                 scrolled
             }
-            (Presentation::Preview, Format::Markdown | Format::Data) => {
+            (Presentation::Preview, Format::Markdown | Format::Data | Format::Table) => {
                 let scrolled = draw_preview(doc, area, buf, (&styles, &matches), focused);
                 if let Some(rendered) = doc.rendered() {
                     let rows = doc.rows(rendered);
                     let top = doc.scroll(Presentation::Preview);
-                    hits = (0..area.height)
+                    // The rows above a pinned bar sideways, when there is one.
+                    hits = (0..rows_area(rendered, area).height)
                         .map(|y| {
                             let row = top + usize::from(y);
                             let source = Some((area.x, left_of(doc, rendered, &rows, row)));
@@ -1558,7 +1576,7 @@ fn fallback_of(doc: &Document, path: &str, presentation: Presentation) -> Option
         return None;
     }
     let format = document::format_of(path);
-    let data = presentation == Presentation::Preview && format == Format::Data;
+    let data = presentation == Presentation::Preview && format.formatted();
     let Some(text) = doc.text() else {
         let reason = doc.problem.as_ref().and(doc.unshown.clone());
         return match reason {
@@ -1969,6 +1987,14 @@ fn draw_diff(
     (bars, Some((rows, top)))
 }
 
+/// The rows Preview draws its lines on: all of `area`, less the bottom row
+/// when a pinned block, a table, is wider than the view and has its bar
+/// sideways there.
+fn rows_area(rendered: &super::markdown::Rendered, area: Rect) -> Rect {
+    let pinned = rendered.pinned.is_some_and(|block| rendered.wide().contains_key(&block));
+    if pinned && area.height > 1 { Rect { height: area.height - 1, ..area } } else { area }
+}
+
 /// The cells a Preview line is scrolled sideways by: its block's, when
 /// that block is wider than the view.
 fn left_of(doc: &Document, rendered: &super::markdown::Rendered, rows: &[Row], row: usize) -> usize {
@@ -1999,8 +2025,12 @@ fn draw_preview(
         }
     };
     // Code blocks and tables wider than the view scroll sideways, each on
-    // its own, kept within its widest line.
+    // its own, kept within its widest line. A pinned block's bar is on the
+    // bottom row, as Source's is, and the lines are drawn above it.
     let wide = doc.rendered().map(super::markdown::Rendered::wide).unwrap_or_default();
+    let full = area;
+    let area = doc.rendered().map_or(area, |rendered| rows_area(rendered, area));
+    let pinned = doc.rendered().and_then(|rendered| rendered.pinned).filter(|_| area.height < full.height);
     let cursor = text::preview(doc).map(|buffer| buffer.position(buffer.cursor()));
     let cursor_row = cursor.and_then(|(line, _)| text::row_of(&rows, line));
     if doc.reveal {
@@ -2036,6 +2066,13 @@ fn draw_preview(
     let lefts = doc.block_hscroll.clone();
     let top = clamp(doc, Presentation::Preview, rows.len(), area.height);
     let mut scrolled = Scrolled::rows(area, Extent::new(rows.len(), usize::from(area.height), top));
+    if let Some(block) = pinned {
+        let left = lefts.get(&block).copied().unwrap_or(0);
+        let across = Extent::new(wide.get(&block).copied().unwrap_or(0), usize::from(full.width), left);
+        if let Some(bar) = Bar::horizontal(Rect { y: full.bottom() - 1, height: 1, ..full }, across) {
+            scrolled.sideways.push((bar, Some(block)));
+        }
+    }
     let Some(Ok(rendered)) = doc.preview.as_ref().map(|made| &made.value) else { return scrolled };
     let caret = text::current(doc, Presentation::Preview);
     let note = styles.of(style::Role::AttentionInput).add_modifier(Modifier::ITALIC);

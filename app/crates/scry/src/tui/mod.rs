@@ -121,6 +121,7 @@ pub mod sessions;
 pub mod style;
 pub mod summary;
 pub mod suspend;
+pub mod table;
 pub mod tabstrip;
 pub mod terminal;
 pub mod theming;

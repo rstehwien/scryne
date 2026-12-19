@@ -1,7 +1,7 @@
 # Plan 023-previews
 
 Spec: [023-previews-spec.md](023-previews-spec.md).
-Status: Phases 01–04 complete (2026-12-19); Phases 05–08 not started. Approved for implementation by the developer's instruction to plan and implement the whole spec in one run (2026-12-19).
+Status: Phases 01–05 complete (2026-12-19); Phases 06–08 not started. Approved for implementation by the developer's instruction to plan and implement the whole spec in one run (2026-12-19).
 
 ## Run rules
 
@@ -496,17 +496,101 @@ Developer observations added to Phase 09: none.
 Goal: CSV and TSV show as a table of the first 1000 rows, with the notice row when cut short.
 
 ### Tasks
-- [ ] `tui/table.rs`: header on `surface.strip`, one-cell gaps,
+- [x] `tui/table.rs`: header on `surface.strip`, one-cell gaps,
       columns as wide as their widest shown cell up to a third of the
       view, cut with `…`.
-- [ ] Count every row; past 1000, the notice row spans every column,
+- [x] Count every row; past 1000, the notice row spans every column,
       `text.muted`, and scrolling to the end reaches it.
-- [ ] Sideways scrolling for tables wider than the view, as Source.
+- [x] Sideways scrolling for tables wider than the view, as Source.
 
 ### Acceptance criteria
 - Model tests: a long column cut at a third; 1001 rows end with
   `Showing 1,000 of 1,001 rows · Source shows all`, reached by scrolling
   to the end; 1000 rows have no notice.
+
+### Evidence
+
+Modules changed:
+- `scry` `tui/table.rs` (new): `Delimiter` by extension; `read` counts
+  every record with the `csv` crate (no headers, ragged rows allowed;
+  quoting on for CSV, off for TSV), keeping the header and the first
+  1000 rows with each record's bytes, line breaks left out; `notice`
+  (`Showing 1,000 of 48,213 rows · Source shows all`, grouped by
+  `fallback::grouped`); `render` lays the table out as one block: the
+  header in `title` on `surface.strip` (gaps and padding too, to the
+  table's width), rows in `text`, a one-cell `│` gap (`|` in ASCII) in
+  `divider`, columns as wide as their widest shown cell up to a third of
+  the view, cut with `…` (`...` in ASCII), a field's line breaks and tabs
+  drawn as spaces; past 1000 rows the notice in `text.muted`, its bytes
+  the records not shown. A read error lays out as a data file's does.
+- `tui/data.rs`: the error layout is `invalid`, shared with tables;
+  `Problem::at` visible to `table.rs`.
+- `tui/markdown.rs`: `Rendered.pinned`, a block whose sideways bar is on
+  the view's bottom row. `tui/document.rs`: `Format::previews` takes
+  `Table`; `Format::formatted` (Data, Table); `rows` puts no bar under a
+  pinned block. `tui/render.rs`: `Work::Table` (bounded by
+  `FORMAT_LIMIT`).
+- `tui/docview.rs`: the table Preview job (stamped by generation, width,
+  glyph set and theme); drawn as Preview, with `rows_area` leaving the
+  bottom row to a pinned bar (hits stop above it); the status says
+  `formatted, read only · Source edits the file`; `fallback_of` gives too
+  large to format past 16 MiB for tables too.
+- `tui/editing.rs` (caret keys and Copy for tables; Enter folds data
+  files only), `tui/find.rs`, `tui/goto.rs` (Find in Preview and Go to
+  line allowed), `tui/screen.rs` (the hint `↑↓ move the cursor · Shift
+  selects · Ctrl+C copies`).
+- `scry/Cargo.toml`: `csv` 1 (Unlicense or MIT, pure Rust; deps
+  `csv-core`, `itoa`, `ryu`, `serde_core`), with a comment.
+
+Tests added:
+- `table::tests` (3): `records_are_read_with_their_bytes_quotes_and_ragged_rows`
+  (CRLF, quoted fields with commas, quotes and line breaks, a blank line,
+  ragged rows, TSV quotes as text, empty file);
+  `a_long_column_is_cut_at_a_third_of_the_view_and_the_header_is_on_the_strip`
+  (the layout's text, roles, record bytes, the pinned wide block, ASCII);
+  `a_table_cut_short_ends_with_the_notice_and_one_shown_whole_has_none`
+  (1001 rows end with `Showing 1,000 of 1,001 rows · Source shows all`,
+  positions past the table land on it; 1000 rows have none).
+- `docview::tests::a_csv_file_previews_as_a_table_and_scrolling_to_its_end_reaches_the_notice`
+  (opens in Source, Preview laid out, status and hint, scrolling to the
+  end shows the notice under row 1000, Go to line past the table lands
+  on it, read only, Enter folds nothing, Find allowed, a 1000-row TSV has
+  no notice), `a_wide_table_scrolls_sideways_with_its_bar_on_the_bottom_row`
+  (the bar on the view's bottom row, none under the last line, the wheel
+  scrolls the table, the notice reached above the bar),
+  `a_table_past_the_limit_shows_the_fallback_too_large_to_format`.
+
+Test count: 1357 before, 1363 after (`cargo test --workspace`, Linux).
+
+Expected text changed: `document::tests::formats_are_known_by_extension_and_a_tar_by_its_compression`:
+`Format::previews` now includes `rows.csv` and `rows.TSV`, and the test
+checks `formatted`.
+
+Checks: `cargo fmt --check` pass; `cargo clippy` (pedantic, `-D warnings`)
+pass; `cargo test --workspace` pass (1363); wasm32 `scryne-protocol` pass;
+wasm32 `scryne-client` pass; Windows clippy pass; Windows build pass;
+`cargo audit` pass (8 allowed warnings, unchanged); `cargo deny check
+licenses` pass, no license added.
+
+Deviations:
+- A CSV or TSV file opens in Source when no presentation was chosen, as
+  Phase 04 decided for data files; the spec names no default, and the
+  table is read only and shows at most 1000 rows.
+- The one-cell gap draws `│` in `divider`, the role Values lists, rather
+  than a blank cell.
+- A TSV field is read as written (no quoting), as the TSV format has no
+  quotes; a CSV field may be quoted.
+- The table is one block (`Kind::Code`, not Markdown's `Kind::Table`), so
+  Copy gives the drawn line, gaps and cut cells included, not cells by
+  tab; Find in Preview finds the drawn text, so text past a cut is found
+  in Source. Go to line lands on the row showing the line, and past the
+  table on the notice.
+- "As Source" for sideways scrolling is taken as the bar on the view's
+  bottom row (`Rendered.pinned`), not under the table's last line as a
+  Markdown table's; the notice row scrolls sideways with the table.
+- An empty file lays out no rows.
+
+Developer observations added to Phase 09: none.
 
 ## Phase 06 - Archives, PDF and media in the TUI
 

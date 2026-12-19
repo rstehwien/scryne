@@ -1,6 +1,6 @@
-//! Render jobs: Markdown layout, data files formatted, highlighting,
-//! images, SVG and Mermaid diagrams, run off the input path with bounded
-//! work.
+//! Render jobs: Markdown layout, data files formatted, CSV and TSV tables,
+//! highlighting, images, SVG and Mermaid diagrams, run off the input path
+//! with bounded work.
 //!
 //! The model asks for a job as an effect; [`Runner`] runs it on Tokio's
 //! blocking threads, at most [`Limits::concurrency`] at once and
@@ -34,6 +34,7 @@ use super::highlight::{self, Stop};
 use super::markdown::{self, Rendered};
 use super::pixels;
 use super::style::{self, Styles};
+use super::table;
 
 /// Render budgets, from the client-editing defaults.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -135,6 +136,14 @@ pub enum Work {
         cols: u16,
         rows: u16,
         picker: Box<Picker>,
+    },
+    /// A CSV or TSV file laid out as a table for Preview.
+    Table {
+        text: Arc<str>,
+        delimiter: table::Delimiter,
+        ascii: bool,
+        width: u16,
+        styles: Styles,
     },
     /// A data file formatted for Preview, with its folds closed.
     Data {
@@ -266,6 +275,12 @@ pub fn run(work: Work, cancel: &Cancel, limits: &Limits) -> Result<Output, Strin
                 return Err(too_large("the data file", data::FORMAT_LIMIT.min(limits.text_bytes)));
             }
             Ok(Output::Preview(data::render(&text, syntax, &folded, ascii, width, &styles)))
+        }
+        Work::Table { text, delimiter, ascii, width, styles } => {
+            if text.len() > data::FORMAT_LIMIT.min(limits.text_bytes) {
+                return Err(too_large("the table", data::FORMAT_LIMIT.min(limits.text_bytes)));
+            }
+            Ok(Output::Preview(table::render(&text, delimiter, ascii, width, &styles)))
         }
         Work::Highlight { text, hint, styles } => {
             if text.len() > limits.text_bytes {

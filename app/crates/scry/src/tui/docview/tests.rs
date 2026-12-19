@@ -1545,3 +1545,135 @@ fn a_data_file_past_the_limit_shows_the_fallback_too_large_to_format() {
     settle(&mut app);
     assert!(draw(&mut app).contains("Too large to format"));
 }
+
+const TABLE_PATH: &str = "/s/atlas/rows.csv";
+
+fn table_key() -> DocKey {
+    ("alpha".into(), TABLE_PATH.into())
+}
+
+/// A CSV of a header and `rows` records of `columns` fields, each `cell`
+/// then its row's number.
+fn table_text(rows: usize, columns: usize, cell: &str) -> String {
+    let header: Vec<String> = (0..columns).map(|column| format!("h{column}")).collect();
+    let mut text = header.join(",") + "\n";
+    for row in 1..=rows {
+        let fields: Vec<String> = (0..columns).map(|_| format!("{cell}{row}")).collect();
+        text.push_str(&(fields.join(",") + "\n"));
+    }
+    text
+}
+
+/// Spec 023, Data files 2 to 4: a CSV shows as a read-only table of its
+/// first 1000 rows; past them the notice row ends it, reached by
+/// scrolling to the end and by Go to line past the table.
+#[test]
+fn a_csv_file_previews_as_a_table_and_scrolling_to_its_end_reaches_the_notice() {
+    use crossterm::event::{KeyCode, KeyModifiers};
+    let mut app = app();
+    opened(&mut app, TABLE_PATH, &table_text(1001, 2, ""));
+    // A table opens in Source, as a data file does; Preview lays it out.
+    assert_eq!(app.presentation_of(&file(TABLE_PATH)), Presentation::Source);
+    app.invoke(Cmd::ShowPreview, target(&app, TABLE_PATH));
+    settle(&mut app);
+    let shown = draw(&mut app);
+    assert!(shown.contains("h0  │h1  ") && shown.contains("1   │1"), "{shown}");
+    assert!(shown.contains("formatted, read only · Source edits the file"), "{shown}");
+    assert!(shown.contains("↑↓ move the cursor · Shift selects · Ctrl+C copies"), "{shown}");
+    assert!(!shown.contains("Showing"), "the notice ends the table: {shown}");
+
+    // Scrolling to the end reaches it, under the last row shown.
+    app.documents_mut().get_mut(&table_key()).unwrap().set_scroll(Presentation::Preview, usize::MAX);
+    let shown = draw(&mut app);
+    let lines: Vec<&str> = shown.lines().collect();
+    let at = lines.iter().position(|line| line.contains("Showing 1,000 of 1,001 rows · Source shows all"));
+    let at = at.unwrap_or_else(|| panic!("reached: {shown}"));
+    assert!(lines[at - 1].contains("1000│1000"), "{shown}");
+    assert!(!shown.contains("1001"), "row 1001 is not shown");
+
+    // Go to line past the table lands on the notice.
+    app.documents_mut().get_mut(&table_key()).unwrap().set_scroll(Presentation::Preview, 0);
+    assert!(!draw(&mut app).contains("Showing"));
+    assert_eq!(app.check(Cmd::GoToLine, &target(&app, TABLE_PATH)), Ok(()));
+    app.go_to_line(&table_key(), 1002, None);
+    settle(&mut app);
+    assert!(draw(&mut app).contains("Showing 1,000 of 1,001 rows"), "Go to line reaches the notice");
+
+    // Read only: typing changes nothing and Enter folds nothing; Find works.
+    let generation = app.docs()[&table_key()].generation;
+    press_with(&mut app, KeyCode::Char('x'), KeyModifiers::NONE);
+    press_with(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+    assert_eq!(app.docs()[&table_key()].generation, generation, "the table is read only");
+    assert_ne!(app.notice(), Some("Fold: the cursor is not on an object or array"));
+    assert_eq!(app.check(Cmd::FindInDocument, &target(&app, TABLE_PATH)), Ok(()));
+
+    // 1000 rows have no notice.
+    opened(&mut app, "/s/atlas/whole.tsv", &table_text(1000, 2, "").replace(',', "\t"));
+    app.invoke(Cmd::ShowPreview, target(&app, "/s/atlas/whole.tsv"));
+    settle(&mut app);
+    let key: DocKey = ("alpha".into(), "/s/atlas/whole.tsv".into());
+    app.documents_mut().get_mut(&key).unwrap().set_scroll(Presentation::Preview, usize::MAX);
+    let shown = draw(&mut app);
+    assert!(shown.contains("1000│1000") && !shown.contains("Showing"), "{shown}");
+}
+
+/// Spec 023, Data files 2: a table wider than the view scrolls sideways
+/// with its bar on the view's bottom row, as Source's, and the notice is
+/// still reached above it.
+#[test]
+fn a_wide_table_scrolls_sideways_with_its_bar_on_the_bottom_row() {
+    use crossterm::event::MouseEventKind;
+    let mut app = coloured();
+    opened(&mut app, TABLE_PATH, &table_text(1001, 5, &"x".repeat(100)));
+    app.invoke(Cmd::ShowPreview, target(&app, TABLE_PATH));
+    settle(&mut app);
+    let tab = tab_of(&app, TABLE_PATH).unwrap();
+    buffer(&mut app);
+    let shown = app.shown_documents().into_iter().find(|shown| shown.tab == tab).unwrap();
+    let bar = |app: &App| {
+        app.hits().iter().find_map(|(_, hit)| match hit {
+            Hit::Scrollbar { scrolls: Scrolls::Block(of, 0), bar, thumb: false } if *of == tab => Some(*bar),
+            _ => None,
+        })
+    };
+    let first = bar(&app).expect("a bar sideways at the top of the table");
+    assert_eq!((first.track.y, first.track.x), (shown.area.bottom() - 1, shown.area.x), "on the bottom row");
+    let doc = &app.docs()[&table_key()];
+    let rows = doc.rows(doc.rendered().unwrap());
+    assert!(!rows.iter().any(|row| matches!(row, Row::Bar { .. })), "no bar under the last line");
+
+    // The wheel over a row scrolls the table sideways.
+    mouse(&mut app, MouseEventKind::ScrollRight, (shown.area.x + 3, shown.area.y + 2));
+    assert_eq!(app.docs()[&table_key()].block_hscroll.get(&0), Some(&4));
+
+    // At the end the notice shows above the bar.
+    app.documents_mut().get_mut(&table_key()).unwrap().set_scroll(Presentation::Preview, usize::MAX);
+    let screen = draw(&mut app);
+    let lines: Vec<&str> = screen.lines().collect();
+    let notice = usize::from(shown.area.bottom()) - 2;
+    assert!(lines[notice].contains("ing 1,000 of 1,001 rows"), "{screen}");
+    assert_eq!(bar(&app).map(|bar| bar.track.y), Some(shown.area.bottom() - 1));
+}
+
+/// Spec 023, Data files 5: past 16 MiB a table is not laid out; the
+/// fallback says it is too large to format.
+#[test]
+fn a_table_past_the_limit_shows_the_fallback_too_large_to_format() {
+    let mut app = app();
+    opened(&mut app, TABLE_PATH, "a,b\n1,2\n");
+    app.invoke(Cmd::ShowPreview, target(&app, TABLE_PATH));
+    settle(&mut app);
+    let big = format!("a\n{}\n", "x".repeat(crate::tui::data::FORMAT_LIMIT));
+    app.documents_mut()
+        .get_mut(&table_key())
+        .unwrap()
+        .edit(|buffer| {
+            buffer.replace_all(&big);
+            true
+        })
+        .unwrap();
+    settle(&mut app);
+    let shown = draw(&mut app);
+    let line = shown.lines().find(|line| line.contains("Too large to format: 16,777,219 bytes")).expect("the fallback");
+    assert!(line.contains("[ Source ]"), "{line}");
+}

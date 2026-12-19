@@ -82,7 +82,7 @@ pub struct Problem {
 }
 
 impl Problem {
-    fn at(text: &str, offset: usize, message: impl Into<String>) -> Self {
+    pub(super) fn at(text: &str, offset: usize, message: impl Into<String>) -> Self {
         let offset = offset.min(text.len());
         let before = text.get(..offset).unwrap_or(text);
         let line = before.matches('\n').count() + 1;
@@ -703,16 +703,20 @@ pub fn render(
                 out.pieces.push(Piece::Line(Line { spans, block: Some(0) }));
             }
         }
-        Err(problem) => {
-            let said =
-                format!("Not valid {name} at line {}, column {}: {}", problem.line, problem.column, problem.message);
-            let style = styles.of(Role::AttentionError);
-            out.pieces.push(Piece::Line(Line { spans: vec![Span { text: said, style, source: None }], block: None }));
-            out.pieces.push(Piece::Line(Line { spans: Vec::new(), block: None }));
-            source_lines(&mut out, text, hint, styles);
-        }
+        Err(problem) => invalid(&mut out, text, (hint, name), &problem, styles),
     }
     out
+}
+
+/// A file that does not parse, laid out in `out`'s first block: its
+/// error's line and column, a blank line, then its source highlighted as
+/// `hint`. `name` says what it is not valid as.
+pub(super) fn invalid(out: &mut Rendered, text: &str, (hint, name): (&str, &str), problem: &Problem, styles: &Styles) {
+    let said = format!("Not valid {name} at line {}, column {}: {}", problem.line, problem.column, problem.message);
+    let style = styles.of(Role::AttentionError);
+    out.pieces.push(Piece::Line(Line { spans: vec![Span { text: said, style, source: None }], block: None }));
+    out.pieces.push(Piece::Line(Line { spans: Vec::new(), block: None }));
+    source_lines(out, text, hint, styles);
 }
 
 /// Highlighted lines of `text`, none without colour.

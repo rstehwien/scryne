@@ -676,16 +676,18 @@ impl App {
                 // text; an image's Preview only scrolls.
                 let pictured = presentation == super::document::Presentation::Preview
                     && matches!(super::document::format_of(path), super::document::Format::Image { .. });
-                // A data file's formatted Preview is read only and folds.
-                let formatted = presentation == super::document::Presentation::Preview
-                    && super::document::format_of(path) == super::document::Format::Data;
+                // A data file's formatted Preview is read only and folds; a
+                // table's is read only.
+                let preview = presentation == super::document::Presentation::Preview;
+                let formatted = preview && super::document::format_of(path) == super::document::Format::Data;
+                let table = preview && super::document::format_of(path) == super::document::Format::Table;
                 let keys = if finding {
                     "find bar: Enter next · Shift+Enter previous · Tab next field · Esc closes"
                 } else if pictured {
                     "↑↓ PgUp PgDn scroll"
                 } else if formatted {
                     "↑↓ move the cursor · Enter or a click on a marker folds · Ctrl+C copies"
-                } else if !editable {
+                } else if !editable || table {
                     "↑↓ move the cursor · Shift selects · Ctrl+C copies"
                 } else if super::editing::shows_source(presentation, path) {
                     "type to edit · Ctrl+S saves · Ctrl+Z undoes"

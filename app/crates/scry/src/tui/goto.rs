@@ -75,7 +75,7 @@ impl App {
         match cmd {
             Cmd::GoToLine => match shown_as(self.presentation_of(&key_resource(key)), &key.1) {
                 Presentation::Diff => Err("Go to line moves in Source and Preview; this shows Diff".into()),
-                Presentation::Preview if !matches!(format, Format::Markdown | Format::Data) => {
+                Presentation::Preview if !matches!(format, Format::Markdown | Format::Data | Format::Table) => {
                     Err("an image has no lines; Source shows an SVG's text".into())
                 }
                 _ if binary => Err("a binary file has no lines".into()),

@@ -335,11 +335,13 @@ impl App {
         {
             return self.preview_key(key, event);
         } else if presentation == Presentation::Preview
-            && document::format_of(&key.1) == Format::Data
+            && document::format_of(&key.1).formatted()
             && self.documents().get(key).is_some_and(|doc| doc.rendered().is_some())
         {
-            // Read only: the cursor, selection, and Enter folding.
+            // Read only: the cursor, selection, and Enter folding a data
+            // file; a table does not fold.
             if !self.caret_key(key, Presentation::Preview, &event)
+                && document::format_of(&key.1) == Format::Data
                 && event.code == KeyCode::Enter
                 && !event.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
             {
@@ -1499,7 +1501,7 @@ impl App {
                 if cmd != Cmd::Copy {
                     return Err("Preview and Diff are not edited as text; use Source".into());
                 }
-                if presentation == Presentation::Preview && !preview && document::format_of(&key.1) != Format::Data {
+                if presentation == Presentation::Preview && !preview && !document::format_of(&key.1).formatted() {
                     return Err("an image has no text to copy; Copy path copies where it is".into());
                 }
                 let buffer = super::docview::text::current(doc, presentation).ok_or("select text first")?;
