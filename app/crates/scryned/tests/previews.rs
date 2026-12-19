@@ -3,6 +3,10 @@
 //! them bound to the archive's revision, stops at its bound with
 //! `truncated`, and refuses a file of no known format as `unsupported`.
 //! Every fixture is built here with the crates the daemon reads it with.
+//! Phase 02: `file.preview` names the tool a host lacks, through the seam
+//! that hides it, and its cache hits by content and size and evicts the
+//! least recently used past its budget. Previews the tools make are tested
+//! end to end in `integration-tests/tests/previews.rs`.
 
 use std::io::{Cursor, Write};
 use std::path::PathBuf;
@@ -11,12 +15,14 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use futures_util::{SinkExt, StreamExt};
 use scryne_protocol::methods::CredentialSource;
-use scryne_protocol::types::{Id, Time, VERSION};
+use scryne_protocol::methods::PreviewDetails;
+use scryne_protocol::types::{Digest, Id, Time, VERSION};
 use scryned::credentials::Store;
 use scryned::journal::{Bounds, Journal};
 use scryned::opener::Recorder;
 use scryned::ops::Operations;
 use scryned::platform::{NativeDisk, NativeTerminals};
+use scryned::previews::cache::{Cache, Cached, Key};
 use scryned::server::{self, Adapters, Shared, new_id};
 use scryned::settings::{Settings, to_toml};
 use scryned::workspace::Workspace;
@@ -49,6 +55,11 @@ impl Drop for Daemon {
 
 /// A daemon in a fresh folder of the system's temporary directory.
 fn daemon() -> Daemon {
+    daemon_hiding(&[])
+}
+
+/// A daemon whose `file.preview` treats the tools in `hidden` as missing.
+fn daemon_hiding(hidden: &[&str]) -> Daemon {
     let n = DIRS.fetch_add(1, Ordering::SeqCst);
     let dir = std::env::temp_dir().join(format!("scryned-previews-{}-{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -76,6 +87,7 @@ fn daemon() -> Daemon {
         own_path: std::env::var_os("PATH"),
         opener: Arc::new(Recorder { file: dir.join("opener.jsonl"), desktop: false }),
         home: None,
+        hidden_tools: hidden.iter().map(ToString::to_string).collect(),
     };
     let shared = Shared::with_adapters(id, limits, Vec::new(), store, ops, workspace, adapters);
     let work = std::fs::canonicalize(dir.join("work")).unwrap();
@@ -375,4 +387,61 @@ async fn an_unknown_format_is_unsupported_and_a_broken_archive_corrupt() {
     assert_eq!(broken["error"]["data"]["details"]["reason"], "corrupt", "{broken}");
     let missing = client.archive(&root, "gone.zip", json!({})).await;
     assert_eq!(kind(&missing), "notFound", "{missing}");
+}
+
+#[tokio::test]
+async fn a_tool_the_host_lacks_is_unsupported_naming_it() {
+    let daemon = daemon_hiding(&["pdftoppm", "ffprobe"]);
+    std::fs::write(daemon.work.join("paper.pdf"), b"%PDF-1.4\n%%EOF\n").unwrap();
+    std::fs::write(daemon.work.join("clip.mp4"), b"not really a video").unwrap();
+    // Named by no extension, a PDF is known by its first bytes.
+    std::fs::write(daemon.work.join("scan"), b"%PDF-1.7\n%%EOF\n").unwrap();
+    let mut client = connect(&daemon).await;
+    let root = client.root(&daemon).await;
+    for (name, tool) in [("paper.pdf", "pdftoppm"), ("scan", "pdftoppm"), ("clip.mp4", "ffprobe")] {
+        let reply = client.call("file.preview", json!({"file": at(&root, name), "width": 640, "height": 480})).await;
+        assert_eq!(kind(&reply), "unsupported", "{name}: {reply}");
+        assert_eq!(reply["error"]["data"]["details"]["tool"], tool, "{name}: {reply}");
+        let message = reply["error"]["message"].as_str().unwrap();
+        assert!(message.contains(tool), "{name}: the message names the tool: {message}");
+    }
+    let stale = json!({"file": at(&root, "paper.pdf"), "expectedRevision": "r0", "width": 64, "height": 64});
+    assert_eq!(kind(&client.call("file.preview", stale).await), "conflict", "a stale revision before any tool");
+    let empty = json!({"file": at(&root, "paper.pdf"), "width": 0, "height": 64});
+    assert_eq!(client.call("file.preview", empty).await["error"]["code"], -32602);
+    let huge = json!({"file": at(&root, "paper.pdf"), "width": 64, "height": 4097});
+    assert_eq!(client.call("file.preview", huge).await["error"]["code"], -32602);
+}
+
+/// A kept preview of `bytes` image bytes.
+fn kept(pages: u32, bytes: usize) -> Cached {
+    Cached { details: PreviewDetails { pages: Some(pages), ..PreviewDetails::default() }, image: Some(vec![7; bytes]) }
+}
+
+#[test]
+fn the_cache_hits_by_content_and_size_and_evicts_the_least_recently_used() {
+    let n = DIRS.fetch_add(1, Ordering::SeqCst);
+    let dir = std::env::temp_dir().join(format!("scryned-preview-cache-{}-{n}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let cache = Cache::new(dir.clone(), 1000);
+    let key = |content: &[u8], width: u32| Key { content: Digest::of(content), width, height: 480 };
+    let (a, b, c) = (key(b"a", 640), key(b"b", 640), key(b"c", 640));
+    assert_eq!(cache.get(&a), None, "an empty cache");
+    cache.put(&a, &kept(1, 350)).unwrap();
+    cache.put(&b, &kept(2, 350)).unwrap();
+    assert_eq!(cache.get(&a), Some(kept(1, 350)), "the same content at the same size");
+    assert_eq!(cache.get(&key(b"a", 320)), None, "another size is another preview");
+    assert_eq!(cache.get(&key(b"a2", 640)), None, "other content is another preview");
+    cache.put(&c, &kept(3, 350)).unwrap();
+    assert!(cache.total() <= 1000, "{}", cache.total());
+    assert!(cache.holds(&a) && cache.holds(&c), "the most recently used are kept");
+    assert!(!cache.holds(&b), "the least recently used goes first");
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2, "an evicted entry's file is removed");
+    cache.put(&key(b"d", 640), &kept(4, 2000)).unwrap();
+    assert!(!cache.holds(&key(b"d", 640)), "an entry larger than the budget is not kept");
+    assert!(cache.holds(&a) && cache.holds(&c), "and evicts nothing");
+    let again = Cache::new(dir.clone(), 1000);
+    assert_eq!(again.get(&c), Some(kept(3, 350)), "the cache outlives the daemon");
+    assert_eq!(again.total(), cache.total());
+    std::fs::remove_dir_all(&dir).unwrap();
 }

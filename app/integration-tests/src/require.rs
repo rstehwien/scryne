@@ -5,7 +5,8 @@
 
 /// The variable naming the programs that must be present, separated by
 /// commas or whitespace: `sshd`, `podman`, `docker`, `node`, `bash`,
-/// `shellcheck`, `pwsh`.
+/// `shellcheck`, `pwsh`, and the preview tools `pdftoppm`, `pdfinfo`,
+/// `ffmpeg` and `ffprobe`.
 pub const VARIABLE: &str = "SCRYNE_TEST_REQUIRE";
 
 /// Whether `SCRYNE_TEST_REQUIRE` names `program`.

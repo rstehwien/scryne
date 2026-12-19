@@ -183,6 +183,7 @@ async fn answer(
             }
             Call::FileRead(params) => files::read(shared, context, params).await,
             Call::FileArchive(params) => files::archive(shared, params).await,
+            Call::FilePreview(params) => crate::previews::preview(shared, context, params).await,
             Call::FileList(params) => {
                 let entries = files::list(shared, &params).await?;
                 let mut page = page_of(shared, &entries, &PageParams { cursor: params.cursor, limit: params.limit })?;

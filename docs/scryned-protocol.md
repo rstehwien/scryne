@@ -4,7 +4,8 @@
 > (spec 021) implemented every change the
 > [next coordinated contract](scryned-protocol-next.md) recorded; that document
 > holds no implemented contract, and records the next accepted changes.
-> Protocol 0.4 (spec 023) adds `file.archive`, the daemon's archive listings.
+> Protocol 0.4 (spec 023) adds `file.archive`, the daemon's archive listings,
+> and `file.preview`, its PDF, video and audio previews.
 
 ## Status and normative scope
 
@@ -48,7 +49,7 @@ requires nor records it beyond `client.profile` in initialize.
 
 | Profile | Must implement | Suitable for |
 | --- | --- | --- |
-| `light` | Initialize, heartbeat, state sync, terminal attach/ready/scrollback, input stream, take control, attention actions, `profile.list`, `terminal.create` by profile, `file.stat/read/list/archive`, `git.status/diff` reads, operation lookup, and the light save: `file.save` in replace mode of a whole text file with its observed revision | `scry`, phone, first browser UI, the second-language conformance client |
+| `light` | Initialize, heartbeat, state sync, terminal attach/ready/scrollback, input stream, take control, attention actions, `profile.list`, `terminal.create` by profile, `file.stat/read/list/archive/preview`, `git.status/diff` reads, operation lookup, and the light save: `file.save` in replace mode of a whole text file with its observed revision | `scry`, phone, first browser UI, the second-language conformance client |
 | `editor` | Light plus the client editing state machine and recovery store, merge, deletion restore, project/root/session mutations, `file.locate`, search | Desktop clients |
 | `preview` | Editor plus confined read scopes, disposable caches, sanitized Markdown, isolated HTML and Mermaid rendering | Desktop clients with rendering |
 
@@ -142,7 +143,7 @@ and an update instruction, and neither side downgrades or silently replaces a
 daemon. Client-local configuration, scratches and recovery stay usable while a
 workspace cannot connect. The 0.4 baseline includes operations, synchronization,
 workspace services (projects, roots, profiles, attention, Git reads, search),
-files, archive listings, scopes and the `terminal.screen-v1` encoding, which is an encoding name,
+files, archive listings, PDF and media previews, scopes and the `terminal.screen-v1` encoding, which is an encoding name,
 not a capability. `file.snapshot-v1`, `git.write-v1` and `terminal.clipboard-v1`
 below name features deferred to a later protocol version: Git writes, stronger
 coherent snapshot reads, terminal clipboard operations and vendor methods need a
@@ -1208,6 +1209,7 @@ attachments/sizes rather than silently corrupt reconstruction.
 | `file.stat` (V) | `file: FileRef, knownSha256?: Digest` | `{version: FileVersion, hashMatches: boolean\|null}`; null if no known digest; complete fresh observation, not watcher/mtime-only |
 | `file.read` (V) | `file: FileRef, expectedRevision: Revision, offset: U64, length: Count, scopeId?: Id, credit?: U64` | `{version: FileVersion, offset: U64, length: Count, stream: Stream}`; length 0..4 MiB within EOF; stream digest describes range bytes, version digest describes whole file; `credit` is initial download credit |
 | `file.archive` (V) | `file: FileRef, expectedRevision?: Revision` plus Page fields | `{version: FileVersion, items: [ArchiveEntry], nextCursor: Id\|null, snapshotId: Id, total: Count, truncated: boolean}`; the archive's entries in archive order, read on the daemon; added in 0.4 |
+| `file.preview` (V) | `file: FileRef, expectedRevision?: Revision, width: Count, height: Count, credit?: U64`; `width` and `height` 1..4096 pixels | `{version: FileVersion, details: PreviewDetails, image?: Stream}`; a PDF's first page, a video's frame or an audio file's details, made on the daemon to fit `width` by `height`; `image` is a PNG; `credit` is initial download credit; added in 0.4 |
 | `file.watch` (V) | `locations: [Location]` (1..200), files or directories | `{subscriptionId: Id, sequence: "0"}`; revalidate after registration to close initial read/watch race |
 | `file.unwatch` (V) | `subscriptionId: Id` | `{closed: boolean}` |
 | `file.mkdir` | Mutation fields; `location: Location` | `{location: Location, effect: "created"\|"unchanged"}`; creates the folder and any missing parents; an existing folder is `unchanged`; an existing entry of another kind there or on the way conflicts |
@@ -1374,6 +1376,54 @@ over 128 MiB is `unsupported`. An archive larger than
 {"jsonrpc":"2.0","id":"z2","result":{"version":{"file":{"workspaceId":"w1","rootId":"root1","segments":[{"encoding":"utf8","value":"site.tar.gz"}]},"revision":"rev7","length":"18734","sha256":"5f1d3a0c9b7e2a4f6c8d0e1b3a5c7e9f1a2b4c6d8e0f1a3b5c7d9e1f2a4b6c8d","modifiedAt":"2026-12-19T10:30:02.000Z","mediaType":"application/octet-stream","kind":"binary","encodingHint":"unknown","lineEndings":null,"nativeId":"fd00:21:9f3a90","consistency":"checked"},"items":[{"segments":[{"encoding":"utf8","value":"site"},{"encoding":"utf8","value":"logo.png"}],"kind":"file","length":"13312","modifiedAt":"2026-12-19T10:30:02.000Z"}],"nextCursor":null,"snapshotId":"c5b2e7a1d9c3f4086","total":3,"truncated":false}}
 {"jsonrpc":"2.0","id":"z3","method":"file.archive","params":{"file":{"workspaceId":"w1","rootId":"root1","segments":[{"encoding":"utf8","value":"notes.md"}]}}}
 {"jsonrpc":"2.0","id":"z3","error":{"code":-32012,"message":"Not an archive of a known format","data":{"kind":"unsupported","retry":"never"}}}
+```
+
+`file.preview` (added in 0.4) makes a preview on the daemon with the tools on
+its host, so a client shows a remote PDF or video without downloading it. A
+file is a PDF when its name ends in `.pdf`, ignoring case, or its first bytes
+are `%PDF-`; any other file is asked of `ffprobe`. `PreviewDetails` is
+`{pages?: Count, durationMs?: U64, width?: Count, height?: Count, codec?:
+string, tags?: {string: string}}`, each field present where it applies and is
+known:
+
+| File | `image` | `details` | Made with |
+| --- | --- | --- | --- |
+| PDF | The first page, scaled in proportion so its longer side fits the box | `pages`, from `pdfinfo` where it is installed, else from the document's page tree; absent when neither gives it | `pdftoppm -f 1 -l 1 -png`; `pdfinfo` |
+| Video | A frame from a tenth of its duration (the first when that fails), scaled down in proportion to fit and never up | `durationMs`, `width`, `height` (its resolution), `codec`, `tags` | `ffprobe -show_format -show_streams`; `ffmpeg` |
+| Audio | None | `durationMs`, `codec`, `tags` | `ffprobe` |
+
+A file with a video stream that is not cover art is a video; else one with
+an audio stream is audio. `codec` is the stream's codec name; `tags` are the
+container's tags, then the stream's, at most 32, each name at most 64 bytes
+and each value cut to 256. The daemon finds each tool by name on the login
+`PATH`, then on its own, and runs it with no input; a tool that is missing
+returns `unsupported` with `details.tool` naming it, to be installed on the
+workspace's host. The daemon never installs anything. A tool still
+running after 60 seconds is stopped (`deadline`, `details.tool`), as is one
+still running when the request's deadline passes; a tool that fails returns `io` with `details.reason` `"tool"`, the `tool`, its
+`exitCode` and its `native` error text. A file `ffprobe` finds no video or
+audio in is `unsupported` without a `tool`. An image larger than
+`fileChunkBytes` returns `limit`.
+
+`version` and `expectedRevision` are as `file.archive` gives and checks
+them; a file that changes while its preview is made returns `unstable`.
+`image` is a finite download stream as `file.read` announces one, its
+`length` and `sha256` describing the whole PNG.
+
+The daemon caches what it makes under its state directory, in
+`previews/<workspaceId>/`, keyed by the file's SHA-256 and the requested
+size: the same content at the same size is served from the cache, at any
+revision, path or incarnation, without running a tool. A workspace's cache
+holds at most 256 MiB; storing past that evicts the least recently used
+previews first.
+
+```json
+{"jsonrpc":"2.0","id":"v1","method":"file.preview","params":{"file":{"workspaceId":"w1","rootId":"root1","segments":[{"encoding":"utf8","value":"report.pdf"}]},"width":640,"height":480,"credit":"1048576"}}
+{"jsonrpc":"2.0","id":"v1","result":{"version":{"file":{"workspaceId":"w1","rootId":"root1","segments":[{"encoding":"utf8","value":"report.pdf"}]},"revision":"rev8","length":"48213","sha256":"0c4e1a7b9d2f3e5a6b8c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a","modifiedAt":"2026-12-19T10:30:02.000Z","mediaType":"application/pdf","kind":"binary","encodingHint":"unknown","lineEndings":null,"nativeId":"fd00:21:9f3a91","consistency":"checked"},"details":{"pages":12},"image":{"stream":9,"direction":"download","kind":"file","length":"38410","sha256":"7d1e0f2a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6","owner":"pv4f1c"}}}
+{"jsonrpc":"2.0","id":"v2","method":"file.preview","params":{"file":{"workspaceId":"w1","rootId":"root1","segments":[{"encoding":"utf8","value":"tone.flac"}]},"width":640,"height":480}}
+{"jsonrpc":"2.0","id":"v2","result":{"version":{"file":{"workspaceId":"w1","rootId":"root1","segments":[{"encoding":"utf8","value":"tone.flac"}]},"revision":"rev9","length":"26418","sha256":"9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f9a8b","modifiedAt":"2026-12-19T10:30:02.000Z","mediaType":"application/octet-stream","kind":"binary","encodingHint":"unknown","lineEndings":null,"nativeId":"fd00:21:9f3a92","consistency":"checked"},"details":{"durationMs":"1500","codec":"flac","tags":{"artist":"Scryne","title":"A tone"}}}}
+{"jsonrpc":"2.0","id":"v3","method":"file.preview","params":{"file":{"workspaceId":"w1","rootId":"root1","segments":[{"encoding":"utf8","value":"clip.mp4"}]},"width":640,"height":480}}
+{"jsonrpc":"2.0","id":"v3","error":{"code":-32012,"message":"ffprobe is not installed on the workspace's host","data":{"kind":"unsupported","retry":"never","details":{"tool":"ffprobe"}}}}
 ```
 
 ### Opening on the host
@@ -1635,6 +1685,12 @@ page says `truncated: true`. Decompressing an archive's stream to list it
 needs at most a 128 MiB window; a stream that needs more is `unsupported`.
 The daemon keeps the last four listings by revision, so paging one reads
 the archive once.
+
+A preview (`file.preview`, 0.4) is made at most 4096 pixels each way, by at
+most two previews at once on a daemon; each tool runs at most 60 seconds
+and its image is at most `fileChunkBytes`. The preview cache holds at most
+256 MiB per workspace on the daemon's disk, least recently used evicted
+first. These are fixed bounds, not `limits` keys.
 
 ## Concrete exchanges and interruption walkthroughs
 

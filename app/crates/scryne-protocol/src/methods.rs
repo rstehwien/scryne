@@ -1421,6 +1421,67 @@ pub struct ArchivePage {
     pub truncated: bool,
 }
 
+/// The largest width or height, in pixels, `file.preview` makes an image
+/// at.
+pub const PREVIEW_PIXELS: Count = 4096;
+
+/// `file.preview` (added in 0.4): a PDF's first page, a video's frame, and
+/// the details of a PDF, video or audio file, made on the daemon to fit
+/// `width` by `height` pixels.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FilePreview {
+    pub file: FileRef,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "optional")]
+    pub expected_revision: Option<Revision>,
+    pub width: Count,
+    pub height: Count,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "optional")]
+    pub credit: Option<U64>,
+}
+
+impl Params for FilePreview {
+    fn check(&self) -> Result<(), String> {
+        let bounded = |pixels: Count| (1..=PREVIEW_PIXELS).contains(&pixels);
+        if bounded(self.width) && bounded(self.height) {
+            Ok(())
+        } else {
+            Err(format!("width and height must be 1..{PREVIEW_PIXELS} pixels"))
+        }
+    }
+}
+
+/// What a preview tells about its file, each field where it applies: a
+/// PDF's page count; a video's or audio file's duration, codec and tags;
+/// a video's resolution.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewDetails {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pages: Option<Count>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<U64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<Count>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<Count>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codec: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tags: Option<std::collections::BTreeMap<String, String>>,
+}
+
+/// A preview: the file's version, its details, and a PNG image, when the
+/// file has one, as a download stream.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Preview {
+    pub version: FileVersion,
+    pub details: PreviewDetails,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<StreamDescriptor>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FileWatch {
@@ -1988,6 +2049,7 @@ methods! {
     "file.stat" => FileStat(FileStat) -> Stat, Query;
     "file.read" => FileRead(FileRead) -> ReadResult, Query;
     "file.archive" => FileArchive(FileArchive) -> ArchivePage, Query;
+    "file.preview" => FilePreview(FilePreview) -> Preview, Query;
     "file.watch" => FileWatch(FileWatch) -> Watching, Query;
     "file.unwatch" => FileUnwatch(SubscriptionRef) -> Closed, Query;
     "file.save" => FileSave(FileSave) -> Saved, Mutation;
@@ -2213,9 +2275,40 @@ mod tests {
         assert!(round_trip_result("file.archive", untold).is_err(), "truncated is part of every page");
     }
 
+    /// `file.preview` (0.4) is a query taking a file, an optional revision,
+    /// a size of 1..4096 pixels each way and initial credit; its result
+    /// carries the version, the details that apply and an image stream
+    /// only when there is one.
+    #[test]
+    fn file_preview_takes_a_bounded_size_and_gives_details_and_an_image() {
+        let at = json!({"workspaceId":"w1","rootId":"r1","segments":[{"encoding":"utf8","value":"a.pdf"}]});
+        let params = json!({"file":at,"expectedRevision":"r9","width":640,"height":480,"credit":"1048576"});
+        let call = Call::decode("file.preview", object(params.clone())).unwrap();
+        assert_eq!((call.class(), Value::Object(call.params())), (Class::Query, params));
+        let bare = Call::decode("file.preview", object(json!({"file":at,"width":1,"height":4096}))).unwrap();
+        assert!(matches!(&bare, Call::FilePreview(FilePreview { expected_revision: None, credit: None, .. })));
+        for (width, height) in [(0, 10), (10, 0), (4097, 10), (10, 4097)] {
+            let sized = json!({"file":at,"width":width,"height":height});
+            assert_eq!(Call::decode("file.preview", object(sized)).unwrap_err().code, -32602, "{width}x{height}");
+        }
+        assert_eq!(Call::decode("file.preview", object(json!({"file":at}))).unwrap_err().code, -32602);
+        let version = json!({"file":at,"revision":"r9","length":"650","sha256":"a".repeat(64),"modifiedAt":null,
+            "mediaType":"application/pdf","kind":"binary","encodingHint":"unknown","lineEndings":null,
+            "nativeId":null,"consistency":"checked"});
+        let stream = json!({"stream":3,"direction":"download","kind":"file","length":"188",
+            "sha256":"b".repeat(64),"owner":"pv1"});
+        let pdf = json!({"version":version,"details":{"pages":2},"image":stream});
+        assert_eq!(round_trip_result("file.preview", pdf.clone()), Ok(pdf));
+        let audio = json!({"version":version,"details":{"durationMs":"1500","codec":"flac",
+            "tags":{"artist":"Scryne","title":"A tone"}}});
+        assert_eq!(round_trip_result("file.preview", audio.clone()), Ok(audio));
+        let video = json!({"version":version,"details":{"durationMs":"2000","width":64,"height":48,"codec":"mpeg4"}});
+        assert_eq!(round_trip_result("file.preview", video.clone()), Ok(video));
+    }
+
     #[test]
     fn every_method_has_a_class() {
-        assert_eq!(METHODS.len(), 77);
+        assert_eq!(METHODS.len(), 78);
         assert!(METHODS.iter().all(|method| class(method).is_some()));
     }
 }

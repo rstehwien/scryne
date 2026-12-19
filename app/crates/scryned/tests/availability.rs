@@ -241,6 +241,7 @@ fn daemon_with(settings: &Value) -> Daemon {
         own_path: std::env::var_os("PATH"),
         opener: Arc::new(Recorder { file: std::env::temp_dir().join("scryned-unused-opener.jsonl"), desktop: false }),
         home: None,
+        hidden_tools: Vec::new(),
     };
     let shared = Shared::with_adapters(id, limits, Vec::new(), store, ops, opened, adapters);
     let root = std::fs::canonicalize(dir.join("work")).unwrap();
@@ -795,6 +796,7 @@ async fn an_idle_daemon_never_exits() {
         test_program_version: None,
         test_opener: None,
         test_no_desktop: false,
+        test_hide_tools: Vec::new(),
     };
     scryned::platform::private_dir(&paths.state).unwrap();
     let mut store = Store::open(&paths.state, 64).unwrap();

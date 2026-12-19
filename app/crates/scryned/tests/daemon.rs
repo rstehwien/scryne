@@ -27,6 +27,7 @@ fn paths(name: &str) -> Paths {
         test_program_version: None,
         test_opener: None,
         test_no_desktop: false,
+        test_hide_tools: Vec::new(),
     }
 }
 

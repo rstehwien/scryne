@@ -31,7 +31,7 @@ fn to_value<T: Serialize>(value: &T) -> Value {
 }
 
 /// Runs file work on a blocking thread.
-async fn blocking<T: Send + 'static>(
+pub(crate) async fn blocking<T: Send + 'static>(
     shared: &Arc<Shared>,
     work: impl FnOnce(&Shared) -> Result<T, RpcError> + Send + 'static,
 ) -> Result<T, RpcError> {
@@ -114,7 +114,7 @@ pub async fn locate(shared: &Arc<Shared>, params: FileLocate) -> Result<Value, R
 
 /// Queues a finished download on the connection.
 /// Announces `bytes`, read under `charge`, as a finite download.
-fn download(
+pub(crate) fn download(
     context: &Context,
     shared: &Shared,
     owner: &Id,
@@ -350,7 +350,7 @@ pub async fn recovery(shared: &Arc<Shared>, context: &Context, params: Operation
 }
 
 /// A download's initial credit, at most the stream window.
-fn credit(shared: &Shared, credit: Option<U64>) -> Result<u64, RpcError> {
+pub(crate) fn credit(shared: &Shared, credit: Option<U64>) -> Result<u64, RpcError> {
     let credit = credit.map_or(0, |credit| credit.0);
     if credit > u64::from(shared.limits.stream_window_bytes) {
         return Err(RpcError::invalid_params("credit is beyond the stream window"));

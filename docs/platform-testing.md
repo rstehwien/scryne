@@ -76,6 +76,7 @@ unless a test detects fixture programs on a `PATH` of its own.
 | `tests/captures.rs` | The review captures, below |
 | `tests/navigator.rs`, `tests/arrangement.rs`, `tests/editing.rs` | `scry tui`'s navigator, context menus and layout, and editing (specs 018–020), end to end as `tests/tui.rs` runs it |
 | `tests/protocol.rs` | Protocol 0.3 end to end (spec 021): a daemon of another version named on its band and by the CLI, Edit workspace settings… saving and refusing, a settings error on the band, Show in file manager and an executable's confirmation through another daemon's opener seam |
+| `tests/previews.rs` | Spec 023's previews: `file.preview` of a PDF fixture (its first page and page count, with and without `pdfinfo`), a video and audio made with `ffmpeg` in the test, and the cache serving them to a daemon started again with every tool hidden (`SCRYNED_TEST_HIDE_TOOLS`). Each test skips without its tools unless `SCRYNE_TEST_REQUIRE` names them |
 | `tests/conformance.rs` | The Node clients in `app/node/` against `scryned` over private WSS with a throwaway CA: A04 (macOS and Linux), where the independent TypeScript light client and `scry` run the same scenario and their observations must agree, and the WebAssembly core's Node host connecting, synchronizing, attaching, typing and resolving a save conflict. They need Node 24 |
 | `tests/getting_started.rs` | Spec 022's starting and terminal checks: `scry tui` starting a stopped local daemon but never a remote one, nor on a retry after `scry daemon stop`; `scry` alone on a terminal and with piped streams; the keyboard notice once per terminal program, whole at 120 columns; the image check's Does not show and About's Turn on; the started line after the Glyph check and over a lost tab's failure after Reconnect; the keyboard flags pushed and popped only with the protocol and the setting (`SCRY_TEST_KEYBOARD`, `SCRY_TEST_TERMINAL_LOG`). `scryned`'s own `tests/service.rs` covers `scryned service` through its runner seam, and the real service only where `SCRYNE_TEST_REAL_SERVICE=1`, which CI sets |
 | `tests/install.rs` | `scripts/install.sh` (macOS, Linux) or `install.ps1` (Windows) with `--bin` into a temporary prefix: the versions and a prefix off `PATH`, the installed programs running, a reinstall keeping no older copies and a running daemon answering, and the notes for an older daemon or one of another protocol |
@@ -92,7 +93,7 @@ SCRYNE_TEST_BIN=/path/to/scryne-bin cargo test -p scryne-integration-tests
 | Variable | Effect |
 | --- | --- |
 | `SCRYNE_TEST_BIN` | A directory whose `scry` and `scryned` the suite runs instead of building its own, such as a CI artifact; the WebAssembly core too, when it holds `scryne_client.wasm` |
-| `SCRYNE_TEST_REQUIRE` | Programs that must be present, separated by commas or spaces: `sshd`, `podman`, `docker`, `node`, `bash`, `shellcheck`, `pwsh`. A test whose program is missing prints why and passes; when this names the program, it fails instead |
+| `SCRYNE_TEST_REQUIRE` | Programs that must be present, separated by commas or spaces: `sshd`, `podman`, `docker`, `node`, `bash`, `shellcheck`, `pwsh`, `pdftoppm`, `pdfinfo`, `ffmpeg`, `ffprobe`. A test whose program is missing prints why and passes; when this names the program, it fails instead |
 | `SCRYNE_TEST_ROOT` | A directory laid out like the repository whose fixtures, capture scripts, platform scripts and Node clients the tests read, as in the test bundle; by default, the checkout the suite was built in |
 
 CI runs every test on each runner, none skipped: each installs what its
@@ -100,7 +101,7 @@ tests need and names it in `SCRYNE_TEST_REQUIRE`.
 
 | Runner | Installs | `SCRYNE_TEST_REQUIRE` |
 | --- | --- | --- |
-| Ubuntu | Node 24, OpenSSH server, Podman, ShellCheck (Docker, PowerShell and `bash` come with the image) | `node sshd podman docker bash shellcheck pwsh` |
+| Ubuntu | Node 24, OpenSSH server, Podman, ShellCheck, poppler-utils, FFmpeg (Docker, PowerShell and `bash` come with the image) | `node sshd podman docker bash shellcheck pwsh pdftoppm pdfinfo ffmpeg ffprobe` |
 | macOS | Node 24, ShellCheck, PowerShell where the image lacks it (`sshd` and `bash` come with macOS) | `node sshd bash shellcheck pwsh` |
 | Windows | Node 24 (Windows PowerShell comes with Windows) | `node` |
 

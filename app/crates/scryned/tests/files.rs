@@ -274,6 +274,7 @@ fn daemon_at(dir: PathBuf, settings: &Value) -> Daemon {
         opener: Arc::new(Recorder { file: std::env::temp_dir().join("scryned-unused-opener.jsonl"), desktop: false }),
         // A `~` names the test's own folder, never the developer's home.
         home: Some(dir.join("home")),
+        hidden_tools: Vec::new(),
     };
     let shared = Shared::with_adapters(id, limits, Vec::new(), store, ops, workspace, adapters);
     let work = std::fs::canonicalize(dir.join("work")).unwrap();

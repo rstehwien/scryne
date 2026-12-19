@@ -131,6 +131,7 @@ fn daemon_with(settings: &Value, own_path: Option<std::ffi::OsString>) -> Daemon
         own_path,
         opener: Arc::new(Recorder { file: std::env::temp_dir().join("scryned-unused-opener.jsonl"), desktop: false }),
         home: None,
+        hidden_tools: Vec::new(),
     };
     let shared = Shared::with_adapters(id, limits, Vec::new(), store, ops, workspace, adapters);
     let task = scryned::git::start(&shared);

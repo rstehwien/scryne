@@ -61,6 +61,9 @@ pub struct Adapters {
     /// The daemon user's home, which a leading `~` in `host.listFolders`
     /// names: [`crate::names::home`], or a test's folder.
     pub home: Option<std::path::PathBuf>,
+    /// Tool names `file.preview` treats as missing: none, or those a test
+    /// names (`SCRYNED_TEST_HIDE_TOOLS`).
+    pub hidden_tools: Vec<String>,
 }
 
 /// What a connection task is told from outside.
@@ -102,6 +105,8 @@ pub struct Shared {
     pub files: Files,
     pub git: crate::git::Git,
     pub search: crate::search::Search,
+    /// `file.preview`'s tools and cache.
+    pub previews: crate::previews::Previews,
     pub opener: Arc<dyn crate::opener::Opener>,
     /// The daemon user's home (`Adapters::home`).
     pub home: Option<std::path::PathBuf>,
@@ -215,6 +220,7 @@ impl Shared {
                 desktop: false,
             }),
             home: crate::names::home(),
+            hidden_tools: Vec::new(),
         };
         Self::with_adapters(workspace_id, limits, allowed_origins, credentials, ops, workspace, adapters)
     }
@@ -230,12 +236,14 @@ impl Shared {
         workspace: Workspace,
         adapters: Adapters,
     ) -> Arc<Self> {
-        let Adapters { spawner, disk, version, daemon_version, own_path, opener, home } = adapters;
+        let Adapters { spawner, disk, version, daemon_version, own_path, opener, home, hidden_tools } = adapters;
         let incarnation = new_id();
         let files = Files::new(disk, incarnation.clone(), limits.clone(), &workspace.state_dir(), &ops);
         let memory = Memory::daemon(&limits);
         let state = Hub::new(incarnation.clone(), limits.clone(), workspace.initial_rows(), Arc::clone(&memory));
         let terminals = Terminals::new(spawner, workspace.state_dir().join("terminals"));
+        let previews_dir = workspace.state_dir().join("previews").join(workspace_id.as_str());
+        let previews = crate::previews::Previews::new(previews_dir, hidden_tools, own_path.clone());
         let git = crate::git::Git::new(&limits, own_path);
         let shared = Arc::new(Self {
             workspace_id,
@@ -248,6 +256,7 @@ impl Shared {
             files,
             git,
             search: crate::search::Search::default(),
+            previews,
             opener,
             home,
             streams: Arc::new(AtomicUsize::new(0)),

@@ -301,7 +301,7 @@ impl Files {
     /// The file's current version and stamp: a revision this incarnation
     /// minted is checked by metadata, as `file.read` checks it; any other
     /// observation hashes the file, and conflicts unless it is `expected`.
-    fn current(&self, place: &Place, expected: Option<&Revision>) -> Result<(FileVersion, Stamp), RpcError> {
+    pub(crate) fn current(&self, place: &Place, expected: Option<&Revision>) -> Result<(FileVersion, Stamp), RpcError> {
         if let Some(revision) = expected
             && let Some(minted) = self.minted(revision)
         {

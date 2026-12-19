@@ -1,7 +1,7 @@
 # Plan 023-previews
 
 Spec: [023-previews-spec.md](023-previews-spec.md).
-Status: Phase 01 complete (2026-12-19); Phases 02–08 not started. Approved for implementation by the developer's instruction to plan and implement the whole spec in one run (2026-12-19).
+Status: Phases 01–02 complete (2026-12-19); Phases 03–08 not started. Approved for implementation by the developer's instruction to plan and implement the whole spec in one run (2026-12-19).
 
 ## Run rules
 
@@ -170,24 +170,24 @@ Developer observations added to Phase 09: none.
 Goal: `file.preview` returns a PDF's first page, a video's frame and an audio file's details, cached per workspace.
 
 ### Tasks
-- [ ] `scryne-protocol`: `file.preview` params `file`,
+- [x] `scryne-protocol`: `file.preview` params `file`,
       `expectedRevision?`, `width`, `height` (pixels, bounded); result
       the `FileVersion`, `details` (`pages?`, `durationMs?`, `width?`,
       `height?`, `codec?`, `tags?`) and `image?` as a PNG stream, as
       `file.read` returns bytes. `unsupported` data names the missing
       `tool`.
-- [ ] `scryned` `previews/`: `pdftoppm -f 1 -l 1 -png -scale-to`, page
+- [x] `scryned` `previews/`: `pdftoppm -f 1 -l 1 -png -scale-to`, page
       count from `pdfinfo` (the same package) when present, else from
       the PDF's page tree `/Count`; `ffprobe -show_format -show_streams` as JSON; `ffmpeg -ss`
       at a tenth of the duration, one frame, scaled to fit. A timeout
       ends a tool that hangs.
-- [ ] Cache under `state/previews/<workspace>/`, keyed by revision and
+- [x] Cache under `state/previews/<workspace>/`, keyed by revision and
       requested size, 256 MiB per workspace, least recently used evicted
       first.
-- [ ] Seam `SCRYNED_TEST_HIDE_TOOLS` (`paths.rs`).
-- [ ] `require.rs` learns `pdftoppm`, `ffmpeg`, `ffprobe`; CI's Linux
+- [x] Seam `SCRYNED_TEST_HIDE_TOOLS` (`paths.rs`).
+- [x] `require.rs` learns `pdftoppm`, `ffmpeg`, `ffprobe`; CI's Linux
       job installs `poppler-utils ffmpeg` and requires them.
-- [ ] Docs: `file.preview`, the cache, an example.
+- [x] Docs: `file.preview`, the cache, an example.
 
 ### Acceptance criteria
 - `scryned/tests/previews.rs`: with a tool hidden, `unsupported` names
@@ -208,6 +208,91 @@ Goal: `file.preview` returns a PDF's first page, a video's frame and an audio fi
 ### Notes
 - A test fixture PDF is a small hand-written file under
   `integration-tests/fixtures/`.
+
+### Evidence
+
+Modules changed:
+- `scryne-protocol` `methods.rs`: `FilePreview` (width and height
+  1..`PREVIEW_PIXELS` = 4096), `PreviewDetails`, `Preview`; `file.preview`
+  a query, 78 methods.
+- `scryned`: new `previews/` — `mod.rs` (`Previews` on `Shared`; the
+  handler: observe, cache, make with at most two at once, check the file
+  unchanged, keep, announce the PNG as `file.read` does), `tools.rs`
+  (`Finder`: login `PATH`, then the daemon's, hidden names never found;
+  `run`: no input, bounded output, killed at 60 s; `missing` is
+  `unsupported` with `details.tool`; Windows paths lose `\\?\`),
+  `pdf.rs` (`pdftoppm` arguments fitting the page by its longer side from
+  `pdfinfo`'s page size, else `-scale-to` the box's shorter side; `pdfinfo`
+  parsing; the page tree's largest `/Type /Pages` `/Count`; decimals read
+  as thousandths without floats), `media.rs` (`ffprobe` JSON to details:
+  video unless only cover art, tags bounded; `ffmpeg` frame arguments,
+  scaled down only, through `file:`), `cache.rs` (one file per entry under
+  `state/previews/<workspace>/`, LRU by use, order kept in file mtimes,
+  256 MiB budget). `paths.rs` (`test_hide_tools` from
+  `SCRYNED_TEST_HIDE_TOOLS`), `server/mod.rs` (`Adapters.hidden_tools`,
+  `Shared.previews`), `daemon.rs` (passes and logs the seam),
+  `server/dispatch.rs` (the arm), `files/{calls,archive,observe}.rs`
+  (`blocking`, `download`, `credit`, `current`, `opened` now `pub(crate)`).
+- `integration-tests`: `require.rs` names the preview tools;
+  `fixtures/previews/two-pages.pdf` (hand-written, 650 bytes, binary in
+  `.gitattributes`); `world.rs` and every test-built `Paths`/`Adapters`
+  gain the new empty field.
+- CI: both Ubuntu jobs install `poppler-utils ffmpeg` and require
+  `pdftoppm pdfinfo ffmpeg ffprobe`.
+- Docs: `scryned-protocol.md` (Status, light profile, evolution, the
+  `file.preview` row, rules, details table, cache, three exchanges, the
+  bounds after the limit table), `platform-testing.md` (the variable, the
+  Ubuntu runner row, `tests/previews.rs`).
+
+Tests added:
+- `scryne-protocol` `methods::tests::file_preview_takes_a_bounded_size_and_gives_details_and_an_image`.
+- `scryned` `previews::pdf::tests` (4), `previews::media::tests` (3),
+  `previews::tools::tests::hidden_names_are_a_comma_list`,
+  `a_run_is_bounded_in_output_and_time` (Unix: overflow, a hung tool
+  stopped at its timeout, a vanished program).
+- `scryned/tests/previews.rs`: `a_tool_the_host_lacks_is_unsupported_naming_it`
+  (pdftoppm by name and by first bytes, ffprobe; a stale revision
+  conflicts first; sizes 0 and 4097 are `-32602`),
+  `the_cache_hits_by_content_and_size_and_evicts_the_least_recently_used`
+  (also: an entry over the budget is not kept; a new cache reads the old).
+- `integration-tests/tests/previews.rs` (new):
+  `a_pdf_gives_its_first_page_and_its_page_count` (640×320 and 100×50
+  PNGs, two pages; with `pdfinfo` hidden, two pages from the page tree),
+  `a_video_gives_a_frame_and_its_details_and_audio_its_details` (2000 ms,
+  64×48 mpeg4, frame not scaled up, 32×24 scaled down; flac 1500 ms with
+  title and artist, no image), `a_second_request_is_served_from_the_cache`
+  (a daemon restarted with every tool hidden serves the same page and
+  frame; another size names `pdftoppm`). All ran here, none skipped.
+- `paths.rs` `overrides_win_…` checks the seam.
+
+Test count: 1325 before, 1340 after (`cargo test --workspace`, Linux).
+
+Expected text changed: `methods.rs` `every_method_has_a_class`, 77
+methods to 78.
+
+Checks: `cargo fmt --check` pass; `cargo clippy` (pedantic, `-D warnings`)
+pass; `cargo test --workspace` pass (1340); wasm32 `scryne-protocol` pass;
+wasm32 `scryne-client` pass; Windows clippy pass; Windows build pass;
+`cargo audit` pass (8 allowed warnings, unchanged); `cargo deny check
+licenses` pass. No crate added.
+
+Deviations:
+- `file.preview` takes `credit?`, as `file.read` does, so a client
+  needs no `stream.credit` before a small image flows.
+- The cache key is the file's SHA-256 (which its revision binds) with the
+  size, not the revision itself: revisions are minted per incarnation, so
+  a revision key would miss after every restart.
+- Errors the plan did not name: a failing tool is `io` with
+  `details.reason` `"tool"`; a tool past 60 s is `deadline` with
+  `details.tool`; a file `ffprobe` reads no video or audio in is
+  `unsupported` without a `tool`; an image over `fileChunkBytes` is
+  `limit`; a file changed meanwhile is `unstable`.
+- A PDF is known by `.pdf` or `%PDF-`; anything else goes to `ffprobe`,
+  so a hidden or missing `ffprobe` names `ffprobe` for any non-PDF file.
+- CI and `require.rs` also name `pdfinfo` (the PDF test needs it; it
+  comes with `poppler-utils`).
+
+Developer observations added to Phase 09: none.
 
 ## Phase 03 - Binary files and the fallback
 

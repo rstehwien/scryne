@@ -164,7 +164,7 @@ pub struct Range {
 }
 
 impl Files {
-    pub(super) fn opened(&self, place: &Place, confine: Option<&Confine>) -> Result<(PathBuf, File), RpcError> {
+    pub(crate) fn opened(&self, place: &Place, confine: Option<&Confine>) -> Result<(PathBuf, File), RpcError> {
         let target = self.disk.resolve(&place.entry).map_err(|error| fs_error(&error, "The file"))?;
         let file = self.disk.open(&target).map_err(|error| {
             // Windows refuses to open a directory as a file at all.

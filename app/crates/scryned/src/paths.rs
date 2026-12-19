@@ -38,6 +38,11 @@ pub struct Paths {
     /// to anything but empty, as a daemon started outside a desktop session
     /// does.
     pub test_no_desktop: bool,
+    /// For tests only: tool names `file.preview` treats as missing, from
+    /// `SCRYNED_TEST_HIDE_TOOLS`, a comma-separated list such as
+    /// `pdftoppm,ffmpeg`, so a test sees a host without a tool that its own
+    /// machine has.
+    pub test_hide_tools: Vec<String>,
 }
 
 impl Paths {
@@ -62,6 +67,9 @@ impl Paths {
         let test_program_version = claimed_release(env)?;
         let test_opener = overridden(env, "SCRYNED_TEST_OPENER")?;
         let test_no_desktop = env("SCRYNED_TEST_NO_DESKTOP").is_some_and(|value| !value.is_empty());
+        let test_hide_tools = env("SCRYNED_TEST_HIDE_TOOLS")
+            .map(|list| crate::previews::tools::hidden_names(&list.to_string_lossy()))
+            .unwrap_or_default();
         Ok(Self {
             settings,
             state,
@@ -71,6 +79,7 @@ impl Paths {
             test_program_version,
             test_opener,
             test_no_desktop,
+            test_hide_tools,
         })
     }
 
@@ -224,6 +233,9 @@ mod tests {
         assert!(!p.test_no_desktop, "the recorder has a desktop unless a test says it has none");
         assert!(paths(&[("HOME", "/h"), ("SCRYNED_TEST_NO_DESKTOP", "1")]).unwrap().test_no_desktop);
         assert!(!paths(&[("HOME", "/h"), ("SCRYNED_TEST_NO_DESKTOP", "")]).unwrap().test_no_desktop);
+        assert_eq!(p.test_hide_tools, Vec::<String>::new(), "every tool on the host is found unless a test hides it");
+        let hidden = paths(&[("HOME", "/h"), ("SCRYNED_TEST_HIDE_TOOLS", "pdftoppm, ffprobe")]).unwrap();
+        assert_eq!(hidden.test_hide_tools, ["pdftoppm", "ffprobe"]);
     }
 
     #[cfg(target_os = "linux")]

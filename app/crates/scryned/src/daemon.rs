@@ -197,6 +197,9 @@ pub async fn start(paths: &Paths, settings: Settings, clock: Clock) -> io::Resul
         }
         None => VERSION,
     };
+    if !paths.test_hide_tools.is_empty() {
+        crate::log!("file.preview treats {} as missing (SCRYNED_TEST_HIDE_TOOLS)", paths.test_hide_tools.join(", "));
+    }
     if let Some(version) = &paths.test_program_version {
         crate::log!("giving daemonVersion {version} (SCRYNED_TEST_VERSION)");
     }
@@ -215,6 +218,7 @@ pub async fn start(paths: &Paths, settings: Settings, clock: Clock) -> io::Resul
             own_path: std::env::var_os("PATH"),
             opener,
             home: crate::names::home(),
+            hidden_tools: paths.test_hide_tools.clone(),
         },
     );
     // A settings.jsonc left beside a missing settings.toml is named.

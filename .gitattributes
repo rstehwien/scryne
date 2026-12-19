@@ -8,3 +8,6 @@
 # Windows checkout with core.autocrlf would give its text files CRLF, which
 # the TUI shows (`UTF-8 · CRLF`) and the captures do not expect.
 app/integration-tests/fixtures/** text=auto eol=lf
+
+# A PDF fixture's cross-reference table counts bytes: it is never converted.
+app/integration-tests/fixtures/**/*.pdf binary

@@ -80,6 +80,7 @@ async fn start_beside(text: Option<&str>, old: Option<&str>) -> Daemon {
         test_program_version: None,
         test_opener: None,
         test_no_desktop: false,
+        test_hide_tools: Vec::new(),
     };
     std::fs::create_dir_all(paths.settings.parent().unwrap()).unwrap();
     if let Some(text) = text {

@@ -19,6 +19,7 @@ pub mod opener;
 pub mod ops;
 pub mod paths;
 pub mod platform;
+pub mod previews;
 pub mod search;
 pub mod server;
 pub mod service;
