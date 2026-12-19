@@ -1,0 +1,256 @@
+# Plan 023-previews
+
+Spec: [023-previews-spec.md](023-previews-spec.md).
+Status: not started. Approved for implementation by the developer's instruction to plan and implement the whole spec in one run (2026-12-19).
+
+## Run rules
+
+Phases 01–08 run one at a time, each in a fresh subagent, with a commit at
+each phase's end; Phase 09 is the developer's.
+
+- Pass all nine checks in `AGENTS.md` before marking a phase complete,
+  the wasm32 builds, the Windows cross-build and `cargo audit` included.
+- Phase 01 sets protocol 0.4 and `scryned` 0.4.0. Later phases change the
+  0.4 contract without another bump, and each updates
+  `docs/scryned-protocol.md` for its own change, so
+  `scryne-protocol/tests/golden.rs` decodes every example.
+- New crates, daemon only unless named: `zip` (deflate only, no default
+  features), `tar`, an xz reader and a zstd reader (Phase 01); a YAML
+  parser that keeps key order (`scry`, Phase 04); `csv` (`scry`, Phase
+  05). Prefer pure-Rust decoders. Each passes `cargo deny check
+  licenses` with no new license in `deny.toml`. Stop and report if any
+  other crate seems needed.
+- The daemon runs `pdftoppm`, `ffmpeg` and `ffprobe` as programs, found
+  with `detect::lookup`; it never installs anything.
+- Tests never touch the developer's daemon, home or installed programs.
+  A test that needs a preview tool skips when it is missing, unless
+  `SCRYNE_TEST_REQUIRE` names it.
+- New seams, each documented where its variable is read:
+  `SCRYNED_TEST_HIDE_TOOLS` (Phase 02), a comma-separated list of tool
+  names the daemon treats as missing.
+- Daemon behaviour is tested in process in `app/crates/scryned/tests/`
+  (new `previews.rs`). Tests needing the tools, and client and TUI
+  tests, go end to end in `app/integration-tests/tests/` (new
+  `previews.rs`); model tests sit beside their module. Visible states
+  get review captures in the three themes of `tests/captures.rs`.
+- Change an existing test's expected text only where the output itself
+  changed; Evidence lists each.
+- Each phase ends with an Evidence block: modules changed, tests added,
+  test count, check results, deviations, and developer observations
+  added to Phase 09.
+- An agent never marks a developer observation passed, and an
+  observation never stops the run.
+
+## Gaps
+
+- `app/crates/scry/src/tui/docview.rs:645`: every opened document is read whole up to 16 MiB; archives, PDF and media must not be.
+- `app/crates/scry/src/tui/docview.rs:1617`: a binary file's Source draws a sentence; the switch has no unavailable state for it.
+- `app/crates/scryne-protocol/src/methods.rs:1947`: `file.read` is the only content method; 0.4 adds `file.archive` and `file.preview`.
+- `app/integration-tests/src/require.rs:7`: the required-program list has no preview tools, and `scryned`'s own tests cannot use it.
+- The spec bounds no archive listing; Phase 01 sets the bound under "Availability and resource limits".
+
+## Phase 01 - Protocol 0.4 and archive listings
+
+Goal: `scryned` and every client speak 0.4, and `file.archive` lists an archive's entries on the daemon.
+
+### Tasks
+- [ ] `VERSION` 0.4 (`types.rs`), `scryned` 0.4.0, and every 0.3
+      reader of version output: `rows.sh`, `rows.ps1`, `run.rs` tests,
+      `tests/conformance.rs`, `scryne-client` `wasm.rs`, Node
+      `scryne.ts`, `a04.ts` and `wasm-host.mjs`.
+- [ ] `scryne-protocol`: `file.archive`, a query paged as `file.list`:
+      params `file`, `expectedRevision?`, page fields; each page carries
+      the archive's `FileVersion` and entries `{segments, kind, length,
+      modifiedAt}`, in archive order. Errors: `unsupported` for an
+      unknown format, `conflict` for a stale revision.
+- [ ] `scryned` `files/archive.rs`: zip, tar, tar.gz, tgz, tar.xz,
+      tar.zst, by extension then by magic bytes; reads the listing only,
+      streaming, and stops at 100,000 entries with `truncated: true`.
+- [ ] Docs: Status and evolution say 0.4; `file.archive` under Files;
+      the bound under "Availability and resource limits"; an example
+      exchange.
+
+### Acceptance criteria
+- `scryned/tests/previews.rs`: each format lists its fixture's entries
+  with sizes and dates (fixtures built in the test with the same
+  crates); a truncated listing; an unknown format is `unsupported`.
+- `connection.rs`: a 0.3 client gets `-32002` with both versions.
+- `tests/conformance.rs`: the Node clients and the WebAssembly host pass
+  against 0.4.
+
+### Out of scope
+- The TUI tree (Phase 06).
+
+### Risks / blockers
+- An xz or zstd crate that does not cross-build for `windows-gnu`; stop
+  and report rather than vendoring C.
+
+## Phase 02 - PDF and media previews on the daemon
+
+Goal: `file.preview` returns a PDF's first page, a video's frame and an audio file's details, cached per workspace.
+
+### Tasks
+- [ ] `scryne-protocol`: `file.preview` params `file`,
+      `expectedRevision?`, `width`, `height` (pixels, bounded); result
+      the `FileVersion`, `details` (`pages?`, `durationMs?`, `width?`,
+      `height?`, `codec?`, `tags?`) and `image?` as a PNG stream, as
+      `file.read` returns bytes. `unsupported` data names the missing
+      `tool`.
+- [ ] `scryned` `previews/`: `pdftoppm -f 1 -l 1 -png -scale-to`, page
+      count from `pdfinfo` (the same package) when present, else from
+      the PDF's page tree `/Count`; `ffprobe -show_format -show_streams` as JSON; `ffmpeg -ss`
+      at a tenth of the duration, one frame, scaled to fit. A timeout
+      ends a tool that hangs.
+- [ ] Cache under `state/previews/<workspace>/`, keyed by revision and
+      requested size, 256 MiB per workspace, least recently used evicted
+      first.
+- [ ] Seam `SCRYNED_TEST_HIDE_TOOLS` (`paths.rs`).
+- [ ] `require.rs` learns `pdftoppm`, `ffmpeg`, `ffprobe`; CI's Linux
+      job installs `poppler-utils ffmpeg` and requires them.
+- [ ] Docs: `file.preview`, the cache, an example.
+
+### Acceptance criteria
+- `scryned/tests/previews.rs`: with a tool hidden, `unsupported` names
+  it; a cache unit test hits by revision and size and evicts past a
+  small budget.
+- `integration-tests/tests/previews.rs`: a PDF fixture gives a PNG and
+  its page count, a video (made by `ffmpeg` in the test) gives a frame
+  and duration, audio gives duration, codec and tags; a second request
+  is served from the cache.
+
+### Out of scope
+- Drawing them (Phase 06).
+
+### Risks / blockers
+- `pdfinfo` may be absent where `pdftoppm` is present; the page count
+  must not need it.
+
+### Notes
+- A test fixture PDF is a small hand-written file under
+  `integration-tests/fixtures/`.
+
+## Phase 03 - Binary files and the fallback
+
+Goal: a binary file has Source unavailable and shows in Preview, and every unshowable file draws the one-line fallback.
+
+### Tasks
+- [ ] `document.rs` `Format` gains `Data`, `Table`, `Archive`, `Pdf`,
+      `Video`, `Audio`; formats added later draw the fallback until
+      their phase.
+- [ ] The presentation switch shows Source unavailable for a binary
+      file, its reason `binary file` in the status line on hover; a
+      binary file opens in Preview. Diff says there is no text to
+      compare.
+- [ ] `tui/fallback.rs`: icon, reason, `[ Source ]` for text files,
+      `[ Open in default app ]`; cut with `…`, full reason on hover.
+      Reasons: too large, unknown binary, missing tool (naming it), no
+      images (half-block shown), read error.
+
+### Acceptance criteria
+- Model tests per spec Acceptance 2, and the fallback cut at narrow
+  widths with its full reason on hover.
+
+### Out of scope
+- A hex Source view (a `TODO.md` candidate, Phase 08).
+
+## Phase 04 - JSON, YAML and TOML
+
+Goal: data files show formatted, highlighted and foldable in Preview, with parse errors placed.
+
+### Tasks
+- [ ] `tui/data.rs`: parse to one ordered tree (`serde_json` with
+      `preserve_order`, `toml_edit`, the YAML crate), format in the
+      file's own syntax, highlight through `highlight.rs`.
+- [ ] `▸`/`▾` per object and array in `gutter`; a click, or Enter with
+      the Preview caret on its line, folds and unfolds.
+- [ ] A parse error shows its line and column, then the source.
+- [ ] Above 16 MiB, the fallback says too large to format.
+
+### Acceptance criteria
+- Model tests per spec Acceptance 1 for each format: key order kept,
+  fold and unfold, error position.
+
+### Risks / blockers
+- Folding state must survive a Following file refresh where the path
+  still exists.
+
+## Phase 05 - CSV and TSV tables
+
+Goal: CSV and TSV show as a table of the first 1000 rows, with the notice row when cut short.
+
+### Tasks
+- [ ] `tui/table.rs`: header on `surface.strip`, one-cell gaps,
+      columns as wide as their widest shown cell up to a third of the
+      view, cut with `…`.
+- [ ] Count every row; past 1000, the notice row spans every column,
+      `text.muted`, and scrolling to the end reaches it.
+- [ ] Sideways scrolling for tables wider than the view, as Source.
+
+### Acceptance criteria
+- Model tests: a long column cut at a third; 1001 rows end with
+  `Showing 1,000 of 1,001 rows · Source shows all`, reached by scrolling
+  to the end; 1000 rows have no notice.
+
+## Phase 06 - Archives, PDF and media in the TUI
+
+Goal: Preview draws archive trees and PDF, video and audio previews from the daemon, without reading those files whole.
+
+### Tasks
+- [ ] `scryne-client` and `scry` `files.rs`: archive and preview
+      commands; `scry tui` opens these formats with `file.stat` and the
+      new call, never `file.read`.
+- [ ] Archive: a tree of entries, folders first, size and date columns,
+      drawn as navigator rows; entries do not open.
+- [ ] PDF and video: the image through the existing picture path at the
+      view's pixel size, then the details block; audio: details only.
+- [ ] `unsupported` with a tool draws the fallback naming it.
+
+### Acceptance criteria
+- Model tests: tree order and columns; details text; the fallback for a
+  missing tool.
+
+## Phase 07 - Fixtures, end-to-end tests and captures
+
+Goal: each type opens in Preview on a temporary daemon, and captures show every preview.
+
+### Tasks
+- [ ] Sandbox `notes` gains one file of each type: JSON, YAML, TOML,
+      CSV of 1001 rows, TSV, zip, tar.gz, PDF, a short video, audio and
+      an unknown binary; beta's `beacon` gains an archive.
+- [ ] `tests/previews.rs`: each fixture in Preview; beta's archive
+      listed while the daemon's read counter shows no whole-file read.
+- [ ] Capture `45-previews`: each preview, the cut-short table and a
+      fallback.
+
+### Acceptance criteria
+- Spec Acceptance 5 and 6; captures pass the colour checks.
+
+### Risks / blockers
+- Media fixtures must stay small (a few KiB) and drawn deterministically
+  in captures; tests needing the tools skip without them.
+
+## Phase 08 - Walkthrough and docs
+
+Goal: docs describe 023 as built.
+
+### Tasks
+- [ ] `docs/tui-design.md` Previews, `docs/handoff.md`,
+      `docs/tui-walkthrough.md` a previews scenario, `TODO.md` 023 state
+      and a hex Source candidate.
+
+### Acceptance criteria
+- `tests/docs.rs` passes.
+
+## Phase 09 - Developer testing
+
+Goal: the developer records the observations no test can make.
+
+### Tasks
+- [ ] PDF pages and video frames in Kitty, iTerm2, WezTerm and Windows
+      Terminal. Not automated: graphics protocols are drawn by the
+      terminal emulator.
+- [ ] Compare capture `45-previews` with the Values table in each
+      theme. Not automated: visual judgment.
+
+### Acceptance criteria
+- The developer marks each observation passed, failed or deferred.
