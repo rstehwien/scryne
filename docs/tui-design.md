@@ -720,9 +720,10 @@ Every empty panel says what goes there and offers its action as a button. `scrip
 
 # Client state and implementation boundaries
 
-Scry speaks protocol 0.3 ([reference](scryned-protocol.md)), which spec 021
-completed: detected launch profiles, which give New agent here and New shell
-here their choices without hand-written settings, the daemon's Git program
+Scry speaks protocol 0.4 ([reference](scryned-protocol.md)), which adds
+spec 023's archive listings to protocol 0.3. Spec 021 completed 0.3:
+detected launch profiles, which give New agent here and New shell here their
+choices without hand-written settings, the daemon's Git program
 (shown in About), daemon settings in TOML edited from Scry and reloaded,
 opening on any workspace's host, resize admission and folder completion
 anywhere on the host. The [next-contract document](scryned-protocol-next.md)

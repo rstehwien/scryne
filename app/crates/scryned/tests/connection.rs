@@ -83,7 +83,7 @@ async fn open(daemon: &Daemon) -> Ws {
 
 fn initialize(id: &str, secret: &str) -> Value {
     json!({"jsonrpc":"2.0","id":id,"method":"connection.initialize","params":{
-        "version":{"major":0,"minor":3},
+        "version":{"major":0,"minor":4},
         "workspaceId":"w1","client":{"installationId":"i1","instanceId":"r1","name":"test","version":"0",
         "kind":"cli","profile":"light"},"auth":{"kind":"token","secret":secret}}})
 }
@@ -133,8 +133,8 @@ async fn initialize_reports_identity_and_every_limit() {
     let result = next(&mut ws).await.unwrap()["result"].clone();
     assert_eq!(result["workspaceId"], "w1");
     assert_eq!(result["credentialId"], "cRoot");
-    assert_eq!(result["version"], json!({"major":0,"minor":3}));
-    assert!(result.get("capabilities").is_none(), "0.3 negotiates no capabilities");
+    assert_eq!(result["version"], json!({"major":0,"minor":4}));
+    assert!(result.get("capabilities").is_none(), "0.4 negotiates no capabilities");
     assert_eq!(result["limits"].as_object().unwrap().len(), scryne_protocol::limits::KEYS.len());
     assert_eq!(result["limits"]["streamsPerConnection"], 128);
     let again = call(&mut ws, "r2", "connection.initialize", initialize("x", &daemon.secret)["params"].clone()).await;
@@ -164,23 +164,34 @@ async fn unauthenticated_connections_may_only_initialize() {
     assert_eq!(next(&mut ws).await, Err(Some(1008)));
 }
 
-/// Protocol 0.3: one exact version. A mismatch names both versions, then
+/// Protocol 0.4: one exact version. A mismatch names both versions, then
 /// closes 1008, whatever else the initialize holds, so a client of a later
-/// shape still learns them; an unauthenticated one learns nothing.
+/// shape still learns them; an unauthenticated one learns nothing. A 0.3
+/// client, of the shape 0.4 keeps, is refused the same way.
 #[tokio::test]
 async fn a_version_mismatch_names_both_versions_after_authentication() {
     let daemon = daemon();
-    let ours = json!({"major":0,"minor":3});
+    let ours = json!({"major":0,"minor":4});
+    let mut previous = initialize("r1", &daemon.secret);
+    previous["params"]["version"] = json!({"major":0,"minor":3});
+    let mut ws = open(&daemon).await;
+    send(&mut ws, &previous).await;
+    let reply = next(&mut ws).await.unwrap();
+    assert_eq!(code(&reply), -32002, "{reply}");
+    assert_eq!(reply["error"]["data"]["kind"], "incompatible");
+    assert_eq!(reply["error"]["message"], "This daemon speaks protocol 0.4; the client speaks 0.3", "{reply}");
+    let details = &reply["error"]["data"]["details"];
+    assert_eq!((&details["clientVersion"], &details["serverVersion"]), (&json!({"major":0,"minor":3}), &ours));
+    assert_eq!(next(&mut ws).await, Err(Some(1008)));
     let mut later = initialize("r1", &daemon.secret);
-    later["params"]["version"] = json!({"major":0,"minor":4});
+    later["params"]["version"] = json!({"major":0,"minor":5});
     later["params"]["somethingNew"] = json!(true);
     let mut ws = open(&daemon).await;
     send(&mut ws, &later).await;
     let reply = next(&mut ws).await.unwrap();
     assert_eq!(code(&reply), -32002, "{reply}");
-    assert_eq!(reply["error"]["data"]["kind"], "incompatible");
     let details = &reply["error"]["data"]["details"];
-    assert_eq!((&details["clientVersion"], &details["serverVersion"]), (&json!({"major":0,"minor":4}), &ours));
+    assert_eq!((&details["clientVersion"], &details["serverVersion"]), (&json!({"major":0,"minor":5}), &ours));
     assert_eq!(next(&mut ws).await, Err(Some(1008)));
     // A 0.2 client's shape reads as 0.2.
     let mut older = initialize("r1", &daemon.secret);
@@ -203,7 +214,7 @@ async fn a_version_mismatch_names_both_versions_after_authentication() {
     assert_eq!(code(&reply), -32001, "{reply}");
     assert!(!reply.to_string().contains("Version"), "no version revealed: {reply}");
     assert_eq!(next(&mut ws).await, Err(Some(1008)));
-    // A matching version with a field 0.3 does not know is still refused.
+    // A matching version with a field 0.4 does not know is still refused.
     let mut unknown = initialize("r1", &daemon.secret);
     unknown["params"]["somethingNew"] = json!(true);
     let mut ws = open(&daemon).await;

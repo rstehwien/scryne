@@ -121,7 +121,7 @@ async fn daemon_version(paths: &Paths) -> String {
     request.headers_mut().insert("sec-websocket-protocol", "scryne.rpc".parse().unwrap());
     let (mut ws, _) = tokio_tungstenite::client_async(request, client).await.unwrap();
     let initialize = json!({"jsonrpc":"2.0","id":"q1","method":"connection.initialize","params":{
-        "version":{"major":0,"minor":3},"workspaceId":running.shared.workspace_id,
+        "version":{"major":0,"minor":4},"workspaceId":running.shared.workspace_id,
         "client":{"installationId":"i1","instanceId":"r1","name":"test","version":"0","kind":"cli","profile":"light"},
         "auth":{"kind":"token","secret":secret}}});
     ws.send(Message::Text(initialize.to_string().into())).await.unwrap();

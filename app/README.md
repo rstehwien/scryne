@@ -1,7 +1,7 @@
 # Scryne workspace
 
 This Rust workspace builds `scryned`, the per-user daemon that serves
-[protocol 0.3](../docs/scryned-protocol.md), its client `scry` (the terminal UI
+[protocol 0.4](../docs/scryned-protocol.md), its client `scry` (the terminal UI
 and the command line), and the crates they are built from. The numbered specs
 in [specs/](../specs) and [TODO](../TODO.md) say what is built and what comes
 next; the [getting-started guide](../docs/getting-started.md) is for using it.
@@ -35,7 +35,7 @@ reports it. Without one, `scry` starts the local daemon when none answers.
 
 | Crate | Holds |
 | --- | --- |
-| `crates/scryne-protocol` | Protocol 0.3 types, envelopes, frames, `screen-v1` and limits, with no I/O; builds for wasm32. Its tests round-trip every example in the reference and the conformance fixtures |
+| `crates/scryne-protocol` | Protocol 0.4 types, envelopes, frames, `screen-v1` and limits, with no I/O; builds for wasm32. Its tests round-trip every example in the reference and the conformance fixtures |
 | `crates/scryne-status` | A session's status from its output and input: OSC reports, watch patterns and the status model |
 | `crates/scryned` | The daemon: WSS listener, credentials, operation journal, terminal model, detached launcher and log, `service/` (the login service), and `platform/` adapters (PTY or ConPTY and job objects, protected storage, file publication, detached launch) for Unix and Windows |
 | `crates/scryne-client` | The client core every client shares: connection state machine, heartbeat, reconnect backoff, daemons keyed by workspace and pending-operation records, with no I/O; `light.rs` drives a whole light client from host events. Its wasm32 build is a WebAssembly module for JavaScript hosts (`wasm.rs`) |

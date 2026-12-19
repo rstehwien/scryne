@@ -126,7 +126,7 @@ async fn connect(daemon: &Daemon) -> Client {
     let init = client
         .call(
             "connection.initialize",
-            json!({"version":{"major":0,"minor":3},"workspaceId":workspace,"client":{"installationId":"i1",
+            json!({"version":{"major":0,"minor":4},"workspaceId":workspace,"client":{"installationId":"i1",
                 "instanceId":"r1","name":"test","version":"0","kind":"cli","profile":"light"},
                 "auth":{"kind":"token","secret":daemon.secret}}),
         )

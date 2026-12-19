@@ -2446,10 +2446,10 @@ each open request in a file instead of opening anything.
 ### 16.1 A workspace of another protocol version
 
 1. `scripts/tui-sandbox.sh --reset --no-tui`. Then start beta again,
-   claiming protocol 0.4:
+   claiming protocol 0.5:
    ```
    scripts/tui-sandbox.sh --stop beta
-   SCRYNED_TEST_PROTOCOL_VERSION=0.4 scripts/tui-sandbox.sh --no-tui
+   SCRYNED_TEST_PROTOCOL_VERSION=0.5 scripts/tui-sandbox.sh --no-tui
    ```
 2. From another terminal, with the sandbox's environment:
    `scry --connection beta ls`, then `scry --connection beta version`,
@@ -2459,20 +2459,20 @@ each open request in a file instead of opening anything.
 4. About (Ctrl+K ? a). Press Esc, and quit (Ctrl+Q).
 
 **Expected:**
-- Step 2: `ls` exits 1 with `scry: this scry speaks protocol 0.3 and the
-  daemon protocol 0.4: install a scry and scryned that speak the same
-  protocol version`. `version` prints `scry 0.1.0  protocol 0.3` and then
+- Step 2: `ls` exits 1 with `scry: this scry speaks protocol 0.4 and the
+  daemon protocol 0.5: install a scry and scryned that speak the same
+  protocol version`. `version` prints `scry 0.1.0  protocol 0.4` and then
   `scryned  unreachable:` with the same sentence. `scry version`, against
-  alpha, prints `scryned 0.3.0  protocol 0.3  workspace …`, then `git`, the Git
+  alpha, prints `scryned 0.4.0  protocol 0.4  workspace …`, then `git`, the Git
   program alpha's daemon found and its version (`/usr/bin/git  git version
   …` on most Linux hosts).
 - Step 3: beta's band reads `▣ beta  wss ✗`, with the same sentence under
   it and `Projects not yet known`. Alpha is untouched: atlas expands and
   `README.md` opens.
-- Step 4: About lists alpha with `scryned 0.3.0 · protocol 0.3`, its route,
+- Step 4: About lists alpha with `scryned 0.4.0 · protocol 0.4`, its route,
   `live`, and the line `Git /usr/bin/git · git version …`; beta with
   `scryned version unavailable` and `remote route · incompatible`.
-- The next `--reset` starts beta at protocol 0.3 again.
+- The next `--reset` starts beta at protocol 0.4 again.
 
 ### 16.2 Detected profiles, Edit workspace settings… and `scry profiles`
 
@@ -2744,7 +2744,7 @@ run by the agent.
 **Expected:**
 - Step 2: `install: building scry and scryned (release)`, cargo's output,
   then `install: installed scry and scryned in …/app/target/install-try`,
-  `scry 0.1.0 (protocol 0.3, build dev)`, `scryned 0.3.0 (protocol 0.3,
+  `scry 0.1.0 (protocol 0.4, build dev)`, `scryned 0.4.0 (protocol 0.4,
   build dev)`, and `install: …/app/target/install-try is not on PATH; add
   it in your shell's profile, for example: export PATH="…:$PATH"`. Nothing
   more: alpha's daemon is as new as the installed `scryned`.
@@ -2758,8 +2758,8 @@ Continues from 17.1, in the same terminal.
 
 1. Install a `scryned` that claims to be newer than alpha's:
    ```
-   SCRYNED_TEST_VERSION=0.3.9 scripts/install.sh --prefix app/target/install-try --bin app/target/release
-   SCRYNED_TEST_VERSION=0.3.9 app/target/install-try/scry version
+   SCRYNED_TEST_VERSION=0.4.9 scripts/install.sh --prefix app/target/install-try --bin app/target/release
+   SCRYNED_TEST_VERSION=0.4.9 app/target/install-try/scry version
    ```
 2. Start alpha again, speaking protocol 0.2, and install again:
    ```
@@ -2770,22 +2770,22 @@ Continues from 17.1, in the same terminal.
    ```
 
 **Expected:**
-- Step 1: the script prints `scryned 0.3.9 (protocol 0.3, build dev)` and
-  ends with `install: scryned 0.3.9 is installed and the running daemon is
-  0.3.0: `scry daemon inspect` shows its revision, then `scry daemon retire
+- Step 1: the script prints `scryned 0.4.9 (protocol 0.4, build dev)` and
+  ends with `install: scryned 0.4.9 is installed and the running daemon is
+  0.4.0: `scry daemon inspect` shows its revision, then `scry daemon retire
   --rev REV` lets it exit once its sessions end, and the next start runs
-  0.3.9`. Alpha keeps running. `scry version`
-  prints `scry 0.1.0  protocol 0.3`, the `scryned` and `git` lines for
+  0.4.9`. Alpha keeps running. `scry version`
+  prints `scry 0.1.0  protocol 0.4`, the `scryned` and `git` lines for
   alpha, and the same sentence after `note`.
 - Step 2: the script ends with `install: the running scryned speaks
-  protocol 0.2 and this scry 0.3, so this scry cannot reach it: with a scry
+  protocol 0.2 and this scry 0.4, so this scry cannot reach it: with a scry
   of protocol 0.2, `scry daemon inspect` shows its revision, then `scry
   daemon retire --rev REV` lets it exit once its sessions end, or `scry
   daemon stop --rev REV --session ID`, a --session for each running session
   `scry ls` lists, ends them now`. `scry version` prints `scryned
-  unreachable: this scry speaks protocol 0.3 and the daemon protocol 0.2: …`
+  unreachable: this scry speaks protocol 0.4 and the daemon protocol 0.2: …`
   and the same `note`.
-- The next `--reset` starts alpha at protocol 0.3 again.
+- The next `--reset` starts alpha at protocol 0.4 again.
 
 ### 17.3 `scryned service`, recorded
 

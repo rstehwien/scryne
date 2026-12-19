@@ -493,9 +493,9 @@ mod tests {
     fn a_mismatch_names_both_versions_and_needs_intervention() {
         let v = |major, minor| Version { major, minor };
         let mismatch = json!({"code":-32002,"message":"Incompatible protocol version","data":{"kind":"incompatible",
-            "retry":"never","details":{"clientVersion":VERSION,"serverVersion":{"major":0,"minor":4}}}});
+            "retry":"never","details":{"clientVersion":VERSION,"serverVersion":{"major":0,"minor":5}}}});
         let lost = refused_with(&mismatch);
-        assert_eq!(lost, Lost::Incompatible { client: VERSION, server: v(0, 4) });
+        assert_eq!(lost, Lost::Incompatible { client: VERSION, server: v(0, 5) });
         assert!(!lost.retryable());
         // A 0.2 daemon refuses the 0.3 shape before comparing anything.
         let older = json!({"code":-32602,"message":"missing field `versions`"});

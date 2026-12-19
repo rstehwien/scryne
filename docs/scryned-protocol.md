@@ -1,16 +1,17 @@
 # scryned application protocol
 
-> Implemented protocol 0.3 reference and executable examples. Protocol 0.3
+> Implemented protocol 0.4 reference and executable examples. Protocol 0.3
 > (spec 021) implemented every change the
 > [next coordinated contract](scryned-protocol-next.md) recorded; that document
 > holds no implemented contract, and records the next accepted changes.
+> Protocol 0.4 (spec 023) adds `file.archive`, the daemon's archive listings.
 
 ## Status and normative scope
 
 This is the target contract for [spec 012](../specs/012-scryned-design-spec.md)
 and the [daemon architecture](daemon-architecture.md), revised for the
 [second opinion](../specs/012-scryned-design-second-opinion.md). It specifies
-application protocol **0.3**, which `scryned` serves. All clients, including
+application protocol **0.4**, which `scryned` serves. All clients, including
 `scry`, use these semantics. No Rust
 types, serialization layouts or UI framework behavior are part of this contract.
 Client-side editing, recovery and preview policy is in
@@ -47,7 +48,7 @@ requires nor records it beyond `client.profile` in initialize.
 
 | Profile | Must implement | Suitable for |
 | --- | --- | --- |
-| `light` | Initialize, heartbeat, state sync, terminal attach/ready/scrollback, input stream, take control, attention actions, `profile.list`, `terminal.create` by profile, `file.stat/read/list`, `git.status/diff` reads, operation lookup, and the light save: `file.save` in replace mode of a whole text file with its observed revision | `scry`, phone, first browser UI, the second-language conformance client |
+| `light` | Initialize, heartbeat, state sync, terminal attach/ready/scrollback, input stream, take control, attention actions, `profile.list`, `terminal.create` by profile, `file.stat/read/list/archive`, `git.status/diff` reads, operation lookup, and the light save: `file.save` in replace mode of a whole text file with its observed revision | `scry`, phone, first browser UI, the second-language conformance client |
 | `editor` | Light plus the client editing state machine and recovery store, merge, deletion restore, project/root/session mutations, `file.locate`, search | Desktop clients |
 | `preview` | Editor plus confined read scopes, disposable caches, sanitized Markdown, isolated HTML and Mermaid rendering | Desktop clients with rendering |
 
@@ -131,7 +132,7 @@ for routing and preservation, not authority over content.
 
 The subprotocol is `scryne.rpc`. Client and daemon each implement one
 application protocol version, and both its major and minor must match exactly,
-including after major zero; this reference defines 0.3. There is no
+including after major zero; this reference defines 0.4. There is no
 supported-version list, highest-common-version selection, capability list or
 vendor-extension negotiation. The programs' own build versions are not compared
 and may differ while the protocol version matches. Changing the contract changes
@@ -139,9 +140,9 @@ the protocol version, and `scry`, the Scryne UI and `scryned` update together. A
 mismatch returns `incompatible` with both protocol versions; clients show both
 and an update instruction, and neither side downgrades or silently replaces a
 daemon. Client-local configuration, scratches and recovery stay usable while a
-workspace cannot connect. The 0.3 baseline includes operations, synchronization,
+workspace cannot connect. The 0.4 baseline includes operations, synchronization,
 workspace services (projects, roots, profiles, attention, Git reads, search),
-files, scopes and the `terminal.screen-v1` encoding, which is an encoding name,
+files, archive listings, scopes and the `terminal.screen-v1` encoding, which is an encoding name,
 not a capability. `file.snapshot-v1`, `git.write-v1` and `terminal.clipboard-v1`
 below name features deferred to a later protocol version: Git writes, stronger
 coherent snapshot reads, terminal clipboard operations and vendor methods need a
@@ -341,7 +342,7 @@ learns both versions. Authentication failure reveals no workspace inventory and
 no version. An authenticated initialize whose `version` differs gets
 `incompatible` with `clientVersion` and `serverVersion` in `details`, then close
 1008; one that lists `versions` (protocol 0.2's shape) reads as client 0.2. A
-client that sends 0.3's shape to a 0.2 daemon gets `-32602` before anything is
+client that sends a later shape to a 0.2 daemon gets `-32602` before anything is
 compared, and reads that, like a descriptor listing `versions`, as daemon 0.2.
 An authenticated initialize naming another `workspaceId` gets `notFound` with
 the daemon's `workspaceId` in `details`, then close 1008.
@@ -664,14 +665,14 @@ initial `project`/`root`/`session`/`attention` sync before shared mutations and
 terminal input; a light client may omit `repository` and `profile` until it shows them.
 Read-only file discovery may run earlier.
 
-Page fields for `credential.list`, `file.list`, `host.listFolders`,
+Page fields for `credential.list`, `file.list`, `file.archive`, `host.listFolders`,
 `git.status`, `git.log`, `profile.list` and future services are `cursor?: Id, limit?: Count`; response
 `{items: [object], nextCursor: Id|null, snapshotId: Id, total?: Count}`. Cursors bind original
 query/authority/incarnation; additional arguments cannot change between pages.
 Same 60-second/200-item/byte rules apply. `total`, added in 0.2 without a
 version change, is the whole list's item count on every page of a method that
 says it gives one (`file.list`, `host.listFolders`); clients read its absence
-as unknown.
+as unknown. `file.archive` (0.4) gives `total` on every page.
 
 ## Workspace services
 
@@ -879,7 +880,7 @@ which runs once per resolution. With none resolved, every Git request returns
 a reload resolves one. A discovery or a run already under way keeps the program
 it started with.
 
-0.3 Git is read-only. Writes (stage, unstage, revert, commit, worktree add and
+0.4 Git is read-only. Writes (stage, unstage, revert, commit, worktree add and
 remove, fetch and push behind an allowlist) are the `git.write-v1` extension:
 each method defined later follows the operation contract with `expectedRevision`
 of the repository row, streamed command output, explicit `confirm: true` on
@@ -1187,7 +1188,7 @@ Baseline features are `cells`, `scrollback`, `alternate-screen`, `cursor`,
 The daemon answers OSC 4/10/11 colour queries from its palette and CSI 14/16/18 t
 size queries from the holder's last `pixels` report (zero when unknown), so TUIs
 pick themes without a client round trip. OSC 52 clipboard is a limitation in
-0.3; `terminal.clipboard-v1` would deliver clipboard writes to the holder as an
+0.4; `terminal.clipboard-v1` would deliver clipboard writes to the holder as an
 event and never read. Images/sixel, kitty graphics/keyboard, arbitrary OSC
 effects and terminal-engine internal state are not promised. Limitations
 identifies these plus observed unsupported sequences; unsafe OSC commands never
@@ -1206,6 +1207,7 @@ attachments/sizes rather than silently corrupt reconstruction.
 | `file.locate` | Exactly one of `location: Location` or `nativePath: string` (≤ 32768 bytes, explicit user-selected host path) | `{file: FileRef, version: FileVersion\|null, rootAdded: boolean}`; registers the parent as a standalone root when no root contains it |
 | `file.stat` (V) | `file: FileRef, knownSha256?: Digest` | `{version: FileVersion, hashMatches: boolean\|null}`; null if no known digest; complete fresh observation, not watcher/mtime-only |
 | `file.read` (V) | `file: FileRef, expectedRevision: Revision, offset: U64, length: Count, scopeId?: Id, credit?: U64` | `{version: FileVersion, offset: U64, length: Count, stream: Stream}`; length 0..4 MiB within EOF; stream digest describes range bytes, version digest describes whole file; `credit` is initial download credit |
+| `file.archive` (V) | `file: FileRef, expectedRevision?: Revision` plus Page fields | `{version: FileVersion, items: [ArchiveEntry], nextCursor: Id\|null, snapshotId: Id, total: Count, truncated: boolean}`; the archive's entries in archive order, read on the daemon; added in 0.4 |
 | `file.watch` (V) | `locations: [Location]` (1..200), files or directories | `{subscriptionId: Id, sequence: "0"}`; revalidate after registration to close initial read/watch race |
 | `file.unwatch` (V) | `subscriptionId: Id` | `{closed: boolean}` |
 | `file.mkdir` | Mutation fields; `location: Location` | `{location: Location, effect: "created"\|"unchanged"}`; creates the folder and any missing parents; an existing folder is `unchanged`; an existing entry of another kind there or on the way conflicts |
@@ -1318,7 +1320,7 @@ mismatch or on any conflict. A watch event or remembered mtime alone never
 stands in for these checks.
 
 `consistency: checked` cannot exclude undetected in-place racing writes, including
-mixed reads; the digest still describes precisely the observed bytes. In 0.3
+mixed reads; the digest still describes precisely the observed bytes. In 0.4
 `consistency` is always `checked`, and no snapshot guarantee is inferred;
 `snapshot`, which would promise coherent bytes from one filesystem snapshot, is
 reserved for `file.snapshot-v1` in a later protocol version. Checked-read
@@ -1336,6 +1338,43 @@ Daemon writers serialize on the resolved native target, the parent directory's
 native identity plus the final name compared under that volume's case rules, so
 saves through nested roots, two roots or case aliases of one file take the same
 lock.
+
+`file.archive` (added in 0.4) lists an archive's entries on the daemon, so
+a client shows what a remote archive holds without downloading it. It
+reads `.zip`, `.tar`, `.tar.gz`, `.tgz`, `.tar.xz` and `.tar.zst`, by the
+file's name, ignoring case; a file whose name gives none of these is
+recognized by its first bytes (a zip header, a gzip, xz or zstd stream,
+taken to hold a tar, or a tar header's `ustar` magic). A zip's listing is its
+central directory; a tar's is read as a stream, each entry's data skipped
+and nothing extracted or written. `ArchiveEntry` is `{segments: [Name],
+kind: "file"|"directory"|"symlink"|"other", length: U64, modifiedAt:
+Time|null}`: the entry's path inside the archive split at `/`, empty and
+`.` parts dropped, each part a `utf8` name, or `unix-bytes` when it is not
+UTF-8 on any platform; `length` is the uncompressed size of a file and 0
+for anything else; `modifiedAt` is the recorded time, a zip's (which names
+no zone) read as UTC. Tar hard links, devices and pipes are `other`; pax
+and GNU extension headers are not entries.
+
+`version` is a complete observation of the archive, as `file.stat` gives;
+with `expectedRevision` it is checked as `file.read` checks a revision, and
+a different file conflicts with the current revision in `details`. Pages
+bind the listing to the archive's revision, so a cursor from before the
+archive changed returns `historyLost`. A listing holds at most 100,000
+entries; past that it stops, and every page says `truncated: true`.
+`total` counts the entries listed. A file of no known format is
+`unsupported`; one whose format is known but whose bytes do not read is
+`io` with `details.reason` `"corrupt"`; a compressed stream needing a window
+over 128 MiB is `unsupported`. An archive larger than
+`fileObservationBytes` returns `limit`, as `file.stat` does.
+
+```json
+{"jsonrpc":"2.0","id":"z1","method":"file.archive","params":{"file":{"workspaceId":"w1","rootId":"root1","segments":[{"encoding":"utf8","value":"site.tar.gz"}]},"limit":2}}
+{"jsonrpc":"2.0","id":"z1","result":{"version":{"file":{"workspaceId":"w1","rootId":"root1","segments":[{"encoding":"utf8","value":"site.tar.gz"}]},"revision":"rev7","length":"18734","sha256":"5f1d3a0c9b7e2a4f6c8d0e1b3a5c7e9f1a2b4c6d8e0f1a3b5c7d9e1f2a4b6c8d","modifiedAt":"2026-12-19T10:30:02.000Z","mediaType":"application/octet-stream","kind":"binary","encodingHint":"unknown","lineEndings":null,"nativeId":"fd00:21:9f3a90","consistency":"checked"},"items":[{"segments":[{"encoding":"utf8","value":"site"}],"kind":"directory","length":"0","modifiedAt":"2026-12-19T10:30:02.000Z"},{"segments":[{"encoding":"utf8","value":"site"},{"encoding":"utf8","value":"index.html"}],"kind":"file","length":"5120","modifiedAt":"2026-12-19T10:30:02.000Z"}],"nextCursor":"c5b2e7a1d9c3f4086-2","snapshotId":"c5b2e7a1d9c3f4086","total":3,"truncated":false}}
+{"jsonrpc":"2.0","id":"z2","method":"file.archive","params":{"file":{"workspaceId":"w1","rootId":"root1","segments":[{"encoding":"utf8","value":"site.tar.gz"}]},"expectedRevision":"rev7","cursor":"c5b2e7a1d9c3f4086-2"}}
+{"jsonrpc":"2.0","id":"z2","result":{"version":{"file":{"workspaceId":"w1","rootId":"root1","segments":[{"encoding":"utf8","value":"site.tar.gz"}]},"revision":"rev7","length":"18734","sha256":"5f1d3a0c9b7e2a4f6c8d0e1b3a5c7e9f1a2b4c6d8e0f1a3b5c7d9e1f2a4b6c8d","modifiedAt":"2026-12-19T10:30:02.000Z","mediaType":"application/octet-stream","kind":"binary","encodingHint":"unknown","lineEndings":null,"nativeId":"fd00:21:9f3a90","consistency":"checked"},"items":[{"segments":[{"encoding":"utf8","value":"site"},{"encoding":"utf8","value":"logo.png"}],"kind":"file","length":"13312","modifiedAt":"2026-12-19T10:30:02.000Z"}],"nextCursor":null,"snapshotId":"c5b2e7a1d9c3f4086","total":3,"truncated":false}}
+{"jsonrpc":"2.0","id":"z3","method":"file.archive","params":{"file":{"workspaceId":"w1","rootId":"root1","segments":[{"encoding":"utf8","value":"notes.md"}]}}}
+{"jsonrpc":"2.0","id":"z3","error":{"code":-32012,"message":"Not an archive of a known format","data":{"kind":"unsupported","retry":"never"}}}
+```
 
 ### Opening on the host
 
@@ -1590,6 +1629,13 @@ also count toward daemonMemoryBytes: per-resource limits are ceilings, not
 reservations allowing their sum to exceed the global limit. Slow input consumers
 cannot fill unbounded PTY queues; the input-stream window bounds admitted input.
 
+An archive listing (`file.archive`, 0.4) holds at most 100,000 entries, a
+fixed bound that is not a `limits` key: past it the listing stops and every
+page says `truncated: true`. Decompressing an archive's stream to list it
+needs at most a 128 MiB window; a stream that needs more is `unsupported`.
+The daemon keeps the last four listings by revision, so paging one reads
+the archive once.
+
 ## Concrete exchanges and interruption walkthroughs
 
 Each JSON line is one text message, except an array which is one batch. Direction
@@ -1621,16 +1667,16 @@ exchanges are explicitly described; examples do not introduce optional fields.
 Client over verified WSS sends (example secret is a placeholder, not usable):
 
 ```json
-{"jsonrpc":"2.0","id":"r1","method":"connection.initialize","params":{"version":{"major":0,"minor":3},"workspaceId":"w1","client":{"installationId":"installA","instanceId":"runA","name":"scry","version":"0.3","kind":"cli","profile":"light"},"auth":{"kind":"token","secret":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}}}
+{"jsonrpc":"2.0","id":"r1","method":"connection.initialize","params":{"version":{"major":0,"minor":4},"workspaceId":"w1","client":{"installationId":"installA","instanceId":"runA","name":"scry","version":"0.3","kind":"cli","profile":"light"},"auth":{"kind":"token","secret":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}}}
 ```
 
 Daemon returns the initialize schema and all effective limit keys; client checks
 workspace/incarnation and syncs core rows. An authenticated client of protocol
-0.4 receives this response then close 1008; an authenticated ready connection
+0.3 receives this response then close 1008; an authenticated ready connection
 can also receive these errors:
 
 ```json
-{"jsonrpc":"2.0","id":"r1","error":{"code":-32002,"message":"This daemon speaks protocol 0.3; the client speaks 0.4","data":{"kind":"incompatible","retry":"never","details":{"clientVersion":{"major":0,"minor":4},"serverVersion":{"major":0,"minor":3}}}}}
+{"jsonrpc":"2.0","id":"r1","error":{"code":-32002,"message":"This daemon speaks protocol 0.4; the client speaks 0.3","data":{"kind":"incompatible","retry":"never","details":{"clientVersion":{"major":0,"minor":3},"serverVersion":{"major":0,"minor":4}}}}}
 {"jsonrpc":"2.0","id":"r2","method":"terminal.frobnicate","params":{}}
 {"jsonrpc":"2.0","id":"r2","error":{"code":-32601,"message":"Method not found"}}
 {"jsonrpc":"2.0","id":"r3","method":"file.read","params":{"expectedRevision":7}}

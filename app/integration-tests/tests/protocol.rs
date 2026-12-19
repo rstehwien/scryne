@@ -1,4 +1,4 @@
-//! Spec 021's protocol 0.3 end to end: a daemon that claims another
+//! Spec 021's exact protocol version end to end: a daemon that claims another
 //! protocol version (`SCRYNED_TEST_PROTOCOL_VERSION`) is refused with both
 //! versions by `scry` and on its workspace's band in `scry tui`, while every
 //! other workspace, the local configuration and drafts stay usable; and
@@ -12,10 +12,10 @@
 use scryne_integration_tests::{ChildDaemon, Key, Sandbox, Shot, Tty, World, err};
 use scryne_protocol::types::VERSION;
 
-/// What `scry` says, given a daemon speaking 0.4 and this client 0.3.
+/// What `scry` says, given a daemon speaking 0.5 and this client 0.4.
 fn names_both_versions(said: &str) {
     let expected = format!(
-        "this scry speaks protocol {VERSION} and the daemon protocol 0.4: install a scry and scryned that speak the \
+        "this scry speaks protocol {VERSION} and the daemon protocol 0.5: install a scry and scryned that speak the \
          same protocol version"
     );
     assert!(said.contains(&expected), "{said}");
@@ -27,14 +27,14 @@ fn names_both_versions(said: &str) {
 #[test]
 fn a_cli_command_against_a_daemon_of_another_version_prints_both_versions() {
     let mut world = World::new();
-    world.env.push(("SCRYNED_TEST_PROTOCOL_VERSION".into(), "0.4".into()));
+    world.env.push(("SCRYNED_TEST_PROTOCOL_VERSION".into(), "0.5".into()));
     let _daemon = ChildDaemon::serve(&world);
     let local = world.scry(&["login"], &format!("{}\n", world.mint()));
     assert!(!local.status.success());
     names_both_versions(&err(&local));
 
     let descriptor = world.descriptor();
-    assert_eq!((descriptor.version.major, descriptor.version.minor), (0, 4));
+    assert_eq!((descriptor.version.major, descriptor.version.minor), (0, 5));
     let pin = serde_json::to_value(descriptor.spki_sha256).unwrap();
     let workspace = serde_json::to_value(&descriptor.workspace_id).unwrap();
     let pin = format!("sha256:{}", pin.as_str().unwrap());
@@ -45,15 +45,15 @@ fn a_cli_command_against_a_daemon_of_another_version_prints_both_versions() {
     names_both_versions(&err(&pinned));
 }
 
-/// Exact version 2 for `scry tui`: beta's daemon speaks 0.4, and beta's
+/// Exact version 2 for `scry tui`: beta's daemon speaks 0.5, and beta's
 /// band says so with both versions, while alpha's project opens and a
 /// draft edits.
 #[test]
 fn a_mismatched_workspace_shows_both_versions_on_its_band_while_another_works() {
-    let sandbox = Sandbox::with_beta_speaking("0.4");
+    let sandbox = Sandbox::with_beta_speaking("0.5");
     let tty = sandbox.tui(120, 32, &["--glyphs", "unicode"]);
     tty.wait_for("atlas");
-    let shot = tty.wait_for("the daemon protocol 0.4");
+    let shot = tty.wait_for("the daemon protocol 0.5");
     // The navigator's column of the rows under beta's band, up to the
     // line that ends its note.
     let lines = shot.lines();
@@ -76,7 +76,7 @@ fn a_mismatched_workspace_shows_both_versions_on_its_band_while_another_works() 
     tty.type_text("Edited beside a mismatch. ");
     tty.wait_for("Edited beside a mismatch. ");
     sandbox.wait_for_draft("Edited beside a mismatch. ");
-    tty.wait_for("the daemon protocol 0.4");
+    tty.wait_for("the daemon protocol 0.5");
 }
 
 /// `path` as a daemon's opener seam records it: without Windows' `\\?\`.

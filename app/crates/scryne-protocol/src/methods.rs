@@ -1,4 +1,4 @@
-//! Every core 0.3 method: its parameters, its result and how it is
+//! Every core 0.4 method: its parameters, its result and how it is
 //! admitted. Requests reject unknown fields; results ignore them.
 
 use serde::de::DeserializeOwned;
@@ -1380,6 +1380,47 @@ pub struct ReadResult {
     pub stream: StreamDescriptor,
 }
 
+/// `file.archive` (added in 0.4): an archive's entries, paged as
+/// `file.list` pages.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FileArchive {
+    pub file: FileRef,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "optional")]
+    pub expected_revision: Option<Revision>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "optional")]
+    pub cursor: Option<Id>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "optional")]
+    pub limit: Option<Count>,
+}
+
+/// One entry of an archive: its path inside the archive as names, its
+/// kind, its uncompressed length and its modification time, when the
+/// archive records one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchiveEntry {
+    pub segments: Vec<Name>,
+    pub kind: EntryKind,
+    pub length: U64,
+    #[serde(deserialize_with = "nullable")]
+    pub modified_at: Option<Time>,
+}
+
+/// A page of an archive's listing: the archive's version, entries in
+/// archive order, and whether the listing stopped at its bound.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchivePage {
+    pub version: FileVersion,
+    pub items: Vec<ArchiveEntry>,
+    #[serde(deserialize_with = "nullable")]
+    pub next_cursor: Option<Id>,
+    pub snapshot_id: Id,
+    pub total: Count,
+    pub truncated: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FileWatch {
@@ -1739,6 +1780,7 @@ query!(
     AttachmentRef,
     FileStat,
     FileRead,
+    FileArchive,
     ScopeRef,
 );
 
@@ -1945,6 +1987,7 @@ methods! {
     "file.locate" => FileLocate(FileLocate) -> Located, Query;
     "file.stat" => FileStat(FileStat) -> Stat, Query;
     "file.read" => FileRead(FileRead) -> ReadResult, Query;
+    "file.archive" => FileArchive(FileArchive) -> ArchivePage, Query;
     "file.watch" => FileWatch(FileWatch) -> Watching, Query;
     "file.unwatch" => FileUnwatch(SubscriptionRef) -> Closed, Query;
     "file.save" => FileSave(FileSave) -> Saved, Mutation;
@@ -2139,9 +2182,40 @@ mod tests {
         assert!(round_trip_result("host.listFolders", file).is_err(), "hidden is part of each item");
     }
 
+    /// `file.archive` (0.4) is a query taking a file, an optional revision
+    /// and Page fields; each page carries the archive's version, `total`
+    /// and `truncated`, and each entry its segments, kind, length and time.
+    #[test]
+    fn file_archive_takes_a_file_and_pages_entries_with_the_version() {
+        let at = json!({"workspaceId":"w1","rootId":"r1","segments":[{"encoding":"utf8","value":"a.zip"}]});
+        let params = json!({"file":at,"expectedRevision":"r9","cursor":"c1-2","limit":2});
+        let call = Call::decode("file.archive", object(params.clone())).unwrap();
+        assert_eq!((call.class(), Value::Object(call.params())), (Class::Query, params));
+        assert!(matches!(&call, Call::FileArchive(FileArchive { expected_revision: Some(_), limit: Some(2), .. })));
+        let bare = Call::decode("file.archive", object(json!({"file":at}))).unwrap();
+        assert!(matches!(&bare, Call::FileArchive(FileArchive { expected_revision: None, cursor: None, .. })));
+        assert_eq!(Call::decode("file.archive", object(json!({"file":at,"offset":"0"}))).unwrap_err().code, -32602);
+        assert_eq!(
+            Call::decode("file.archive", object(json!({"file":at,"expectedRevision":null}))).unwrap_err().code,
+            -32602
+        );
+        let version = json!({"file":at,"revision":"r9","length":"22","sha256":"a".repeat(64),"modifiedAt":null,
+            "mediaType":"application/zip","kind":"binary","encodingHint":"unknown","lineEndings":null,
+            "nativeId":null,"consistency":"checked"});
+        let page = json!({"version":version,"items":[
+            {"segments":[{"encoding":"utf8","value":"docs"}],"kind":"directory","length":"0","modifiedAt":null},
+            {"segments":[{"encoding":"utf8","value":"docs"},{"encoding":"utf8","value":"a.md"}],"kind":"file",
+                "length":"5","modifiedAt":"2026-12-19T10:00:00.000Z"}],
+            "nextCursor":null,"snapshotId":"c1","total":2,"truncated":false});
+        assert_eq!(round_trip_result("file.archive", page.clone()), Ok(page.clone()));
+        let mut untold = page;
+        untold.as_object_mut().unwrap().remove("truncated");
+        assert!(round_trip_result("file.archive", untold).is_err(), "truncated is part of every page");
+    }
+
     #[test]
     fn every_method_has_a_class() {
-        assert_eq!(METHODS.len(), 76);
+        assert_eq!(METHODS.len(), 77);
         assert!(METHODS.iter().all(|method| class(method).is_some()));
     }
 }

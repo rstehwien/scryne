@@ -182,6 +182,7 @@ async fn answer(
                 Ok(located)
             }
             Call::FileRead(params) => files::read(shared, context, params).await,
+            Call::FileArchive(params) => files::archive(shared, params).await,
             Call::FileList(params) => {
                 let entries = files::list(shared, &params).await?;
                 let mut page = page_of(shared, &entries, &PageParams { cursor: params.cursor, limit: params.limit })?;
@@ -443,6 +444,17 @@ fn retire_when_drained(shared: &Arc<Shared>) {
 pub(crate) fn page_of<T: Serialize + Clone>(shared: &Shared, rows: &[T], page: &PageParams) -> Result<Value, RpcError> {
     let snapshot = Digest::of(serde_json::to_string(&rows).expect("rows serialize").as_bytes()).hex();
     let snapshot_id = Id::new(format!("c{}", &snapshot[..16])).expect("hex is an Id");
+    Ok(to_value(&page_in(shared, rows, page, snapshot_id)?))
+}
+
+/// The page of `rows` that `page` asks for, in the snapshot `snapshot_id`
+/// names: a cursor of another snapshot is `historyLost`.
+pub(crate) fn page_in<T: Clone>(
+    shared: &Shared,
+    rows: &[T],
+    page: &PageParams,
+    snapshot_id: Id,
+) -> Result<Page<T>, RpcError> {
     let start = match &page.cursor {
         None => 0,
         Some(cursor) => cursor
@@ -458,7 +470,7 @@ pub(crate) fn page_of<T: Serialize + Clone>(shared: &Shared, rows: &[T], page: &
     let next_cursor =
         (end < rows.len()).then(|| Id::new(format!("{}-{end}", snapshot_id.as_str())).expect("a cursor is an Id"));
     let items = rows[start..end].to_vec();
-    Ok(to_value(&Page { items, next_cursor, snapshot_id, total: None }))
+    Ok(Page { items, next_cursor, snapshot_id, total: None })
 }
 
 fn accepted(operation: Operation) -> Value {

@@ -1,7 +1,7 @@
 # Plan 023-previews
 
 Spec: [023-previews-spec.md](023-previews-spec.md).
-Status: not started. Approved for implementation by the developer's instruction to plan and implement the whole spec in one run (2026-12-19).
+Status: Phase 01 complete (2026-12-19); Phases 02–08 not started. Approved for implementation by the developer's instruction to plan and implement the whole spec in one run (2026-12-19).
 
 ## Run rules
 
@@ -54,19 +54,19 @@ each phase's end; Phase 09 is the developer's.
 Goal: `scryned` and every client speak 0.4, and `file.archive` lists an archive's entries on the daemon.
 
 ### Tasks
-- [ ] `VERSION` 0.4 (`types.rs`), `scryned` 0.4.0, and every 0.3
+- [x] `VERSION` 0.4 (`types.rs`), `scryned` 0.4.0, and every 0.3
       reader of version output: `rows.sh`, `rows.ps1`, `run.rs` tests,
       `tests/conformance.rs`, `scryne-client` `wasm.rs`, Node
       `scryne.ts`, `a04.ts` and `wasm-host.mjs`.
-- [ ] `scryne-protocol`: `file.archive`, a query paged as `file.list`:
+- [x] `scryne-protocol`: `file.archive`, a query paged as `file.list`:
       params `file`, `expectedRevision?`, page fields; each page carries
       the archive's `FileVersion` and entries `{segments, kind, length,
       modifiedAt}`, in archive order. Errors: `unsupported` for an
       unknown format, `conflict` for a stale revision.
-- [ ] `scryned` `files/archive.rs`: zip, tar, tar.gz, tgz, tar.xz,
+- [x] `scryned` `files/archive.rs`: zip, tar, tar.gz, tgz, tar.xz,
       tar.zst, by extension then by magic bytes; reads the listing only,
       streaming, and stops at 100,000 entries with `truncated: true`.
-- [ ] Docs: Status and evolution say 0.4; `file.archive` under Files;
+- [x] Docs: Status and evolution say 0.4; `file.archive` under Files;
       the bound under "Availability and resource limits"; an example
       exchange.
 
@@ -84,6 +84,86 @@ Goal: `scryned` and every client speak 0.4, and `file.archive` lists an archive'
 ### Risks / blockers
 - An xz or zstd crate that does not cross-build for `windows-gnu`; stop
   and report rather than vendoring C.
+
+### Evidence
+
+Modules changed:
+- `scryne-protocol`: `types.rs` (`VERSION` 0.4), `methods.rs`
+  (`FileArchive`, `ArchiveEntry`, `ArchivePage`; `file.archive` a query,
+  77 methods), module docs `lib.rs`, `rows.rs`.
+- `scryned`: new `files/archive.rs` (format by name, then by first bytes;
+  zip central directory, tar streamed through gzip, xz or zstd; 100,000
+  entries then `truncated`; the last four listings kept by revision),
+  `files/mod.rs` (`Files.archives`), `files/calls.rs` (`archive`, the
+  snapshot from the revision), `server/dispatch.rs` (`page_in`, which
+  `page_of` now uses; the `file.archive` arm), `Cargo.toml` 0.4.0 and the
+  crates `zip` 9 (deflate only), `tar` 0.4, `flate2` 1, `lzma-rust2` 0.26
+  (xz reader; `encoder` in dev-dependencies for fixtures) and `ruzstd` 0.9,
+  each pure Rust with a comment.
+- Version readers: `rows.sh`, `rows.ps1`, Node `scryne.ts` (`PROTOCOL`
+  0.4); `a04.ts`, `wasm-host.mjs`, `wasm.rs` and `tests/conformance.rs`
+  read the version from the core and needed no change.
+- Docs: `scryned-protocol.md` (Status, Types and evolution, light profile,
+  Page fields, `file.archive` row, rules and exchange under Files, the
+  bound after the limit table, initialize exchanges at 0.4),
+  `README.md`, `app/README.md`, `tui-design.md` (protocol 0.4),
+  `tui-walkthrough.md` scenarios 16 and 17 (0.4 outputs, 0.5 as the other
+  version), `captures/README.md`.
+
+Tests added:
+- `scryne-protocol` `methods::tests::file_archive_takes_a_file_and_pages_entries_with_the_version`.
+- `scryned` `files::archive::tests::the_name_decides_before_the_first_bytes`,
+  `paths_become_names_and_times_stay_in_range`, `a_tar_stops_at_its_bound`.
+- `scryned/tests/previews.rs` (new):
+  `each_format_lists_its_entries_with_sizes_and_dates` (zip, tar, tar.gz,
+  tgz, tar.xz, tar.zst, and two named by no extension),
+  `pages_follow_the_revision_and_a_change_conflicts`,
+  `a_listing_stops_at_its_bound_and_says_so` (100,001-entry zip),
+  `an_unknown_format_is_unsupported_and_a_broken_archive_corrupt`.
+- `scryned/tests/connection.rs`
+  `a_version_mismatch_names_both_versions_after_authentication` now sends
+  a 0.3 client first and checks `-32002`, both versions and its message.
+- `tests/conformance.rs` unchanged; its Node and WebAssembly cases pass
+  against 0.4.
+
+Test count: 1317 before, 1325 after (`cargo test --workspace`, Linux).
+
+Expected text changed, each because the output changed:
+- Initialize fixtures in `scryned/tests` (`attention`, `availability`,
+  `connection`, `daemon`, `files`, `git`, `host`, `profiles`, `settings`,
+  `shared_state`, `terminals`) send 0.4.
+- `tests/cli.rs`, `tests/install.rs`: `scryned 0.4.0`, `protocol 0.4`,
+  and the seam's newer release `0.4.9` (0.3.9 would now be older).
+- The "other version" moved from 0.4 to 0.5 in `tests/protocol.rs`,
+  `navigator.rs`'s band test, `scryne-client` `connection.rs`'s mismatch
+  test and capture `36-protocol`.
+- `methods.rs` `every_method_has_a_class`: 76 methods to 77.
+
+Checks: `cargo fmt --check` pass; `cargo clippy` (pedantic, `-D warnings`)
+pass; `cargo test --workspace` pass (1325); wasm32 `scryne-protocol` pass;
+wasm32 `scryne-client` pass; Windows clippy pass; Windows build pass;
+`cargo audit` pass (8 allowed warnings, none from the new crates);
+`cargo deny check licenses` pass, no license added.
+
+Deviations:
+- Errors the plan did not name: a known format whose bytes do not read
+  is `io` with `details.reason` `"corrupt"`; a compressed stream needing a
+  window over 128 MiB is `unsupported`; a file larger than
+  `fileObservationBytes` is `limit`, as `file.stat`. A compressed stream
+  recognized only by its first bytes that holds no tar is `unsupported`.
+- `version` is a full observation (the archive is hashed once per
+  revision), and a minted `expectedRevision` is checked by metadata as
+  `file.read` does; the listing is read on a second open and its stamp
+  checked before and after (`unstable` on a change).
+- Every page carries `total` (entries listed) and `truncated`; the
+  snapshot is derived from the revision, so a stale cursor is
+  `historyLost`.
+- Zip times record no zone and are read as UTC; tar hard links,
+  devices and pipes are `other`; non-UTF-8 tar names are `unix-bytes`.
+- The 100,000-entry bound is documented after the limit table, not as a
+  row in it: it is not a `limits` key.
+
+Developer observations added to Phase 09: none.
 
 ## Phase 02 - PDF and media previews on the daemon
 

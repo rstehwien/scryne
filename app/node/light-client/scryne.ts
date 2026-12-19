@@ -1,4 +1,4 @@
-// Light-profile client library for the scryned application protocol 0.2.
+// Light-profile client library for the scryned application protocol 0.4.
 // Built from scryned-protocol.md only. U64 values are BigInt in memory and
 // canonical decimal strings on the wire; they never pass through a JS number.
 
@@ -10,7 +10,7 @@ export type Obj = Record<string, unknown>;
 
 export const U64_MAX = 18446744073709551615n;
 /** The one protocol version this client speaks; the daemon's must match exactly. */
-export const PROTOCOL = { major: 0, minor: 3 } as const;
+export const PROTOCOL = { major: 0, minor: 4 } as const;
 const U64_RE = /^(0|[1-9][0-9]*)$/;
 
 export class ProtocolViolation extends Error {}

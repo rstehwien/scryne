@@ -85,7 +85,7 @@ fn an_install_prints_the_versions_and_a_prefix_off_path() {
     let prefix = world.root.join("prefix").join("bin");
     let said = installed(&shell, &world, &prefix, &[]);
     assert!(said.contains(&format!("scry 0.1.0 (protocol {VERSION}, build ")), "{said}");
-    assert!(said.contains(&format!("scryned 0.3.0 (protocol {VERSION}, build ")), "{said}");
+    assert!(said.contains(&format!("scryned 0.4.0 (protocol {VERSION}, build ")), "{said}");
     // The script names the prefix as it resolves it, which on Windows may
     // keep the temporary directory's short name.
     let named = Path::new("prefix").join("bin");
@@ -95,7 +95,7 @@ fn an_install_prints_the_versions_and_a_prefix_off_path() {
     let scry = run_installed(&world, &prefix, "scry", &["version"]);
     assert!(scry.starts_with(&format!("scry\t0.1.0\tprotocol {VERSION}\n")), "{scry}");
     let scryned = run_installed(&world, &prefix, "scryned", &["version"]);
-    assert!(scryned.starts_with(&format!("scryned 0.3.0 (protocol {VERSION}, build ")), "{scryned}");
+    assert!(scryned.starts_with(&format!("scryned 0.4.0 (protocol {VERSION}, build ")), "{scryned}");
 
     // The prefix as given, as a user puts it on `PATH`.
     let mut path = vec![prefix.clone()];
@@ -103,14 +103,14 @@ fn an_install_prints_the_versions_and_a_prefix_off_path() {
     let path = std::env::join_paths(path).unwrap();
     let again = installed(&shell, &world, &prefix, &[("PATH", &path)]);
     assert!(!again.contains("not on PATH"), "{again}");
-    assert!(again.contains(&format!("scryned 0.3.0 (protocol {VERSION}, build ")), "{again}");
+    assert!(again.contains(&format!("scryned 0.4.0 (protocol {VERSION}, build ")), "{again}");
     assert_eq!(listing(&prefix), [exe("scry"), exe("scryned")], "no older copies are kept");
 }
 
 /// Spec Install 2: a running daemon older than the installed `scryned`, of
 /// the same protocol, is named with `scry daemon retire`.
 /// `SCRYNED_TEST_VERSION` reaches the installed `scryned` the script runs,
-/// and the `scry version` it runs; the daemon in this process stays 0.3.0.
+/// and the `scry version` it runs; the daemon in this process stays 0.4.0.
 #[test]
 fn an_install_names_retire_when_the_running_daemon_is_older() {
     let Some(shell) = shell("an_install_names_retire_when_the_running_daemon_is_older") else { return };
@@ -118,9 +118,9 @@ fn an_install_names_retire_when_the_running_daemon_is_older() {
     let _daemon = serve(&world, settings());
     world.login();
     let prefix = world.root.join("prefix");
-    let said = installed(&shell, &world, &prefix, &[("SCRYNED_TEST_VERSION", OsStr::new("0.3.9"))]);
-    assert!(said.contains(&format!("scryned 0.3.9 (protocol {VERSION}, build ")), "{said}");
-    assert!(said.contains("scryned 0.3.9 is installed and the running daemon is 0.3.0"), "{said}");
+    let said = installed(&shell, &world, &prefix, &[("SCRYNED_TEST_VERSION", OsStr::new("0.4.9"))]);
+    assert!(said.contains(&format!("scryned 0.4.9 (protocol {VERSION}, build ")), "{said}");
+    assert!(said.contains("scryned 0.4.9 is installed and the running daemon is 0.4.0"), "{said}");
     assert!(said.contains("`scry daemon retire --rev REV`") && !said.contains("`scry daemon stop"), "{said}");
 
     let same = installed(&shell, &world, &prefix, &[]);

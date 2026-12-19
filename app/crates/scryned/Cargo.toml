@@ -1,6 +1,6 @@
 [package]
 name = "scryned"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 rust-version = "1.96"
 license = "GPL-3.0-or-later"
@@ -16,6 +16,9 @@ path = "src/main.rs"
 
 [dependencies]
 alacritty_terminal = "=0.26.0"
+# `file.archive` lists `.tar.gz` and `.tgz` through a streaming gzip reader,
+# on the pure-Rust miniz_oxide backend, which cross-builds for Windows.
+flate2 = "1"
 futures-util.workspace = true
 getrandom.workspace = true
 # The name index and text search walk roots as Git does: .gitignore and
@@ -42,6 +45,15 @@ toml = { version = "1", default-features = false, features = ["std", "parse"] }
 # freedesktop Trash with per-volume `.Trash-$uid` folders, the macOS Trash
 # through NSFileManager, and the Windows Recycle Bin.
 trash = "5.4"
+# `file.archive` lists a tar's entries from a stream, without extracting.
+tar = { version = "0.4", default-features = false }
+# `file.archive` lists a zip's entries from its central directory. Deflate
+# only: listing reads no entry's data, and no other method is needed.
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
+# `file.archive` lists `.tar.xz` through a streaming, pure-Rust xz reader.
+lzma-rust2 = { version = "0.26", default-features = false, features = ["std", "xz"] }
+# `file.archive` lists `.tar.zst` through a streaming, pure-Rust zstd reader.
+ruzstd = { version = "0.9", default-features = false, features = ["std"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
@@ -68,6 +80,8 @@ windows-sys = { version = "0.61", features = [
 
 [dev-dependencies]
 scryne-client = { path = "../scryne-client" }
+# The archive tests build their `.tar.xz` fixtures with the same crate.
+lzma-rust2 = { version = "0.26", default-features = false, features = ["std", "xz", "encoder"] }
 # Paused clocks for deadline, heartbeat and initialize bounds.
 tokio = { workspace = true, features = ["test-util"] }
 

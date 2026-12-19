@@ -251,7 +251,7 @@ async fn connect(daemon: &Daemon) -> Client {
         incarnation: String::new(),
     };
     let init = client
-        .result("connection.initialize", json!({"version":{"major":0,"minor":3},
+        .result("connection.initialize", json!({"version":{"major":0,"minor":4},
             "workspaceId":"w1","client":{"installationId":"i1","instanceId":"r1",
             "name":"test","version":"0","kind":"cli","profile":"light"},"auth":{"kind":"token","secret":daemon.secret}}))
         .await;

@@ -319,7 +319,7 @@ pub struct Version {
 }
 
 /// The one version this reference defines.
-pub const VERSION: Version = Version { major: 0, minor: 3 };
+pub const VERSION: Version = Version { major: 0, minor: 4 };
 
 impl Version {
     /// Whether a daemon at `self` and a client at `other` can talk: only

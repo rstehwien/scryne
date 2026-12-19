@@ -7,9 +7,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use scryne_protocol::methods::{
-    Call, Closed, EntryKind, FileCopy, FileDelete, FileEntry, FileList, FileLocate, FileMkdir, FileRead, FileRename,
-    FileSave, FileStat, FileWatch, Located, OperationRecovery, ReadResult, RootAdd, SaveMode, ScopeOpen, ScopeRef,
-    ScopeResolve, Stat, StreamResult, SubscriptionRef, UploadOpen, UploadOpened, Watching,
+    ArchivePage, Call, Closed, EntryKind, FileArchive, FileCopy, FileDelete, FileEntry, FileList, FileLocate,
+    FileMkdir, FileRead, FileRename, FileSave, FileStat, FileWatch, Located, OperationRecovery, PageParams, ReadResult,
+    RootAdd, SaveMode, ScopeOpen, ScopeRef, ScopeResolve, Stat, StreamResult, SubscriptionRef, UploadOpen,
+    UploadOpened, Watching,
 };
 use scryne_protocol::rpc::{ErrorKind, RpcError};
 use scryne_protocol::types::{Digest, Direction, Hasher, Id, Location, Operation, StreamDescriptor, StreamKind, U64};
@@ -162,6 +163,29 @@ pub async fn read(shared: &Arc<Shared>, context: &Context, params: FileRead) -> 
     let owner = Id::new(format!("rd{}", new_id().as_str())).expect("an Id");
     let stream = download(context, shared, &owner, &bytes, (credit, charge))?;
     Ok(to_value(&ReadResult { version, offset: params.offset, length: params.length, stream }))
+}
+
+/// `file.archive`: a page of an archive's entries in archive order, with
+/// its version. The listing's snapshot is the archive's revision, so a
+/// cursor from before the archive changed is `historyLost`.
+pub async fn archive(shared: &Arc<Shared>, params: FileArchive) -> Result<Value, RpcError> {
+    blocking(shared, move |shared| {
+        let place = shared.files.place(shared, &params.file)?;
+        let (version, listing) = shared.files.archive(&place, params.expected_revision.as_ref())?;
+        let basis = format!("{}|{}", version.revision.as_str(), listing.truncated);
+        let snapshot_id = Id::new(format!("c{}", &Digest::of(basis.as_bytes()).hex()[..16])).expect("hex is an Id");
+        let page = PageParams { cursor: params.cursor, limit: params.limit };
+        let page = crate::server::dispatch::page_in(shared, &listing.entries, &page, snapshot_id)?;
+        Ok(to_value(&ArchivePage {
+            version,
+            items: page.items,
+            next_cursor: page.next_cursor,
+            snapshot_id: page.snapshot_id,
+            total: u32::try_from(listing.entries.len()).expect("a listing holds at most ENTRIES entries"),
+            truncated: listing.truncated,
+        }))
+    })
+    .await
 }
 
 fn entry(shared: &Shared, dir: &Path, child: &std::fs::DirEntry) -> FileEntry {

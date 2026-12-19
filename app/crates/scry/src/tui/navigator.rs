@@ -2538,7 +2538,7 @@ mod tests {
         let mut workspaces = workspaces();
         let glyphs = glyphs();
         let now = Instant::now();
-        let server = scryne_protocol::types::Version { major: 0, minor: 4 };
+        let server = scryne_protocol::types::Version { major: 0, minor: 5 };
         let client = scryne_protocol::types::VERSION;
         workspaces[1].apply(Update::Link(Link::Incompatible { client, server }), now);
         let nav = Navigator::default();
@@ -2553,7 +2553,7 @@ mod tests {
             shown[5..].iter().take_while(|line| line.starts_with("  ")).map(|line| line.trim()).collect::<Vec<_>>();
         assert_eq!(
             note.join(" "),
-            "this scry speaks protocol 0.3 and the daemon protocol 0.4: install a scry and scryned that speak the \
+            "this scry speaks protocol 0.4 and the daemon protocol 0.5: install a scry and scryned that speak the \
              same protocol version"
         );
     }

@@ -55,7 +55,7 @@ fn login_tokens_and_operations() {
     assert_eq!(code(&version), 0);
     assert!(out(&version).contains("scryned\tunreachable: Authentication failed"), "{}", out(&version));
     let version = world.scry(&["version"], "");
-    assert!(out(&version).contains(&format!("protocol 0.3\tworkspace {}", workspace.as_str())), "{}", out(&version));
+    assert!(out(&version).contains(&format!("protocol 0.4\tworkspace {}", workspace.as_str())), "{}", out(&version));
 
     // Revoking the token a profile connects with succeeds; the connection
     // closes after the reply.
@@ -111,12 +111,12 @@ fn the_version_commands_print_the_protocol() {
     world.env(&mut command);
     let daemon = command.arg("version").output().unwrap();
     assert_eq!(code(&daemon), 0, "{}", err(&daemon));
-    assert!(out(&daemon).starts_with(&format!("scryned 0.3.0 (protocol {VERSION}, build ")), "{}", out(&daemon));
+    assert!(out(&daemon).starts_with(&format!("scryned 0.4.0 (protocol {VERSION}, build ")), "{}", out(&daemon));
     let version = world.scry_ok(&["version"], "");
     let lines: Vec<String> = out(&version).lines().map(str::to_string).collect();
     assert_eq!(lines[0], format!("scry\t0.1.0\tprotocol {VERSION}"), "{lines:?}");
     let workspace = world.descriptor().workspace_id;
-    assert_eq!(lines[1], format!("scryned\t0.3.0\tprotocol {VERSION}\tworkspace {}", workspace.as_str()), "{lines:?}");
+    assert_eq!(lines[1], format!("scryned\t0.4.0\tprotocol {VERSION}\tworkspace {}", workspace.as_str()), "{lines:?}");
     assert!(!out(&version).contains("note\t"), "SCRYNED_BIN names no program: {lines:?}");
 }
 
@@ -124,20 +124,20 @@ fn the_version_commands_print_the_protocol() {
 /// beside `scry` newer than the running daemon, of its protocol, names
 /// `scry daemon retire`; the same version names nothing. Through a remote
 /// route it compares nothing. `SCRYNED_TEST_VERSION` reaches only the
-/// `scryned version` that `scry` runs; the daemon stays 0.3.0.
+/// `scryned version` that `scry` runs; the daemon stays 0.4.0.
 #[test]
 fn version_names_retire_when_a_newer_scryned_is_installed() {
     let world = World::new();
     let _daemon = serve(&world, settings());
     assert_eq!(code(&world.scry(&["login"], &format!("{}\n", world.mint()))), 0);
     let built = scryned();
-    let newer = [("SCRYNED_BIN", built.as_os_str()), ("SCRYNED_TEST_VERSION", std::ffi::OsStr::new("0.3.9"))];
+    let newer = [("SCRYNED_BIN", built.as_os_str()), ("SCRYNED_TEST_VERSION", std::ffi::OsStr::new("0.4.9"))];
     let version = world.scry_with(&["version"], "", &newer);
     assert_eq!(code(&version), 0, "{}", err(&version));
     let said = out(&version);
     let notes: Vec<&str> = said.lines().filter(|line| line.starts_with("note\t")).collect();
     assert_eq!(notes.len(), 1, "{}", out(&version));
-    assert!(notes[0].contains("scryned 0.3.9 is installed and the running daemon is 0.3.0"), "{}", notes[0]);
+    assert!(notes[0].contains("scryned 0.4.9 is installed and the running daemon is 0.4.0"), "{}", notes[0]);
     assert!(notes[0].contains("`scry daemon retire --rev REV`") && !notes[0].contains("stop"), "{}", notes[0]);
 
     let same = world.scry_with(&["version"], "", &[("SCRYNED_BIN", built.as_os_str())]);
@@ -172,9 +172,9 @@ fn version_names_retire_and_stop_when_the_daemon_speaks_another_protocol() {
     let version = world.scry_with(&["version"], "", &[("SCRYNED_BIN", built.as_os_str())]);
     assert_eq!(code(&version), 0, "{}", err(&version));
     let said = out(&version);
-    assert!(said.contains("scryned\tunreachable: this scry speaks protocol 0.3 and the daemon protocol 0.2"), "{said}");
+    assert!(said.contains("scryned\tunreachable: this scry speaks protocol 0.4 and the daemon protocol 0.2"), "{said}");
     let note = said.lines().find(|line| line.starts_with("note\t")).unwrap_or_else(|| panic!("no note: {said}"));
-    assert!(note.contains("the running scryned speaks protocol 0.2 and this scry 0.3"), "{note}");
+    assert!(note.contains("the running scryned speaks protocol 0.2 and this scry 0.4"), "{note}");
     assert!(note.contains("`scry daemon retire --rev REV`") && note.contains("`scry daemon stop --rev REV"), "{note}");
 }
 
@@ -187,7 +187,7 @@ fn version_with_no_profile_names_only_a_daemon_of_another_protocol() {
     let mut world = World::new();
     let daemon = serve(&world, settings());
     let built = scryned();
-    let newer = [("SCRYNED_BIN", built.as_os_str()), ("SCRYNED_TEST_VERSION", std::ffi::OsStr::new("0.3.9"))];
+    let newer = [("SCRYNED_BIN", built.as_os_str()), ("SCRYNED_TEST_VERSION", std::ffi::OsStr::new("0.4.9"))];
     let version = world.scry_with(&["version"], "", &newer);
     assert_eq!(code(&version), 0, "{}", err(&version));
     assert!(out(&version).contains("scryned\tunreachable"), "no profile: {}", out(&version));
@@ -200,7 +200,7 @@ fn version_with_no_profile_names_only_a_daemon_of_another_protocol() {
     assert_eq!(code(&version), 0, "{}", err(&version));
     let note = out(&version).lines().find(|line| line.starts_with("note\t")).map(str::to_string);
     let note = note.unwrap_or_else(|| panic!("no note: {}", out(&version)));
-    assert!(note.contains("the running scryned speaks protocol 0.2 and this scry 0.3"), "{note}");
+    assert!(note.contains("the running scryned speaks protocol 0.2 and this scry 0.4"), "{note}");
 }
 
 /// Versions 1 (022 questions 03, 4): through a remote route `scry version`
@@ -248,7 +248,7 @@ fn the_commands_version_notes_name_parse_as_written() {
     let daemon = serve(&world, settings());
     assert_eq!(code(&world.scry(&["login"], &format!("{}\n", world.mint()))), 0);
     let built = scryned();
-    let newer = [("SCRYNED_BIN", built.as_os_str()), ("SCRYNED_TEST_VERSION", std::ffi::OsStr::new("0.3.9"))];
+    let newer = [("SCRYNED_BIN", built.as_os_str()), ("SCRYNED_TEST_VERSION", std::ffi::OsStr::new("0.4.9"))];
     let older = out(&world.scry_with(&["version"], "", &newer));
     drop(daemon);
     world.paths.test_version = Some(scryne_protocol::types::Version { major: 0, minor: 2 });

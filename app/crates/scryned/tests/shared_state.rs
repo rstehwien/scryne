@@ -88,7 +88,7 @@ async fn connect(daemon: &Daemon) -> Client {
     let (ws, _) = tokio_tungstenite::client_async(request, client).await.unwrap();
     let mut client = Client { ws, events: Vec::new(), next_id: 0 };
     let init = client
-        .call("connection.initialize", json!({"version":{"major":0,"minor":3},
+        .call("connection.initialize", json!({"version":{"major":0,"minor":4},
             "workspaceId":daemon.workspace,"client":{"installationId":"i1","instanceId":"r1",
             "name":"test","version":"0","kind":"cli","profile":"light"},"auth":{"kind":"token","secret":daemon.secret}}))
         .await;

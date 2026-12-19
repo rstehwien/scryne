@@ -880,7 +880,7 @@ fn installed_scryned() -> Option<(String, Version)> {
     parse_scryned_version(&String::from_utf8_lossy(&output.stdout))
 }
 
-/// `scryned 0.3.0 (protocol 0.3, build dev)`: the version and protocol.
+/// `scryned 0.4.0 (protocol 0.4, build dev)`: the version and protocol.
 fn parse_scryned_version(text: &str) -> Option<(String, Version)> {
     let rest = text.lines().next()?.strip_prefix("scryned ")?;
     let (version, rest) = rest.split_once(" (protocol ")?;

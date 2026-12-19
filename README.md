@@ -64,7 +64,7 @@ working on your own projects, local and remote.
 - [Terminology](docs/glossary.md)
 - [Decisions](docs/decisions.md) and [desktop design](docs/design.md)
 - [Headless ADE architecture](docs/daemon-architecture.md)
-- [WebSocket/JSON-RPC protocol 0.3](docs/scryned-protocol.md)
+- [WebSocket/JSON-RPC protocol 0.4](docs/scryned-protocol.md)
 - [Terminal UI design](docs/tui-design.md) and its [walkthrough](docs/tui-walkthrough.md)
 - [Platform testing on macOS and Windows](docs/platform-testing.md)
 - [Client editing, recovery and previews](docs/client-editing.md)

@@ -3,9 +3,11 @@
 //! revisions minted from them, ranged reads, watches, uploads, conditional
 //! saves with retained recovery, folders created, entries renamed, copied
 //! and deleted, read scopes, and the folders anywhere on the host that
-//! `host.listFolders` lists ([`folders`]). Every filesystem call on a
-//! root goes through the [`Disk`] adapter.
+//! `host.listFolders` lists ([`folders`]), and archive listings
+//! ([`archive`]). Every filesystem call on a root goes through the [`Disk`]
+//! adapter.
 
+pub mod archive;
 pub mod calls;
 mod copy;
 mod entries;
@@ -94,6 +96,7 @@ pub struct Files {
     pub recovery: recovery::Recovery,
     pub scopes: scopes::Scopes,
     pub watches: watch::Watches,
+    archives: archive::Listings,
     hashed: AtomicU64,
 }
 
@@ -159,6 +162,7 @@ impl Files {
             recovery: recovery::Recovery::open(state.join("recovery"), u64::from(limits.operation_recovery_bytes), ops),
             scopes: scopes::Scopes::default(),
             watches: watch::Watches::default(),
+            archives: archive::Listings::default(),
             limits,
             revisions: Mutex::new(Revisions::default()),
             locks: Mutex::new(HashMap::new()),
