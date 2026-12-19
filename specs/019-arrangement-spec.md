@@ -76,8 +76,9 @@ from keys.
 
 ## Tabs
 
-1. When a group's tabs do not fit, `‹` and `›` scroll the strip by one tab;
-   the active tab is always scrolled into view.
+1. When a group's tabs do not fit, `‹` and `›` scroll the strip by one tab
+   and may scroll the active tab out of view; whenever a group's selected
+   tab changes, its strip scrolls just enough to show it.
 2. Go to tab lists every open tab across groups with its group and project,
    and switches to the chosen one.
 3. A tab closes with Close (Ctrl+W), its `×` or a middle click. There is one
