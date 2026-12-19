@@ -29,6 +29,8 @@ state; the daemon is not involved.
 
    **Draft in use:** Phases 01 and 02.
 
+   > Decision: accept recommendation
+
 ## The tab's context menu
 
 Checked: `specs/019-arrangement-spec.md` Context menus 1 (line 36: the Tab
@@ -49,6 +51,8 @@ Acceptance 1 (at most eight entries plus More…).
    Move to group… goes to More….
 
    **Draft in use:** Phase 06.
+
+   > Decision: accept recommendation
 
 ## Copy, Cut and Paste before 020
 
@@ -72,6 +76,8 @@ the copy route 020 will use.
 
    **Draft in use:** Phase 06.
 
+   > Decision: accept recommendation
+
 ## Close area and what is saved per project
 
 Checked: `specs/019-arrangement-spec.md` Layout 4 and 5 (line 89: Close
@@ -93,6 +99,8 @@ in client state, as now"); `tui/persist.rs` (line 61 `layout`, line 64
 
    **Draft in use:** Phase 01.
 
+   > Decision: accept recommendation
+
 ## File entries the registry does not have
 
 Checked: `specs/019-arrangement-spec.md` Context menus 1 (line 30: the
@@ -110,3 +118,5 @@ changes is `git.changes`, a project's Files filter set to Changed; Diff is
    selected, as on a project; Open to the side always splits a new group.
 
    **Draft in use:** Phase 03.
+
+   > Decision: accept recommendation

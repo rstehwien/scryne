@@ -31,6 +31,8 @@ the deprecated `from_fontsize`, which `-D warnings` refuses).
 
    **Draft in use:** Phase 02.
 
+   > Decision: accept recommendation
+
 2. What happens on Windows?
 
    Checked: `tui/mod.rs` line 399 (`disambiguates` never pushes on Windows:
@@ -44,6 +46,8 @@ the deprecated `from_fontsize`, which `-D warnings` refuses).
    for keys that reach Scry.
 
    **Draft in use:** Phase 02 and Phase 03.
+
+   > Decision: accept recommendation
 
 ## Starting the local daemon
 
@@ -63,6 +67,8 @@ after a loss included, reads the descriptor with `start` false);
    a TUI open brings the daemon back within one backoff.
 
    **Draft in use:** Phase 08.
+
+   > Decision: accept recommendation
 
 ## The running daemon's version
 
@@ -87,6 +93,8 @@ profile, which may be remote).
 
    **Draft in use:** Phase 01 and Phase 07.
 
+   > Decision: accept recommendation
+
 ## First start on a new machine
 
 Checked: `app/crates/scry/src/tui/navigator.rs` line 738 (the empty state
@@ -106,6 +114,8 @@ Documentation 2, First start.
    wrong: the guide says `scry login` before the first `scry`.
 
    **Draft in use:** Phase 08.
+
+   > Decision: accept recommendation
 
 ## Services
 
@@ -128,6 +138,8 @@ another daemon serves the workspace); `integration-tests/platform/rows.sh`
 
    **Draft in use:** Phase 05 and Phase 06.
 
+   > Decision: accept recommendation
+
 ## Version numbers
 
 Checked: every crate's `Cargo.toml` (`0.0.0`); spec Versions.
@@ -139,6 +151,8 @@ Checked: every crate's `Cargo.toml` (`0.0.0`); spec Versions.
    its own from there.
 
    **Draft in use:** Phase 01.
+
+   > Decision: accept recommendation
 
 ## Replacing a running program on Windows
 
@@ -155,6 +169,8 @@ renamed.
    `scry daemon retire` and `scry daemon stop` first.
 
    **Draft in use:** Phase 07.
+
+   > Decision: accept recommendation
 
 ## The keyboard notice on a narrow status line
 
@@ -175,3 +191,7 @@ or C…" and loses the other keys, the terminals and "About keeps this".
    Ctrl+Shift+P/Z/F or Shift+Enter · see About": at 120 columns the status
    line's text has 71 cells beside the Layout button and the keycaps, too
    few for the text above (118).
+
+   > Decision: accept recommendation (folded with the Phase 13 wording; the
+   > recommended text is 118 cells and does not fit the 71 the status line has
+   > at 120 columns)

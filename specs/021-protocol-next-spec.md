@@ -27,10 +27,14 @@ next-contract document holds nothing implemented.
 
 1. The endpoint descriptor and `connection.initialize` carry one protocol
    `version`. Client and daemon must match its major and minor exactly; the
-   programs' own versions are not compared.
-2. A mismatch fails with `-32002 incompatible` and both protocol versions.
-   `scry` prints both and says to install a `scry` and `scryned` that speak
-   the same protocol version; `scry tui` shows the same on the workspace's
+   programs' own versions are not compared. The daemon reads `version` from
+   the initialize params, and a client reads it from the descriptor, before
+   any other field.
+2. A mismatch fails with `-32002 incompatible` carrying `clientVersion` and
+   `serverVersion`. A client reads a descriptor with `versions`, or a
+   `-32602` answer to initialize, as protocol 0.2. `scry` prints both and
+   says to install a `scry` and `scryned` that speak the same protocol
+   version; `scry tui` shows the same on the workspace's
    band and keeps every other workspace, local configuration and drafts
    usable.
 
@@ -39,15 +43,19 @@ next-contract document holds nothing implemented.
 1. The daemon's settings file is `settings.toml` in its configuration
    directory, with the keys and values `docs/scryned-protocol.md` defines;
    profiles are `[profiles.ID]` tables. The daemon reads no other settings
-   format.
+   format. With a `settings.jsonc` and no `settings.toml`, it starts with
+   the defaults, converts nothing, and sets the settings error "PATH is
+   no longer read; move its settings to settings.toml", PATH being the
+   `settings.jsonc` file's path, at line 1, column 1.
 2. `docs/scryned-protocol.md` shows every settings example in TOML.
 3. The daemon watches its settings file and reloads it within five seconds
    of a change. A valid file is applied and `event.settingsChanged`
    follows. An invalid one leaves the running settings in place, and
    `daemon.settings` reports its error with line and column, which
    `scry tui` shows on the workspace's band.
-4. Listeners and allowed origins take effect at the next start;
-   `daemon.settings` names each such setting that is waiting for it.
+4. Listeners, allowed origins and `limits` take effect at the next start;
+   `daemon.settings` names each such setting that is waiting for it in
+   `pendingRestart`.
 5. `daemon.settingsFile` returns the file's path, text and revision, and a
    commented example when the file is missing. `daemon.saveSettings` is a
    mutation taking text and an expected revision; it parses the text before
@@ -111,9 +119,6 @@ next-contract document holds nothing implemented.
    entry, which copies its full entry for the settings file. A new
    `scry profiles` command lists every profile with its origin. Both show a
    detected profile's resolved program path.
-7. A wrong detection is corrected in the settings file: listing its ID in
-   `profileDetection.exclude` removes it, and a settings profile with its
-   ID replaces it.
 
 ## Agent sessions
 
@@ -155,26 +160,45 @@ next-contract document holds nothing implemented.
 
 ## Folder completion
 
-1. `host.listFolders` with a native path on the daemon's host returns that
-   folder's subfolder names, up to a page, for completion. It lists only
-   folders the daemon user can read, never files, and registers nothing.
-2. Add folder… and New project… in `scry tui` complete typed paths
+1. `host.listFolders` is a query taking `nativePath` (at most 32768 bytes;
+   absolute, or led by `~` as `root.add` takes it) and Page fields. It
+   returns a Page with `total` of `{name: Name, hidden: boolean}` in name
+   order: the subfolders the daemon user can read, a link to a folder
+   counted as a folder. It lists no file and registers no root.
+2. A path that is a file fails `notFound` with `reason: "notAFolder"`, a
+   missing one `notFound` with `reason: "missing"`, and an unreadable
+   folder `permissionDenied`.
+3. Add folder… and New project… in `scry tui` complete typed paths
    anywhere on the host with it.
+
+## Attention
+
+1. A project row shows one badge per need, the most pressing first, each
+   counting only its own sessions (`? 1 ✗ 1 ● 1`), then `± N` and `◌`. A
+   read completion counts for none.
+2. After a restart, a lost session's attention row that was `working` or
+   `needs*` becomes `unknown`, read, with source `exit`, no message and a
+   new revision; `since` is kept. `done`, `error`, `exited` and `idle` are
+   kept, unread or not. The session's row reads `○ lost`, and Attention
+   lists nothing for it.
 
 ## Acceptance
 
 1. Daemon tests cover reading `settings.toml`; a watched change to a valid
    file applied with `event.settingsChanged`, and to an invalid one keeping
    the running settings and reporting line and column; a changed listener
-   named as waiting for the next start; `daemon.settingsFile` on a missing
-   file; `daemon.saveSettings` refusing invalid text and a stale revision
-   with the file unchanged, and applying valid text; a version
-   mismatch's error, detection by command and Cursor CLI's second command,
-   a settings profile listed with its program missing, an override,
-   exclusion and a re-detect, `terminal.create` refusing an `agent` field, Git resolution from each source and
-   none, `host.open` through a test opener seam including the executable
-   conflict and `no-desktop`, every resize admission case, and
-   `host.listFolders` paging and refusal of a file path.
+   and changed limits named as waiting for the next start; a leftover
+   `settings.jsonc` reported; `daemon.settingsFile` on a missing file;
+   `daemon.saveSettings` refusing invalid text and a stale revision with
+   the file unchanged, and applying valid text; a version mismatch's
+   error, detection by command and Cursor CLI's second command, a settings
+   profile listed with its program missing, an override, exclusion and a
+   re-detect, `terminal.create` refusing an `agent` field, Git resolution
+   from each source and none, `host.open` through a test opener seam
+   including the executable conflict and `no-desktop`, every resize
+   admission case, `host.listFolders` paging and refusal of a file path,
+   and a lost session's attention after a restart. Client tests cover
+   reading 0.2 and a project row's badges.
 2. End-to-end tests: a mismatched daemon shows both versions on its band
    while another workspace works; New agent lists a detected fixture agent
    with no settings; Show in file manager on a second temporary daemon

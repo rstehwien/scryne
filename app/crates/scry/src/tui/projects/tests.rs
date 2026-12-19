@@ -552,7 +552,7 @@ fn an_empty_project_offers_a_folder_an_agent_and_a_shell() {
     assert!(app.notice().unwrap().contains("New shell here"), "{:?}", app.notice());
 }
 
-/// Questions 03, 5 (draft): a project with folders and no sessions offers
+/// Empty states 3: a project with folders and no sessions offers
 /// New agent here and New shell here where its groups would be; Enter on
 /// New shell here starts a shell in its first folder. A project with a
 /// session offers neither.

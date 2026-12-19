@@ -35,6 +35,8 @@ not `DISPLAY`). All of it is in the client; the daemon is not involved.
 
    **Draft in use:** Phases 02 and 04.
 
+   > Decision: accept recommendation
+
 ## Save as on a file with a draft
 
 Checked: `specs/020-editing-spec.md` New file and scratches 5 and 6 (line
@@ -58,6 +60,8 @@ New file's first save uses. Nothing new is asked of the daemon.
 
    **Draft in use:** Phase 09.
 
+   > Decision: accept recommendation
+
 ## Find in files tabs
 
 Checked: `specs/020-editing-spec.md` Find in files 2 and 4 (line 109:
@@ -75,3 +79,5 @@ Client state only.
    tab of its own, and old results pile up until they are closed.
 
    **Draft in use:** Phase 07.
+
+   > Decision: accept recommendation

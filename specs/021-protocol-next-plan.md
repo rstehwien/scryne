@@ -1,7 +1,7 @@
 # Plan 021-protocol-next
 
 Spec: [021-protocol-next-spec.md](021-protocol-next-spec.md).
-Status: Phases 01–15 complete (2026-12-11); Phase 16 deferred by the developer until the daily driver is ready.
+Status: Phases 01–15 complete (2026-12-11); Phase 16 deferred by the developer until the daily driver is ready. `021-protocol-next-questions-04.md` folded (2026-12-19), every recommendation accepted.
 Open drafts: [021-protocol-next-questions-04.md](021-protocol-next-questions-04.md).
 
 Findings from earlier specs taken in: Phases 09, 11 and 12 (each marked "Finding").

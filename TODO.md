@@ -56,7 +56,8 @@ it), then `generate-plan` and `implement-spec`.
    themes and Theme…, title rows instead of boxes, tabs, dividers, drop
    zones, scrollbars, hover, icons. Questions 01 are folded (its questions
    1–4 settled this list's order), and so are [questions
-   02](specs/017-visual-design-questions-02.md); nothing is open. Phase 01 ends
+   02](specs/017-visual-design-questions-02.md) and [questions
+   03](specs/017-visual-design-questions-03.md); nothing is open. Phase 01 ends
    direct writes to `App`'s shared state (015's debt T1), before themes and
    hover add more. The [v3.1 mockup](prototypes/scry-design-v3/README.md)
    draws 017–020's chrome and navigator; `tokyo-night`'s role colours were
@@ -66,26 +67,25 @@ it), then `generate-plan` and `implement-spec`.
    bands, Agents and Shells groups, one Files tree with Git status and a
    Changed filter, management of workspaces, projects, folders, agents and
    shells (Move to project…, and Forget and revoke… apart from Remove),
-   empty states and `tui-sandbox --empty`. Questions 01 and
-   [questions 02](specs/018-navigator-questions-02.md) are folded; nothing
-   is open.
+   empty states and `tui-sandbox --empty`. Questions 01,
+   [02](specs/018-navigator-questions-02.md) and
+   [03](specs/018-navigator-questions-03.md) are folded; nothing is open.
 6. [ ] [019 arrangement](specs/019-arrangement-spec.md)
    ([questions](specs/019-arrangement-questions-01.md)): eight-entry context
    menus with More…, New file, agent and shell from any panel, the Layout
    button and `Ctrl+K Commands` keycap, clicks and the wheel in menus and
    the palette, tab overflow and Go to tab, Join, Maximize, Close area.
-   Questions 01 and [questions 02](specs/019-arrangement-questions-02.md)
-   are folded; nothing is open.
+   Questions 01, [02](specs/019-arrangement-questions-02.md) and
+   [03](specs/019-arrangement-questions-03.md) are folded; nothing is open.
 7. [ ] [020 editing](specs/020-editing-spec.md)
    ([questions](specs/020-editing-questions-01.md)): selection and clipboard
    in Source, Preview, Diff and terminals; find and replace; go to line;
    Find in files and Reveal in Files; indentation; New file, scratches
    (Ctrl+N, the Scratch group, Discard) and Save as through the location
    browser. Questions 01, [02](specs/020-editing-questions-02.md) and
-   [03](specs/020-editing-questions-03.md) are folded;
-   [questions 04](specs/020-editing-questions-04.md) (the clipboard route,
-   Save as on a file with a draft, one Find in files tab per project) are
-   open, their recommendations the working draft. Phases 01–12 are done
+   [03](specs/020-editing-questions-03.md) and
+   [04](specs/020-editing-questions-04.md) are folded; nothing is open.
+   Phases 01–12 are done
    (Scenario 15 of the [walkthrough](docs/tui-walkthrough.md), and its
    findings fixed); Phase 13, developer testing, waits.
 8. [ ] [021 protocol 0.3](specs/021-protocol-next-spec.md)
@@ -94,11 +94,9 @@ it), then `generate-plan` and `implement-spec`.
    folder completion outside roots, Edit workspace settings… and settings
    reload on change. Questions 01, [questions
    02](specs/021-protocol-next-questions-02.md) and [questions
-   03](specs/021-protocol-next-questions-03.md) are folded; [questions
-   04](specs/021-protocol-next-questions-04.md) (a mismatch with a daemon
-   of another shape, limits on reload, `host.listFolders`'s shape, a
-   leftover `settings.jsonc`, a project row's counts, a lost session's
-   attention) are open, their recommendations the working draft. Phases
+   03](specs/021-protocol-next-questions-03.md) and [questions
+   04](specs/021-protocol-next-questions-04.md) are folded; nothing is
+   open. Phases
    01–15 are done (Scenario 16 of the [walkthrough](docs/tui-walkthrough.md),
    and its findings fixed); Phase 16, developer testing, waits.
 9. [ ] [022 getting started](specs/022-getting-started-spec.md)
@@ -106,14 +104,10 @@ it), then `generate-plan` and `implement-spec`.
    scripts, `scryned service`, `scry tui` starting the local daemon, the
    keyboard and image checks, `REPORT_ALTERNATE_KEYS`, README and
    `docs/getting-started.md`, version numbering, a Windows logon task for
-   `scryned service`, bare `scry` opening the TUI. Questions 01 and
-   [questions 02](specs/022-getting-started-questions-02.md) are folded;
-   [questions 03](specs/022-getting-started-questions-03.md) (the startup
-   query's round trip, Windows, which attempts start the local daemon, the
-   running daemon's version, Connect to this machine on a new machine, what
-   the service runs, version numbers, replacing a running `.exe`, the
-   notice on a narrow status line) are open, their recommendations the
-   working draft. Phases 01–13 are done (Scenario 17 of the
+   `scryned service`, bare `scry` opening the TUI. Questions 01,
+   [02](specs/022-getting-started-questions-02.md) and
+   [03](specs/022-getting-started-questions-03.md) are folded; nothing is
+   open. Phases 01–13 are done (Scenario 17 of the
    [walkthrough](docs/tui-walkthrough.md), and its findings fixed); Phase
    14, developer testing, waits.
 10. [ ] Hand testing, then daily use: the [By hand](docs/platform-testing.md#by-hand)

@@ -1,7 +1,7 @@
 # Plan 017-visual-design
 
 Spec: [017-visual-design-spec.md](017-visual-design-spec.md).
-Status: Phases 01–14 and 16 complete (2026-12-10); Phase 15 deferred by the developer until the daily driver is ready. Open drafts: `017-visual-design-questions-03.md`.
+Status: Phases 01–14 and 16 complete (2026-12-10); Phase 15 deferred by the developer until the daily driver is ready. `017-visual-design-questions-03.md` folded (2026-12-19), every recommendation accepted.
 
 ## Run rules
 

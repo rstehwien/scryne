@@ -25,6 +25,8 @@ reads and sorts the whole folder before paging. Responses may gain fields:
 
    **Draft in use:** Phase 05.
 
+   > Decision: accept recommendation
+
 2. Where does the 2000-entry row's "how many more" come from?
 
    **Recommendation:** `file.list`'s first page gains an optional
@@ -35,6 +37,8 @@ reads and sorts the whole folder before paging. Responses may gain fields:
    which costs a request per 200 entries.
 
    **Draft in use:** Phase 05.
+
+   > Decision: accept recommendation
 
 ## Paths typed on another host
 
@@ -60,6 +64,8 @@ WSS host.
 
    **Draft in use:** Phase 07.
 
+   > Decision: accept recommendation (folded with the Phase 07 form; under protocol 0.2 `scry tui` knows only this machine's home, so roots on other hosts cannot show or complete with `~`)
+
 ## Edit workspace settings…
 
 Checked: `specs/018-navigator-spec.md` Management (line 82 lists it);
@@ -79,6 +85,8 @@ of later phases as unavailable with the reason.
    daemon's configuration folder, and nothing for other hosts.
 
    **Draft in use:** Phase 04.
+
+   > Decision: accept recommendation
 
 ## A project with no folders
 
@@ -102,6 +110,8 @@ no sessions draws no Shells group.
 
    **Draft in use:** Phase 09.
 
+   > Decision: accept recommendation
+
 ## Focus mode and ←
 
 Checked: `specs/018-navigator-spec.md` Structure and Focus mode, and
@@ -116,3 +126,5 @@ which is right.
    wrong: ← collapses the project as it does outside Focus mode.
 
    **Draft in use:** none; current behaviour unchanged.
+
+   > Decision: accept recommendation

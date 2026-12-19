@@ -23,8 +23,8 @@ The [v3.1 mockup](../prototypes/scry-design-v3/README.md) draws them; its
 | Title row | Name left; counts and toggles right-aligned | `text.muted` | normal, focused |
 | Tab strip | One row on `surface.strip`; one cell between tabs; each tab has its icon, name and close; the group's name right-aligned | `tab.*` | active in the focused group (`border.focused` background, `text.on-accent`), active in an unfocused group (`surface.selected`, bold), inactive (`text.muted`), hover, temporary (italic), dragging |
 | Tab close | `×` on every tab; a modified tab shows `●` in its place | `tab.close.hover`, `tab.modified` | normal, hover (pill), pressed |
-| Overflow | `‹` `›` at the strip's ends when tabs do not fit | `button`, `button.hover` | shown only on overflow |
-| Presentation row | One row under a document's tabs: a segmented `Source │ Preview │ Diff` with each segment's icon, then document state, then at the right the language chip, the encoding and line ending only when they are not UTF-8 and LF, and the cursor's `line:column` | `surface.selected` segments and chip, `text.muted` state | active segment (`border.focused` background in the focused group, `text.soft` otherwise, `text.on-accent` text), hover, unavailable (`text.disabled`, reason on hover) |
+| Overflow | `‹` `›` at the strip's ends when tabs do not fit; a click scrolls the strip one tab and may scroll the active tab out of view; whenever a group's selected tab changes, its strip scrolls just enough to show it | `button`, `button.hover` | shown only on overflow |
+| Presentation row | One row under a document's tabs: a segmented `Source │ Preview │ Diff` with each segment's icon, then three blank cells and the document state, then at the right the language chip, the encoding and line ending only when they are not UTF-8 and LF, and the cursor's `line:column`. When the group is too narrow, the row drops, in order until the state fits: the `line:column`, the encoding and line ending, the language chip, then the segments' icons, with two cells before the state | `surface.selected` segments and chip, `text.muted` state | active segment (`border.focused` background in the focused group, `text.soft` otherwise, `text.on-accent` text), hover, unavailable (`text.disabled`, reason on hover) |
 | Line numbers | Right-aligned gutter in Source; the cursor's line on `line.current` with its number in `text` | `gutter`, `line.current` | normal, current |
 | Scrollbar | Vertical: one column at the content's right edge. Horizontal: one row at the content's bottom edge. Background colours only | `scrollbar.track`, `scrollbar.thumb`, `scrollbar.thumb.hover` | shown only on overflow; thumb in `border.focused` when its group is focused; thumb hover, dragging |
 | Drop zone | Wash plus border over the target while dragging a tab | `dropzone`, `dropzone.border` | edge band 25 % of the group (split), centre (move), tab strip (insert mark) |
@@ -92,26 +92,34 @@ every Latte surface.
 
 ## Themes
 
-1. The client setting `theme` in `tui.toml` is `"terminal"` or a theme name.
-   Unset, it is `tokyo-night` when `COLORTERM` is `truecolor` or `24bit`,
-   and `terminal` otherwise.
+1. The client setting `theme` in `tui.toml` is a theme name, such as
+   `theme = "terminal"`, or a `[theme]` table whose `name` sits beside
+   `[theme.roles]`. Unset, it is `tokyo-night` when `COLORTERM` is
+   `truecolor` or `24bit`, and `terminal` otherwise.
 2. `terminal` uses only the terminal's 16 colours and modifiers, so chrome
    follows the terminal's own palette, and syntax uses `two-face`'s ANSI
-   theme. Under `NO_COLOR` every theme draws with modifiers only.
+   theme. Under `NO_COLOR` every theme draws with modifiers only. With no
+   graphics protocol, Preview draws an image as half blocks only when
+   `COLORTERM` reports truecolor; otherwise it draws the image's text, as
+   with inline graphics off.
 3. Built-in RGB themes: `tokyo-night`, `catppuccin-latte` and
    `high-contrast`. Each names the syntax theme it pairs with and carries its
    family's 16-colour terminal palette. `tokyo-night`'s syntax is Tokyo
    Night's own TextMate theme, bundled with its licence notice; the others'
-   come from `two-face`.
+   come from `two-face`. `high-contrast` adapts VS Code's Default High
+   Contrast, keeping its notice: black surfaces, white text, a bright focus
+   colour and that theme's terminal palette.
 4. A user theme is a TOML file in the client configuration directory's
    `themes/` folder, naming roles as the built-ins do and optionally the
-   theme it extends. `[theme.roles]` in `tui.toml` overrides single roles
-   of whichever theme is active.
+   theme it extends; one that extends nothing takes `terminal`'s syntax
+   theme and session colours. `[theme.roles]` in `tui.toml` overrides
+   single roles of whichever theme is active.
 5. A theme file that does not parse, or names an unknown role or colour, is
    not applied; a notice names the file, line and problem, and the previous
    theme stays.
 6. The palette's Theme… lists every theme and previews each as the selection
-   moves. Enter keeps it and writes `theme`; Escape restores the theme in use.
+   moves. Enter keeps it and writes its name to `theme`, or to `name` when
+   `theme` is a table; Escape restores the theme in use.
 7. In an RGB theme, a session's 16 ANSI colours and its default foreground
    and background draw with the theme's `[terminal]` colours; colours 16–255
    and RGB colours pass through. The `terminal` theme passes every colour
@@ -157,15 +165,25 @@ every Latte surface.
 1. With the `nerd` glyph set, chrome uses icons for workspace routes,
    projects, branch, expanded folder, presentation segments, close, modified,
    filter, search and history, from the icon table in TUI design and the
-   Nerd Font names resolved in the mockup's README. Each icon keeps a
-   `unicode` and an `ascii` form. A workspace's icon in `nerd` shows its
-   route (laptop, server or container); `unicode` draws `▣` and `ascii`
-   `#` for every route.
+   Nerd Font names resolved in the mockup's README. A workspace's icon in
+   `nerd` shows its route (laptop, server or container). In `unicode` and
+   `ascii` they draw:
+
+   | Icon | `unicode` | `ascii` |
+   | --- | --- | --- |
+   | workspace, every route | `▣` | `#` |
+   | project | `◇` | `*` |
+   | branch | `⎇` | `@` |
+   | expanded folder (the disclosure marker alone) | `▾` | `v` |
+   | Source, Preview, Diff | `≡`, `◉`, `±` | `{}`, `o`, `+-` |
+   | close, modified | `×`, `●` | `x`, `+` |
+   | filter, search, history | `⌕`, `⌕`, `↺` | `=`, `/`, `<<` |
+
 2. Files in the navigator, tabs and Find file carry an icon from a table of
    about 60 extensions and names (common languages, data, documents, images,
    archives and configuration files) adapted from Fresh's or yazi's mapping,
-   with a generic file icon otherwise. The `unicode` and `ascii` sets use
-   the generic icon only.
+   with a generic file icon otherwise. In `unicode` and `ascii` every file
+   carries the generic mark, `·` and `-`.
 3. Glyph check shows the new icons.
 
 ## State ownership

@@ -2,10 +2,7 @@
 
 ## Goal
 
-Editing in `scry tui` covers daily work without another editor: selection,
-clipboard, find and replace, go to line, Find in files, Reveal in Files,
-scratches that need no name, and Save as anywhere. Text in Preview, Diff and
-terminal views selects and copies as Source does.
+Editing in `scry tui` covers daily work without another editor.
 
 ## Values
 
@@ -57,11 +54,12 @@ terminal views selects and copies as Source does.
    Ctrl+V goes to the program; text pastes with the terminal's own paste.
    Ctrl+Shift+C copies where the terminal delivers it distinctly, and the
    context menu's Copy always does.
-3. Copying uses the existing host route: this machine's clipboard when
-   `scry tui` runs on the machine whose display it uses, otherwise OSC 52
-   through the terminal.
-4. Paste reads this machine's clipboard when it has one; otherwise it says
-   to use the terminal's own paste, which arrives as bracketed paste.
+3. `scry tui` has a clipboard of its own unless it runs over SSH
+   (`SSH_CONNECTION` or `SSH_TTY` set) or the clipboard will not open. A
+   copy, Copy path and Export draft go to that clipboard, else through
+   OSC 52, else the copy dialog.
+4. Paste reads that clipboard; without one it says to use the terminal's
+   own paste, which arrives as bracketed paste.
 5. Copying from Preview copies the rendered text without Markdown markers, a
    table's cells separated by tabs and an image as its alt text; Copy as
    Markdown, in its context menu, copies the source lines behind the
@@ -106,12 +104,15 @@ terminal views selects and copies as Source does.
    regular expression, and include and exclude glob fields, then searches
    the active project's folders on its daemon. A scope switch widens the
    search to every root of that workspace.
-2. Results open in a Find in files tab, grouped by file, filling in as the
-   daemon reports them. Enter or a click opens the file at the match's line
-   and column, keeping the results tab.
+2. Results open in the project's one Find in files tab, grouped by file,
+   filling in as the daemon reports them; a workspace-wide search uses the
+   tab of the project it started from. Enter or a click opens the file at
+   the match's line and column, keeping the results tab.
 3. The search can be cancelled. A search stopped by its result limit says
    so and how many it found.
-4. Running Find in files again from the results tab refines the same query.
+4. A new search in a project replaces its results, cancelling one still
+   running. Started from the results tab, the dialog opens with the same
+   query, toggles and globs.
 5. Find file with an empty query lists the files opened most recently in
    that project first; the list is kept per project in client state.
 6. Reveal in Files, in a Find in files result's and a document tab's
@@ -140,9 +141,11 @@ terminal views selects and copies as Source does.
    also use. It steps through workspace, project, a folder in that project's
    Files tree, then the name, which may contain new folders, starting at the
    document's folder or a scratch's project.
-6. Save as keeps the original file and follows New file's create and
-   conflict rules. A scratch saved this way becomes that file and leaves the
-   Scratch group.
+6. Save as follows New file's create and conflict rules. Once the save is
+   confirmed, the tab, with its text and undo history, is the new file's;
+   the original file is untouched, its document returns to Following file
+   and its recovery record is released. A scratch becomes the file and
+   leaves the Scratch group.
 
 ## Acceptance
 
@@ -162,9 +165,9 @@ terminal views selects and copies as Source does.
    killed and restored still hidden, reopened from the Scratch group, then
    saved with Save as into a new folder of another project, where New agent
    here reads the file; Discard scratch removes another for good.
-3. Tests never reach the developer's clipboard: `scry tui` under test has no
-   display variables. A test of this machine's clipboard runs only when
-   `SCRYNE_TEST_REAL_CLIPBOARD=1`, which CI sets.
-4. Review captures show a selection in each view, the history view's
-   cursor, the find bar with Replace, line numbers, Find in files results,
-   a scratch tab with the Scratch group, and the location browser.
+3. Tests never reach a clipboard on any system: `scry tui` under test runs
+   with `SSH_CONNECTION` set and `DISPLAY` and `WAYLAND_DISPLAY` empty. The
+   one test of the real clipboard drops them and runs only when
+   `SCRYNE_TEST_REAL_CLIPBOARD=1`.
+4. Review captures show each element in Values, with a selection in each
+   view and the find bar with Replace.

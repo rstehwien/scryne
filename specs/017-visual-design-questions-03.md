@@ -49,6 +49,8 @@ user theme without `extends` uses for syntax and session colours.
    #ffff00 #5c5cff #ff00ff #00ffff #ffffff`. Its blue `#0000ee` is 2.3:1
    on black; VS Code raises such colours with its minimum contrast ratio,
    which Scry does not have.
+   
+   > Decision: accept recommendation
 
 2. What does a user theme without `extends` use for syntax and session
    colours?
@@ -57,6 +59,8 @@ user theme without `extends` uses for syntax and session colours.
    terminal's own 16 colours. That is the one theme guaranteed to suit any
    terminal. If wrong: a theme file must name a syntax theme and palette,
    and a file that omits them is refused.
+
+   > Decision: accept recommendation
 
 ## Images without truecolor
 
@@ -74,6 +78,8 @@ spec does not say what an image does there.
    comes out in the wrong colours anyway. If wrong: half blocks are reduced
    to the 16 colours, or image cells are exempt as content the way session
    RGB is.
+
+   > Decision: accept recommendation
 
 ## Overrides beside the theme's name
 
@@ -96,6 +102,8 @@ does not parse.
    **Draft in use (Phase 05):** both forms are read (`config.rs`,
    `style::setting_name`); a problem in `[theme.roles]` drops only the
    overrides, with a notice naming `tui.toml`'s line.
+
+   > Decision: accept recommendation
 
 ## Icons outside `nerd`
 
@@ -128,6 +136,8 @@ its `{}` for Source is two cells, where every glyph is one.
    | `search` | `⌕` | `/` | mockup |
    | `history` | `↺` | `<<` | `↻` is `running`'s |
 
+   > Decision: accept recommendation
+
 6. Do file tabs and Find file rows carry the generic file mark in
    `unicode` and `ascii`?
 
@@ -140,6 +150,8 @@ its `{}` for Source is two cells, where every glyph is one.
 
    **Draft in use (Phase 06):** the mark is drawn in every set
    (`App::tab_icon`, `icons::file`).
+
+   > Decision: accept recommendation
 
 ## Tab strip and presentation row
 
@@ -162,6 +174,8 @@ the v3.1 mockup and its review §4–§5. Raised in Phase 09.
    **Draft in use (Phase 09):** as recommended (`docview.rs`
    `draw_document`, `draw_facts`).
 
+   > Decision: accept recommendation
+
 8. Do the overflow caps scroll the strip away from the active tab?
    TUI design reads "Arrows at the strip's ends scroll it; the active tab
    stays visible".
@@ -173,3 +187,5 @@ the v3.1 mockup and its review §4–§5. Raised in Phase 09.
    If wrong: the caps stop where the active tab would leave the strip.
 
    **Draft in use (Phase 09):** as recommended (`tabstrip.rs`).
+
+   > Decision: accept recommendation

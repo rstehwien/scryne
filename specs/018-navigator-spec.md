@@ -35,9 +35,9 @@ its `.txt` screens give exact characters.
 2. A session is an agent when it was launched from a launch profile marked
    as an agent; every other session is a shell. A shell in which the user
    starts an agent CLI stays a shell, and a row never moves between groups.
-3. An agent the daemon does not detect is added as a profile marked as an
-   agent in the daemon's settings file. New agent lists every agent
-   profile, and its last row says how to add one.
+3. An agent the daemon does not detect is added as a profile with
+   `agent: true` in the daemon's settings file. New agent lists every agent
+   profile, and its last row names that file and key.
 4. Under each project, the Agents group lists its agents and the Shells
    group its shells. A group with nothing in it is not drawn. An Agents or
    Shells group holding one row draws no label: that row takes the label's
@@ -51,6 +51,8 @@ its `.txt` screens give exact characters.
 6. A workspace or project's expansion, each folder's expansion, and each
    project's filter and Show hidden files setting persist across restarts
    in `scry`'s client state on this machine. The daemon never stores them.
+7. In Focus mode, ← on the active project selects its workspace band; it
+   never collapses the project.
 
 ## Files tree
 
@@ -62,10 +64,14 @@ its `.txt` screens give exact characters.
 3. Every changed file shows its Git status letter (A, M, D, R, ?, !)
    coloured by its role in every filter mode. A folder holding a change
    shows a change mark. Ignored entries draw in `git.ignored` and hidden
-   entries in `text.muted`. The filter bar's menu has a Show hidden files
-   toggle, on by default; off, the project's hidden entries are not drawn.
+   entries in `text.muted`. Each `file.list` entry carries `ignored`, true
+   when its repository ignores it by the `.gitignore` rules the name index
+   walks with. The filter bar's menu has a Show hidden files toggle, on by
+   default; off, the project's hidden entries are not drawn.
 4. A folder lists its first 2000 entries, then a row saying how many more
-   there are and that Find file reaches them.
+   there are and that Find file reaches them. The count is `total`, the
+   folder's entry count, on `file.list`'s first page. `ignored` and `total`
+   are optional fields of protocol 0.2.
 5. The filter bar's Changed shows only changed files and the folders above
    them, all expanded. The name filter shows the files in the project's name
    index whose name contains the typed text, and the folders above them,
@@ -105,11 +111,14 @@ its `.txt` screens give exact characters.
    this machine. When the workspace is not connected, it deletes them
    locally and the confirmation says the token stays valid until revoked on
    the daemon's host.
-4. New project… asks for a name and a first folder. Add folder… adds a
-   folder to a project. Both take a path typed on the workspace's host, with
-   `~` for its home, complete from `~` and inside registered roots, and
-   register the folder as a root. The navigator never shows roots or asks
-   about them.
+4. New project… asks for a name and a first folder, both required. Add
+   folder… adds a folder to a project. Both take a path typed on the
+   workspace's host and register the folder as a root; `root.add` on
+   `scryned` expands a leading `~` or `~/` to its user's home. The path
+   completes from the registered roots that start with what is typed, then
+   from the folders inside a root through `file.list`. On this machine,
+   roots under the home show with `~` and a typed `~` completes. The
+   navigator never shows roots or asks about them.
 5. Removing a project confirms and says that it changes every client and
    deletes no files. When the project has agents or shells, the dialog lists
    them and offers Keep running, the default button, which moves them to
@@ -127,7 +136,9 @@ its `.txt` screens give exact characters.
 9. Each command is in the target's context menu and the palette. A group
    label's `+` runs New agent, New shell or New file in that project; New
    file asks for a name in the project's first folder. New agent and New
-   shell are also in the project's context menu and the palette.
+   shell are also in the project's context menu and the palette. Edit
+   workspace settings… is listed unavailable, with the reason "opens the
+   daemon's settings file once protocol 0.3 (021) serves it".
 
 ## Empty states
 
@@ -136,8 +147,9 @@ its `.txt` screens give exact characters.
    offers Add workspace…; when a local daemon answers, it also offers
    Connect to this machine.
 2. A connected workspace with no projects offers New project….
-3. A project with no folders or sessions offers Add folder…, New agent here
-   and New shell here.
+3. A project without sessions offers New agent here and New shell here,
+   each starting in its first folder; one with no folders also offers Add
+   folder….
 4. `scripts/tui-sandbox.sh --empty` and `scripts/tui-sandbox.ps1 -Empty`
    start the sandbox's daemons with no connection profiles, projects or
    roots.

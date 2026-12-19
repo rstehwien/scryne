@@ -32,6 +32,8 @@ compared); `scryne-protocol` `InitializeParams` (0.2 requires `versions`,
 
    **Draft in use:** Phase 01.
 
+   > Decision: accept recommendation
+
 ## Limits on reload
 
 Checked: `specs/021-protocol-next-spec.md` Settings file 4 (line 49:
@@ -53,6 +55,8 @@ and no event updates them).
    and clients need an event or a reconnect to learn the new limits.
 
    **Draft in use:** Phase 03.
+
+   > Decision: accept recommendation
 
 ## The shape of `host.listFolders`
 
@@ -77,6 +81,8 @@ and Acceptance 1 (line 177: paging, refusal of a file path);
 
    **Draft in use:** Phase 08.
 
+   > Decision: accept recommendation
+
 ## A leftover settings.jsonc
 
 Checked: `specs/021-protocol-next-spec.md` (does not mention
@@ -97,6 +103,8 @@ word.
 
    **Draft in use:** Phase 04.
 
+   > Decision: accept recommendation
+
 ## A project row's counts
 
 Checked: `specs/018-navigator-spec.md` line 21 (a project row's badges:
@@ -116,6 +124,8 @@ error and unread completions are counted apart already).
    wait until it is answered.
 
    **Draft in use:** Phase 12.
+
+   > Decision: accept recommendation
 
 ## A lost session's attention
 
@@ -139,3 +149,5 @@ lost session's row that was `unknown` stays `unknown`).
    dismissed, and the row and panel need a word for a lost completion.
 
    **Draft in use:** Phase 12.
+
+   > Decision: accept recommendation

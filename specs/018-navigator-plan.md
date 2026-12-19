@@ -1,7 +1,7 @@
 # Plan 018-navigator
 
 Spec: [018-navigator-spec.md](018-navigator-spec.md).
-Status: Phases 01–11 and 13 complete (2026-12-10); Phase 12 deferred by the developer until the daily driver is ready. Open drafts: `018-navigator-questions-03.md`.
+Status: Phases 01–11 and 13 complete (2026-12-10); Phase 12 deferred by the developer until the daily driver is ready. `018-navigator-questions-03.md` folded (2026-12-19), every recommendation accepted.
 Open drafts: [018-navigator-questions-03.md](018-navigator-questions-03.md).
 
 Findings from 016 and 017 taken in: Phases 01, 02 and 06 (each marked "Finding").

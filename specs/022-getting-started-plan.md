@@ -1,6 +1,6 @@
 # Plan 022-getting-started
 
-Status: Phases 01–13 complete (2026-12-11); Phase 14 deferred by the developer until the daily driver is ready. Approved for implementation by the developer's run-through instruction (2026-12-10).
+Status: Phases 01–13 complete (2026-12-11); Phase 14 deferred by the developer until the daily driver is ready. Approved for implementation by the developer's run-through instruction (2026-12-10). `022-getting-started-questions-03.md` folded (2026-12-19), every recommendation accepted.
 Spec: [022-getting-started-spec.md](022-getting-started-spec.md).
 Open drafts: [022-getting-started-questions-03.md](022-getting-started-questions-03.md).
 

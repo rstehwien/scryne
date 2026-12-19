@@ -1019,7 +1019,7 @@ fn end_resume_and_remove_the_fixture_agent() {
 /// A command line whose output, `one-two`, is not in its own text.
 const ECHO: &str = if cfg!(windows) { "echo one^-two\r" } else { "echo one''-two\r" };
 
-/// Spec acceptance 5 and Empty states 1–3, with questions 03, 5's draft:
+/// Spec acceptance 5 and Empty states 1–3, with Empty states 3:
 /// from no profiles, projects or roots, the empty states' rows alone lead
 /// to a running shell. Add workspace… for this machine, then New project…
 /// from the workspace's empty state, then New shell here from the new

@@ -1,7 +1,7 @@
 # Plan 020-editing
 
 Spec: [020-editing-spec.md](020-editing-spec.md).
-Status: Phases 01–12 complete (2026-12-11); Phase 13 deferred by the developer until the daily driver is ready. Open drafts: `020-editing-questions-04.md`.
+Status: Phases 01–12 complete (2026-12-11); Phase 13 deferred by the developer until the daily driver is ready. `020-editing-questions-04.md` folded (2026-12-19), every recommendation accepted.
 Open drafts: [020-editing-questions-04.md](020-editing-questions-04.md).
 
 Findings from earlier specs taken in: Phase 09 (each marked "Finding"); Phase 12 also fixes 018's Reveal in Files listing (see its Evidence).

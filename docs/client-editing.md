@@ -229,7 +229,7 @@ confirmed saved, or when its draft is explicitly discarded: Discard as its
 last view closes, Take server text in Review, or Discard scratch…, which
 deletes a scratch for good. A confirmed Save as releases the record too:
 the scratch, or the edited file's draft, is now the new file, and the
-original file keeps its text on its host (020 questions 04, 2, draft).
+original file keeps its text on its host.
 Nothing else deletes one: closing a view any other way (a scratch's tab
 closes without asking), switching layouts, quitting and crashing all keep
 it. Quitting with drafts asks nothing while they are kept, and never asks

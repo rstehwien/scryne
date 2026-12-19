@@ -47,6 +47,13 @@ from keys.
    and an example entry to copy.
 4. Commands that do not apply to the target are left out, not disabled; a
    command that applies but cannot run now is disabled.
+5. Cut, Copy, Paste and Copy as Markdown act on a text selection, which
+   [020](020-editing-spec.md) adds; where text cannot be selected, a menu
+   leaves them out and begins with its next group.
+6. Open to the side opens a file in the group to the right of where it
+   would open, splitting one off as Split right does when there is none. A
+   file's Show changes opens it in Diff, and is disabled with "no changes:
+   Git reports none for it" when Git reports none.
 
 ## Menus and buttons
 
@@ -78,17 +85,30 @@ from keys.
 
 ## Layout
 
-1. The Layout button and a tab's context menu offer Switch layout…, Split
-   right, Split down, Join, Maximize and Reset layout.
+1. The Layout button offers Switch layout…, Split right, Split down, Join,
+   Maximize and Reset layout. A tab's More… lists these six among the tab's
+   commands, with its resource's, such as Rename for a file or a session.
 2. Join merges the focused group into its neighbour, keeping its tabs in
-   order after the neighbour's. Dragging a group's last tab out of it joins
-   the emptied group away.
+   order after the neighbour's. The neighbour is the group before it in its
+   row or column (left or above), else the one after; when that sibling is
+   a row or column, the group in it nearest the joined one. Dragging a
+   group's last tab out of it joins the emptied group away.
+
+   Join works on any group but the navigator's (Projects, Attention), where
+   it is disabled with "the navigator stays; Close area hides it". A
+   layout's own group joined away leaves the live layout, its destinations
+   and remembered placements moving to the neighbour, until Reset layout or
+   Switch layout brings it back.
 3. Maximize makes the focused group fill everything but the navigator, until
    Maximize is chosen again or another group is focused. It never resizes
    another client's terminal.
-4. Close area hides a panel area in the active project only; the area
-   returns when something routes to it, or with Show hidden areas.
-5. Arrangement is saved per project in client state, as now.
+4. Close area (`view.hide-area`) hides a panel area in the active project
+   only; the area returns when something routes to it, or with Show hidden
+   areas.
+5. Closed areas are saved in `tui-state.toml` per workspace and project;
+   with no active project, a client-wide set applies, which an older
+   client-wide `hidden_areas` loads into. The named layout, its sizes and
+   splits are one per client. Maximize is not saved.
 
 ## Attention and quitting
 

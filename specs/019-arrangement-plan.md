@@ -1,7 +1,7 @@
 # Plan 019-arrangement
 
 Spec: [019-arrangement-spec.md](019-arrangement-spec.md).
-Status: Phases 01–10 complete (2026-12-11); Phase 11 deferred by the developer until the daily driver is ready. Open drafts: `019-arrangement-questions-03.md`.
+Status: Phases 01–10 complete (2026-12-11); Phase 11 deferred by the developer until the daily driver is ready. `019-arrangement-questions-03.md` folded (2026-12-19), every recommendation accepted.
 Open drafts: [019-arrangement-questions-03.md](019-arrangement-questions-03.md).
 
 Findings from 016, 017 and 018 taken in: Phases 01, 03, 04 and 06 (each marked "Finding").
