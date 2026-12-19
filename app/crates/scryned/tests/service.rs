@@ -415,6 +415,25 @@ fn definitions_carry_the_directories_set_at_install() {
     );
     assert_eq!(launchd.text().unwrap(), plist_text(&root, &environment));
 
+    // The runtime directory, set, is carried too (questions 03, 6).
+    let runtime = root.join("runtime");
+    vars.insert("SCRYNED_RUNTIME_DIR", runtime.clone().into());
+    let env = |name: &str| vars.get(name).cloned();
+    let paths = Paths::resolve(&env).unwrap();
+    let systemd = Service::from_env(Manager::Systemd, &env, &paths, exe.clone(), UID, &script, &NOBODY).unwrap();
+    let environment =
+        line("SCRYNED_STATE_DIR", &state) + &line("SCRYNED_CONFIG", &config) + &line("SCRYNED_RUNTIME_DIR", &runtime);
+    assert_eq!(systemd.text().unwrap(), unit_text(&environment), "the unit carries all three");
+    let launchd = Service::from_env(Manager::Launchd, &env, &paths, exe.clone(), UID, &script, &NOBODY).unwrap();
+    let environment = format!(
+        "    <key>SCRYNED_STATE_DIR</key>\n    <string>{}</string>\n    <key>SCRYNED_CONFIG</key>\n    <string>{}</string>\n    <key>SCRYNED_RUNTIME_DIR</key>\n    <string>{}</string>\n",
+        state.display(),
+        config.display(),
+        runtime.display()
+    );
+    assert_eq!(launchd.text().unwrap(), plist_text(&root, &environment), "the agent carries all three");
+    vars.insert("SCRYNED_RUNTIME_DIR", "".into());
+
     vars.insert("SCRYNED_TEST_SERVICE_NAME", "scryned-test".into());
     vars.remove("XDG_CONFIG_HOME");
     let env = |name: &str| vars.get(name).cloned();

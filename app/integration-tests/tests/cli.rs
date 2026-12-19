@@ -178,6 +178,59 @@ fn version_names_retire_and_stop_when_the_daemon_speaks_another_protocol() {
     assert!(note.contains("`scry daemon retire --rev REV`") && note.contains("`scry daemon stop --rev REV"), "{note}");
 }
 
+/// Versions 1 (022 questions 03, 4): with no profile, `scry version` reads
+/// only this machine's daemon descriptor. An older daemon of this protocol
+/// is not named, though a newer `scryned` is beside `scry`; a daemon of
+/// another protocol is.
+#[test]
+fn version_with_no_profile_names_only_a_daemon_of_another_protocol() {
+    let mut world = World::new();
+    let daemon = serve(&world, settings());
+    let built = scryned();
+    let newer = [("SCRYNED_BIN", built.as_os_str()), ("SCRYNED_TEST_VERSION", std::ffi::OsStr::new("0.3.9"))];
+    let version = world.scry_with(&["version"], "", &newer);
+    assert_eq!(code(&version), 0, "{}", err(&version));
+    assert!(out(&version).contains("scryned\tunreachable"), "no profile: {}", out(&version));
+    assert!(!out(&version).contains("note\t"), "an older daemon of this protocol is not named: {}", out(&version));
+
+    drop(daemon);
+    world.paths.test_version = Some(scryne_protocol::types::Version { major: 0, minor: 2 });
+    let _older = serve(&world, settings());
+    let version = world.scry_with(&["version"], "", &[("SCRYNED_BIN", built.as_os_str())]);
+    assert_eq!(code(&version), 0, "{}", err(&version));
+    let note = out(&version).lines().find(|line| line.starts_with("note\t")).map(str::to_string);
+    let note = note.unwrap_or_else(|| panic!("no note: {}", out(&version)));
+    assert!(note.contains("the running scryned speaks protocol 0.2 and this scry 0.3"), "{note}");
+}
+
+/// Versions 1 (022 questions 03, 4): through a remote route `scry version`
+/// reads nothing on this machine, so a daemon of another protocol here,
+/// which the remote route cannot reach either, is not named.
+#[test]
+fn version_through_a_remote_route_reads_nothing_on_this_machine() {
+    let mut world = World::new();
+    let daemon = serve(&world, settings());
+    assert_eq!(code(&world.scry(&["login"], &format!("{}\n", world.mint()))), 0);
+    let descriptor = world.descriptor();
+    let pin = serde_json::to_value(descriptor.spki_sha256).unwrap();
+    let pin = format!("sha256:{}", pin.as_str().unwrap());
+    let workspace = descriptor.workspace_id.as_str().to_string();
+    let login = ["login", "remote", "--url", &descriptor.url, "--workspace", &workspace, "--pin", &pin];
+    let remote = world.scry(&login, &format!("{}\n", world.mint()));
+    assert_eq!(code(&remote), 0, "{}", err(&remote));
+
+    drop(daemon);
+    world.paths.test_version = Some(scryne_protocol::types::Version { major: 0, minor: 2 });
+    let _other = serve(&world, settings());
+    let built = scryned();
+    let local = world.scry_with(&["--connection", "local", "version"], "", &[("SCRYNED_BIN", built.as_os_str())]);
+    assert!(out(&local).contains("note\t"), "the local route names it: {}", out(&local));
+    let version = world.scry_with(&["--connection", "remote", "version"], "", &[("SCRYNED_BIN", built.as_os_str())]);
+    assert_eq!(code(&version), 0, "{}", err(&version));
+    assert!(out(&version).contains("scryned\tunreachable"), "{}", out(&version));
+    assert!(!out(&version).contains("note\t"), "a remote route reads nothing here: {}", out(&version));
+}
+
 /// The `scry` command lines a `note` line of `said` names in backquotes.
 fn noted_commands(said: &str) -> Vec<String> {
     let notes = said.lines().filter(|line| line.starts_with("note\t"));

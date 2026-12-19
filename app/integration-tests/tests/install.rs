@@ -7,7 +7,7 @@
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Child, Command, Output, Stdio};
 
 use scryne_integration_tests::require::skip;
 use scryne_integration_tests::{ChildDaemon, World, bin_dir, err, find, out, repo_root, serve, settings};
@@ -173,6 +173,63 @@ fn a_reinstall_while_the_installed_scryned_runs_keeps_the_daemon() {
     }
 
     running.kill();
+    installed(&shell, &world, &prefix, &[]);
+    assert_eq!(listing(&prefix), [exe("scry"), exe("scryned")], "the old copy is gone once nothing runs it");
+}
+
+/// A program the test started, killed when the test ends however it ends.
+struct Running(Child);
+
+impl Running {
+    fn runs(&mut self) -> bool {
+        self.0.try_wait().unwrap().is_none()
+    }
+
+    fn end(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.end();
+    }
+}
+
+/// Spec Install 1 (022 questions 03, 8): an install while the installed
+/// `scry` runs succeeds and the program keeps running. On Windows the
+/// running `scry.exe` becomes `scry.exe.old`; an install while that still
+/// runs keeps it, says so and succeeds; the install after it ends deletes
+/// it.
+#[test]
+fn a_reinstall_while_the_installed_scry_runs_keeps_it_running() {
+    let Some(shell) = shell("a_reinstall_while_the_installed_scry_runs_keeps_it_running") else { return };
+    let world = World::new();
+    let prefix = world.root.join("prefix");
+    installed(&shell, &world, &prefix, &[]);
+    // `scry put` reads standard input to its end before anything else, so
+    // it runs while the pipe stays open.
+    let mut command = Command::new(prefix.join(exe("scry")));
+    world.env(&mut command);
+    command.args(["put", "--create", "waiting"]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
+    let mut running = Running(command.spawn().unwrap());
+
+    let said = installed(&shell, &world, &prefix, &[]);
+    assert!(running.runs(), "scry kept running");
+    let old = format!("{}.old", exe("scry"));
+    if cfg!(windows) {
+        assert!(said.contains("scry.exe runs, so it is now scry.exe.old"), "{said}");
+        assert_eq!(listing(&prefix), [exe("scry"), old.clone(), exe("scryned")]);
+        let again = installed(&shell, &world, &prefix, &[]);
+        assert!(running.runs(), "scry kept running");
+        assert!(again.contains("scry.exe.old still runs; the next install deletes it"), "{again}");
+        assert_eq!(listing(&prefix), [exe("scry"), old, exe("scryned")], "kept while it runs");
+    } else {
+        assert_eq!(listing(&prefix), [exe("scry"), exe("scryned")]);
+    }
+
+    running.end();
     installed(&shell, &world, &prefix, &[]);
     assert_eq!(listing(&prefix), [exe("scry"), exe("scryned")], "the old copy is gone once nothing runs it");
 }

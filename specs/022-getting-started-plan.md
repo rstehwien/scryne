@@ -1,8 +1,7 @@
 # Plan 022-getting-started
 
-Status: Phases 01–13 complete (2026-12-11); Phase 14 deferred by the developer until the daily driver is ready. Approved for implementation by the developer's run-through instruction (2026-12-10). `022-getting-started-questions-03.md` folded (2026-12-19), every recommendation accepted.
+Status: Phases 01–13 complete (2026-12-11); Phase 14 deferred by the developer until the daily driver is ready. Approved for implementation by the developer's run-through instruction (2026-12-10). `022-getting-started-questions-03.md` folded (2026-12-19), every recommendation accepted. Phase 15 (2026-12-19) checks its decisions against code and tests and adds the missing checks.
 Spec: [022-getting-started-spec.md](022-getting-started-spec.md).
-Open drafts: [022-getting-started-questions-03.md](022-getting-started-questions-03.md).
 
 Findings from earlier specs taken in: 018 Phase 11's startup notice overwritten (Phase 03) and 021 Phase 14's Detect profiles (Phase 09).
 Not this spec (to the follow-up spec after hand testing): Review changes setting the Changed filter, ratatui's `unstable-rendered-line-info`, two agents' tabs named alike, the palette's target line at 100 columns, Focus mode's hidden New shell here tab, and Enter on the End question.
@@ -40,8 +39,7 @@ each phase's end; Phase 14 is the developer's.
   are; the notice's own tests clear it.
 - Change an existing test's expected text only where the output itself
   changed; Evidence lists each.
-- Questions 03's recommendations are drafts. Build them, name them in
-  Evidence, and do not fold them into the spec.
+- Questions 03's recommendations are accepted and folded into the spec.
 - Each phase ends with an Evidence block: modules changed, tests added,
   test count, check results, deviations, drafts used, and developer
   observations added to Phase 14.
@@ -1466,3 +1464,91 @@ Goal: the developer records the observations no test can make.
 
 ### Notes
 - Review captures: `SCRYNE_CAPTURES` per `captures/README.md`.
+
+## Phase 15 - Questions 03 decisions
+
+Runs after Phase 13; Phase 14 stays deferred.
+
+Goal: every decision of questions 03 is in the code and checked by a test.
+
+### Tasks
+- [x] Terminal checks 1 (question 1): a `probe` unit test checks that the
+      keyboard query gets the deadline set before the graphics query ran,
+      and with images off the whole second.
+- [x] Versions 1 (question 4): with no profile, `scry version` names a
+      daemon of another protocol and not an older `scryned` of the same
+      protocol; through an unreachable remote route it names nothing about
+      a daemon on this machine.
+- [x] Starting the daemon 1 (question 6): a definition carries
+      `SCRYNED_RUNTIME_DIR` when it is set at install.
+- [x] Install 1 (question 8): a running `scry.exe` is renamed to
+      `scry.exe.old` too, and an install while an `*.old` still runs keeps
+      it, says so and succeeds; the next install once nothing runs it
+      deletes it.
+
+### Acceptance criteria
+- `scry` `tui::probe::tests` checks the shared deadline.
+- `tests/cli.rs` has the no-profile and remote-route `scry version` cases.
+- `scryned/tests/service.rs`
+  `definitions_carry_the_directories_set_at_install` checks the runtime
+  directory in the unit and the agent.
+- `tests/install.rs` runs the installed `scry` during reinstalls; its
+  Windows half runs on CI's Windows runner only.
+
+### Out of scope
+- Questions 2, 3, 5, 7 and 9: code and tests already match.
+- Loading a real service: `SCRYNE_TEST_REAL_SERVICE` stays unset here.
+
+### Risks / blockers
+- The Windows half of the install test is first run by CI.
+
+### Notes
+- Question 9's notice is Phase 13's wording, which the spec now states.
+
+### Evidence
+- **Audit.** Question 1 (Terminal checks 1): `tui/probe.rs:52` `probe`,
+  `asked`; tests `tui::probe::tests::*`; gap: the shared deadline was
+  unchecked. Question 2 (Terminal checks 1, Windows): `probe.rs:94`,
+  `tui/mod.rs:404` `disambiguates`, `tui/keyboard.rs:77,93`; tests
+  `screen::tests::keyboard_shortcuts_say_what_the_terminal_sends`,
+  `keyboard::tests::about_says_what_the_startup_query_found`,
+  `getting_started::the_keyboard_flags_are_pushed_only_with_the_protocol_and_the_setting`,
+  `the_keyboard_notice_shows_once_per_terminal_program` (their Windows
+  halves). Question 3 (Starting the daemon 3): `tui/link.rs:125,156,188`;
+  test `scry_tui_starts_the_local_daemon_but_no_retry_and_never_a_remote_one`.
+  Question 4 (Versions 1, Install 2): `run.rs:819` `version`,
+  `remote_route`; tests `cli::version_names_*`, `install::an_install_names_*`;
+  gaps: no profile, and an unreachable remote route, unchecked. Question 5
+  (Starting the daemon 4): `tui/mod.rs:632` `this_machine_serves`; tests
+  `navigator::connect_to_this_machine_*` (two). Question 6 (Starting the
+  daemon 1–2): `service/mod.rs:231`, `systemd.rs:31`, `launchd.rs:39`,
+  `windows.rs:140`; tests in `scryned/tests/service.rs`; gap: a set
+  `SCRYNED_RUNTIME_DIR` unchecked. Question 7 (Versions): both
+  `Cargo.toml`s; tests `cli::tests::the_programs_major_and_minor_are_the_protocol_version`,
+  `cli::the_version_commands_print_the_protocol`. Question 8 (Install 1):
+  `scripts/install.ps1` (the `*.exe.old` loops); test
+  `a_reinstall_while_the_installed_scryned_runs_keeps_the_daemon`; gap: a
+  running `scry.exe` and a still-running `*.old` unchecked. Question 9
+  (Terminal checks 2): `keyboard.rs:60` `notice`; tests
+  `app::tests::the_keyboard_notice_fits_the_status_line_at_120_columns`,
+  `keyboard::tests::the_notice_names_the_keys_and_about_their_alternatives_from_the_bindings`.
+  Nothing superseded.
+- **Modules changed.** `tui/probe.rs` (`probe` through `asked`, which takes
+  the start and both questions, so a test can time them); tests
+  `tests/cli.rs`, `tests/install.rs`, `scryned/tests/service.rs`.
+- **Tests added.** `tui::probe::tests::both_questions_share_one_deadline`
+  (red: `asked` missing); `cli::version_with_no_profile_names_only_a_daemon_of_another_protocol`,
+  `cli::version_through_a_remote_route_reads_nothing_on_this_machine`,
+  `install::a_reinstall_while_the_installed_scry_runs_keeps_it_running`
+  (its Windows half runs on CI only); `definitions_carry_the_directories_set_at_install`
+  extended. The probe, version and service checks each failed against a
+  mutation (deadline set after the graphics query; the remote-route check
+  dropped; the descriptor note dropped; the runtime directory not carried).
+- **Test count.** 1304 before, 1308 after, all pass on the first full run.
+  No expected text changed.
+- **Checks.** All nine pass: fmt, clippy, test, both wasm builds, Windows
+  clippy and build, `cargo audit` (8 allowed warnings), `cargo deny check
+  licenses`.
+- **Docs.** None stale; behaviour is unchanged.
+- **Deviations.** None. `SCRYNE_TEST_REAL_SERVICE` stayed unset.
+- **Developer observations.** None added.

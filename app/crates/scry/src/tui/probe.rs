@@ -50,8 +50,18 @@ pub struct Probed {
 /// Asks the terminal, in raw mode on standard input and output: about
 /// graphics when `graphics` is true, then about the keyboard.
 pub fn probe(graphics: bool) -> Probed {
-    let deadline = Instant::now() + DEADLINE;
-    let graphics = graphics.then(detect_graphics);
+    asked(Instant::now(), graphics.then_some(detect_graphics), keyboard)
+}
+
+/// The startup query's order: `graphics`, when given, then `keyboard`,
+/// both within one [`DEADLINE`] from `start`.
+fn asked(
+    start: Instant,
+    graphics: Option<impl FnOnce() -> Picker>,
+    keyboard: impl FnOnce(Instant) -> Keyboard,
+) -> Probed {
+    let deadline = start + DEADLINE;
+    let graphics = graphics.map(|detect| detect());
     Probed { graphics, keyboard: keyboard(deadline) }
 }
 
@@ -244,5 +254,36 @@ mod tests {
     #[test]
     fn the_query_asks_for_the_flags_then_device_attributes() {
         assert_eq!(QUERY, b"\x1b[?u\x1b[c");
+    }
+
+    /// Terminal checks 1 (022 questions 03, 1): the keyboard query runs
+    /// after the graphics query, within what is left of the deadline set
+    /// before it; with images off it has the whole second.
+    #[test]
+    fn both_questions_share_one_deadline() {
+        let start = Instant::now();
+        let slow = || {
+            std::thread::sleep(Duration::from_millis(300));
+            Picker::halfblocks()
+        };
+        let mut given = None;
+        let probed = asked(start, Some(slow), |deadline| {
+            given = Some((deadline, Instant::now()));
+            Keyboard::Missing
+        });
+        let (deadline, called) = given.expect("the keyboard is asked");
+        assert!(probed.graphics.is_some());
+        assert_eq!(deadline, start + DEADLINE, "one deadline, set before the graphics query");
+        assert!(called.duration_since(start) >= Duration::from_millis(300), "asked after the graphics query");
+
+        let start = Instant::now();
+        let mut given = None;
+        let probed = asked(start, None::<fn() -> Picker>, |deadline| {
+            given = Some(deadline);
+            Keyboard::Present
+        });
+        assert!(probed.graphics.is_none());
+        assert_eq!(probed.keyboard, Keyboard::Present);
+        assert_eq!(given, Some(start + DEADLINE), "images off: the whole second");
     }
 }
