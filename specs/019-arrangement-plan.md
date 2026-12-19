@@ -1,7 +1,7 @@
 # Plan 019-arrangement
 
 Spec: [019-arrangement-spec.md](019-arrangement-spec.md).
-Status: Phases 01–10 complete (2026-12-11); Phase 11 deferred by the developer until the daily driver is ready. `019-arrangement-questions-03.md` folded (2026-12-19), every recommendation accepted.
+Status: Phases 01–10 complete (2026-12-11); Phase 11 deferred by the developer until the daily driver is ready. `019-arrangement-questions-03.md` folded (2026-12-19), every recommendation accepted. Phase 12 (2026-12-19) checked those decisions, and Tabs 1 as it now agrees with 017, against code and tests and closed the one gap.
 Open drafts: [019-arrangement-questions-03.md](019-arrangement-questions-03.md).
 
 Findings from 016, 017 and 018 taken in: Phases 01, 03, 04 and 06 (each marked "Finding").
@@ -998,3 +998,73 @@ Goal: the developer records the observations no test can make.
 
 ### Notes
 - Review captures: `SCRYNE_CAPTURES` per `captures/README.md`.
+
+## Phase 12 - Questions 03 decisions
+
+Runs before Phase 11, which stays deferred. Checks the requirements
+`019-arrangement-questions-03.md` folded into the spec, and Tabs 1 as it
+now agrees with 017's tab overflow, against the code and its tests;
+questions 1, 2 and 5 and Tabs 1 already hold, and question 3 is 020's.
+
+Goal: a test pins what Layout 5 keeps one per client and leaves unsaved.
+
+### Tasks
+- [x] Layout 5 (question 4): a test checks that the named layout, its
+      sizes and splits stay as they are when the active project changes
+      and after a restart with another project active, and that Maximize
+      is neither in the saved state nor restored.
+
+### Acceptance criteria
+- The new test passes; nothing else changes.
+
+### Out of scope
+- Cut, Copy, Paste and Copy as Markdown in context menus: 020 adds the
+  selection they act on and owns them.
+
+### Risks / blockers
+- None.
+
+### Notes
+- `persist.rs` `State` has one `layout`, `definition` and `splits`, and no
+  Maximize field.
+
+### Evidence
+
+- **Audit.** Question 1 (Layout 2): `tui/layout.rs` `Live::join`,
+  `neighbour`; `tui/app/focus.rs` `join`, `join_group` (placements move),
+  `tidy`; `tui/actions.rs` Join's reason;
+  `layout::tests::{joining_a_split_a_layout_group_and_a_nested_box_keeps_a_valid_tree,
+  the_neighbour_is_before_else_after_and_never_the_navigator}`,
+  `app::tests::{join_puts_the_tabs_after_the_neighbours_and_focuses_it,
+  dragging_out_a_groups_last_tab_joins_it_away_but_never_the_navigators,
+  join_from_the_layout_menu_joins_the_focused_group_into_its_neighbour}`.
+  Question 2 (Layout 1): `tui/commands.rs` `LAYOUT`, `TAB`,
+  `context_more`; `commands::tests::the_menus_follow_the_specs_table`,
+  `app::tests::a_file_or_session_tabs_more_lists_rename_which_runs`.
+  Question 3 (Context menus 5): superseded by 020, whose selection puts
+  Cut, Copy and Paste in Source text and Copy in Preview, Diff and
+  terminals (`commands.rs` `CLIPBOARD`, `context`). Question 4 (Layout 4,
+  5): `layout.rs` `hidden_in`, `persist.rs` `ClosedAreas`;
+  `app::tests::{closed_areas_are_kept_per_project_and_return_when_something_routes_there,
+  hidden_areas_saved_before_019_load_as_the_client_wide_set}`; the gap
+  was the layout kept one per client and Maximize left unsaved. Question
+  5 (Context menus 6): `focus.rs` `open_to_side`, `actions.rs`
+  `file_changed`, `show_file_changes`;
+  `app::tests::open_to_the_side_opens_right_of_where_it_would_open_or_splits_one_off`,
+  `browse::tests::reveal_in_files_selects_a_file_once_listed_and_show_changes_opens_a_changed_one_in_diff`.
+  Tabs 1: `tabstrip.rs` `Strips::fit`, `reveal`;
+  `tabstrip::tests::an_overflowing_strip_scrolls_to_a_new_selection_and_the_caps_scroll_it`,
+  `tests/arrangement.rs` `tabs_that_overflow_scroll_by_their_caps_and_go_to_tab_switches_across_groups`
+  (the caps leave tasks.py out of view; Go to tab scrolls it back).
+- **Modules changed.** None; a test only.
+- **Tests added:** `app::tests::the_layout_its_sizes_and_splits_are_one_per_client_and_maximize_is_not_saved`.
+  It passed at once: the code already held what it checks.
+- **Test count:** 1302 before, 1303 after, 0 failed, 0 ignored. No
+  capture or doc changed.
+- **Checks** (Linux): `cargo fmt --check` pass; clippy (pedantic, `-D
+  warnings`) pass; `cargo test --workspace` pass; wasm32 builds of
+  `scryne-protocol` and `scryne-client` pass; Windows clippy and build
+  (`x86_64-pc-windows-gnu`) pass; `cargo audit` pass (warnings only);
+  `cargo deny check licenses` pass.
+- **Deviations.** None.
+- **Developer observations added to Phase 11:** none.

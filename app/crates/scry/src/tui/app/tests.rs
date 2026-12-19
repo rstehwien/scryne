@@ -851,6 +851,45 @@ fn hidden_areas_saved_before_019_load_as_the_client_wide_set() {
     assert!(app.arranged.rect("terminals").is_some(), "a project starts with none closed");
 }
 
+/// Spec Layout 5: the named layout, its sizes and splits are one per
+/// client, the same in every project and after a restart; Maximize is not
+/// saved.
+#[test]
+fn the_layout_its_sizes_and_splits_are_one_per_client_and_maximize_is_not_saved() {
+    let mut app = app();
+    app.nav.activate("alpha", &id("p1"));
+    app.switch_layout("agents-centered");
+    let tab = app.panels.open("terminals", Role::Terminal, None, session_resource("s2"));
+    app.split_into(tab, "terminals", true);
+    let split = app.focus.clone();
+    assert!(split.starts_with("split-"), "{split}");
+    app.focus_group("agents");
+    app.nudge(true, 4);
+    app.toggle_maximize();
+    assert_eq!(app.maximized(), Some("agents"));
+    let arranged = app.live.def.clone();
+    assert_ne!(arranged, app.layouts.layouts["agents-centered"], "split and resized");
+
+    // Another project has the same arrangement.
+    app.nav.activate("alpha", &id("p2"));
+    screen(&mut app, 160, 40);
+    assert_eq!((app.live.name.as_str(), &app.live.def), ("agents-centered", &arranged));
+
+    // Saved once for the client, without Maximize.
+    let text = crate::tui::persist::to_text(&app.state()).unwrap();
+    assert!(!text.to_lowercase().contains("maximi"), "{text}");
+    let mut again = App::new(workspaces(), GlyphSet::Unicode, BTreeMap::new(), false, true);
+    again.configure(Layouts::built_in(), Some(toml::from_str(&text).unwrap()));
+    screen(&mut again, 160, 40);
+    assert_eq!(again.nav.active, Some(("alpha".into(), id("p2"))));
+    assert_eq!((again.live.name.as_str(), &again.live.def), ("agents-centered", &arranged));
+    assert_eq!(again.maximized(), None);
+    assert_eq!(groups_shown(&again).len(), 6, "every group shown, the split's too");
+    again.nav.activate("alpha", &id("p1"));
+    screen(&mut again, 160, 40);
+    assert_eq!(again.live.def, arranged, "the same in the first project");
+}
+
 #[test]
 fn reset_layout_brings_back_the_configured_layout_and_the_projects_closed_areas() {
     let mut app = app();
