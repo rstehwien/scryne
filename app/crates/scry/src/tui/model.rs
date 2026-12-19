@@ -176,6 +176,11 @@ pub enum Update {
         request: u64,
         outcome: Result<super::fetch::Fetched, String>,
     },
+    /// What the daemon made of a file the TUI asked to view, by number.
+    Viewed {
+        request: u64,
+        outcome: Result<super::fetch::Viewed, super::fetch::Unviewed>,
+    },
     /// News of a watched file.
     File {
         file: Location,
@@ -506,6 +511,7 @@ impl Workspace {
             | Update::Notice(_)
             | Update::Started
             | Update::Read { .. }
+            | Update::Viewed { .. }
             | Update::File { .. }
             | Update::Diff { .. }
             | Update::Saved { .. }

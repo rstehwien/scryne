@@ -1,7 +1,7 @@
 # Plan 023-previews
 
 Spec: [023-previews-spec.md](023-previews-spec.md).
-Status: Phases 01–05 complete (2026-12-19); Phases 06–08 not started. Approved for implementation by the developer's instruction to plan and implement the whole spec in one run (2026-12-19).
+Status: Phases 01–06 complete (2026-12-19); Phases 07–08 not started. Approved for implementation by the developer's instruction to plan and implement the whole spec in one run (2026-12-19).
 
 ## Run rules
 
@@ -597,18 +597,128 @@ Developer observations added to Phase 09: none.
 Goal: Preview draws archive trees and PDF, video and audio previews from the daemon, without reading those files whole.
 
 ### Tasks
-- [ ] `scryne-client` and `scry` `files.rs`: archive and preview
+- [x] `scryne-client` and `scry` `files.rs`: archive and preview
       commands; `scry tui` opens these formats with `file.stat` and the
       new call, never `file.read`.
-- [ ] Archive: a tree of entries, folders first, size and date columns,
+- [x] Archive: a tree of entries, folders first, size and date columns,
       drawn as navigator rows; entries do not open.
-- [ ] PDF and video: the image through the existing picture path at the
+- [x] PDF and video: the image through the existing picture path at the
       view's pixel size, then the details block; audio: details only.
-- [ ] `unsupported` with a tool draws the fallback naming it.
+- [x] `unsupported` with a tool draws the fallback naming it.
 
 ### Acceptance criteria
 - Model tests: tree order and columns; details text; the fallback for a
   missing tool.
+
+### Evidence
+
+Modules changed:
+- `scryne-client` `files.rs`: `Listing` (an archive's `file.archive`
+  pages bound to one revision; a page at another revision discards it)
+  and `missing_tool` (the `tool` an `unsupported` error names); both
+  build for wasm32.
+- `scry` `tui/fetch.rs`: `FileCommand::View { request, file, known,
+  what }` with `View::Archive` or `View::Preview { width, height }`: stat
+  first (an unchanged digest is `Viewed::Same`), then every
+  `file.archive` page at the stat's revision, or `file.preview` with
+  initial credit and its PNG taken as a read's stream is; `Unviewed::
+  Missing(tool)` or `Failed(reason)`. `tui/model.rs` `Update::Viewed`,
+  `app/connection.rs` routes it.
+- `tui/document.rs`: `Format::remote` (archives, PDF, video, audio),
+  `Format::folds` (data files, archives); `previews` is every format but
+  Text, `formatted` takes archives, `opens_in_preview` the remote
+  formats; `Remote` (a listing, or a boxed `Previewed`: version, details,
+  image); `Document.remote`, `Document.asked` (the pixel size last asked
+  for), `Document::binary(path)` (bytes that look binary, or a remote
+  format) and `Document::version`.
+- `tui/archive.rs` (new): the tree as a `Rendered` layout (folders
+  first, then files, by name ignoring case; implied folders made; the
+  navigator's `folder_mark` and file icons, two cells a level; size and
+  UTC date columns in `text.muted` one cell short of the row's end, the
+  date then the size giving way below 16 cells of name; names cut with
+  `…`; fold paths per folder; a truncated listing's and an empty
+  archive's note). `navigator::folder_mark` is `pub(super)`.
+- `tui/media.rs` (new): `picture_rows` (the view less the details block
+  and the no-images note), `pixels` (cells times the picker's font size,
+  1..4096), `details` (`2 pages · 650 B`, `0:02 · 64×48 · mpeg4 · 2 KiB`,
+  audio `0:02 · flac · 25 KiB` then a `name: value` line per tag).
+- `tui/render.rs`: `Work::Archive`.
+- `tui/docview.rs`: remote formats skip `file.read`; `remote_read` asks
+  when a shown Preview is opened, reconnected, refreshed (Following file
+  timings, Refresh now) or, for a PDF or video, at a new pixel size, the
+  digest named when the size is unchanged; `viewed` keeps the listing or
+  preview (a new generation), or sets the fallback (`Missing` naming the
+  tool and workspace, `Unreadable`), or marks a shown one stale. Render
+  jobs: the archive layout (stamped by generation, width, folds, glyph
+  set, theme) and the PNG through `Work::Image` (stamped by generation,
+  cells and protocol). `draw_media`: in a half-block terminal the
+  `NoImages` fallback line (with Open in default app, its reason whole on
+  hover) above the picture; the picture; why not (graphics off); then the
+  details in `text.muted`. Archives draw through `draw_preview`. The
+  status says `read only · entries do not open here` for an archive; the
+  language chip says Archive, PDF, Video or Audio.
+- `tui/editing.rs`: Enter and a click on the marker (the two cells after
+  the line's indent) fold archive folders as data files' objects;
+  `tui/find.rs` (Find in an archive's Preview), `tui/goto.rs` (Go to line
+  refused: `a binary file has no lines`), `tui/actions.rs` (Show Source
+  refused as binary), `tui/screen.rs` (hints).
+
+Tests added:
+- `scryne-client` `files::tests::a_listing_is_whole_at_one_revision`,
+  `a_missing_tool_is_named_by_an_unsupported_error_only`.
+- `archive::tests` (3): folders first, implied folders, order, depth,
+  columns and their roles, fold paths; a folded folder, the date then
+  the size giving way, cut names, ASCII; the truncated and empty notes.
+- `media::tests` (2): details text for PDF, video and audio; pixels and
+  picture rows.
+- `docview::tests::an_archive_previews_as_a_tree_the_daemon_lists_and_is_never_read`
+  (no `file.read`, the watch, order and columns, no Source, an entry
+  click opens nothing, fold by marker and Enter, a refresh naming the
+  digest, `Same`, a changed revision's truncated listing),
+  `a_pdf_previews_its_first_page_then_its_details_and_a_new_size_asks_again`
+  (pixels from the view and font, the note, picture and details in
+  order, `text.muted`, the note's hover, a smaller view asks again,
+  graphics off),
+  `a_video_shows_its_frame_and_details_and_audio_its_details_only`,
+  `a_missing_tool_draws_the_fallback_naming_it_and_a_read_error_its_reason`.
+
+Test count: 1363 before, 1374 after (`cargo test --workspace`, Linux).
+
+Expected text changed, each because the output changed:
+- `docview::tests::formats_with_previews_still_to_come_show_the_fallback_when_binary_and_source_when_text`
+  became `archives_pdfs_and_media_open_in_preview_from_the_daemon_and_data_files_in_source`:
+  those files are no longer read and draw the binary fallback; the
+  daemon is asked instead.
+- `document::tests::formats_are_known_by_extension_and_a_tar_by_its_compression`:
+  `previews`, `formatted` and `opens_in_preview` take the remote formats.
+
+Checks: `cargo fmt --check` pass; `cargo clippy` (pedantic, `-D warnings`)
+pass; `cargo test --workspace` pass (1374); wasm32 `scryne-protocol` pass;
+wasm32 `scryne-client` pass; Windows clippy pass; Windows build pass;
+`cargo audit` pass (8 allowed warnings, unchanged); `cargo deny check
+licenses` pass. No crate added.
+
+Deviations:
+- `scry` `files.rs` (the CLI) gains no command: the spec names none.
+  The TUI's worker command is in `tui/fetch.rs`; the shared piece is
+  `scryne-client`'s `Listing`.
+- A hidden document is asked for when its view is shown, as a due
+  refresh already waits; a view of another size asks for a PDF or video
+  again, audio never.
+- Entries sort by name ignoring case, as the navigator's do, not in
+  archive order; every folder starts open. The tree is the Preview
+  caret's text, so Copy and Find in Preview work on it.
+- The no-images note is drawn for PDF and video only; an image file in
+  a half-block terminal draws its half blocks without it, as before.
+  With graphics off or no truecolor, a PDF or video says `The image is
+  not shown: …` as an image does, then its details.
+- The picture is fitted above the details, so a media Preview does not
+  scroll. The preview is asked for with graphics off too, for its
+  details.
+- Durations are to the nearest second (`m:ss`, `h:mm:ss`); sizes in
+  whole units (`B`, `KiB`, `MiB`…); dates in UTC.
+
+Developer observations added to Phase 09: none.
 
 ## Phase 07 - Fixtures, end-to-end tests and captures
 

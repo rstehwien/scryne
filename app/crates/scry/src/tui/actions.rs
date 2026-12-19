@@ -337,7 +337,7 @@ impl App {
                     return Err("select an open document first".into());
                 };
                 let doc = self.documents().get(&(workspace.clone(), path.clone())).ok_or_else(gone)?;
-                let binary = doc.content.as_ref().is_some_and(super::document::Content::binary);
+                let binary = doc.binary(path);
                 if cmd == Cmd::ShowPreview && !super::document::format_of(path).previews() && !binary {
                     return Err("Preview renders Markdown, images and data files; this file shows as Source".into());
                 }

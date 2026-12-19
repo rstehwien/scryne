@@ -13,14 +13,22 @@
 //! the TUI hears which go unwatched. Git is only read. Folder
 //! listings come a page at a time, as the TUI asks for each; file-name
 //! searches and the check before a new file's draft are single calls.
+//!
+//! An archive, PDF, video or audio file is never read: a view stats it,
+//! then asks the daemon for its listing (`file.archive`, every page at the
+//! stat's revision) or its preview (`file.preview`, the image's PNG taken
+//! as a read's stream is), so a remote archive or video is never
+//! downloaded whole (spec 023).
 
 use std::collections::VecDeque;
 use std::time::Duration;
 
-use scryne_client::files::Download;
+use scryne_client::files::{Download, Listing, missing_tool};
 use scryne_protocol::events::{DaemonEvent, FileChangeKind, FileEvent};
 use scryne_protocol::frame::Frame;
-use scryne_protocol::methods::{DiffResult, FileEntry, NameHits, ReadResult, Stat, Subfolder, Watching};
+use scryne_protocol::methods::{
+    ArchivePage, DiffResult, FileEntry, NameHits, Preview, PreviewDetails, ReadResult, Stat, Subfolder, Watching,
+};
 use scryne_protocol::rpc::RpcError;
 use scryne_protocol::types::{Digest, FileVersion, Id, Location, Page, Revision, StreamDescriptor, U64};
 use serde::de::DeserializeOwned;
@@ -52,6 +60,15 @@ pub enum FileCommand {
         file: Location,
         known: Option<Digest>,
         limit: u64,
+    },
+    /// What the daemon makes of a file Preview shows without reading it:
+    /// an archive's listing or a preview, unless the file still has digest
+    /// `known`.
+    View {
+        request: u64,
+        file: Location,
+        known: Option<Digest>,
+        what: View,
     },
     Watch(Location),
     Unwatch(Location),
@@ -130,6 +147,40 @@ pub enum Fetched {
     Same(FileVersion),
     Bytes(FileVersion, Vec<u8>),
     TooLarge(FileVersion),
+}
+
+/// What a view asks the daemon to make.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum View {
+    /// An archive's entries.
+    Archive,
+    /// A PDF's, video's or audio file's preview, its image fitting
+    /// `width` by `height` pixels.
+    Preview { width: u32, height: u32 },
+}
+
+/// A preview as made: its details and its image, a PNG, when it has one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Previewed {
+    pub details: PreviewDetails,
+    pub image: Option<Vec<u8>>,
+}
+
+/// What a view found.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Viewed {
+    /// The digest the TUI has: nothing was made.
+    Same(FileVersion),
+    Archive(Listing),
+    Preview(FileVersion, Previewed),
+}
+
+/// Why a view has nothing to show.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Unviewed {
+    /// A program it needs is missing on the workspace's host, by name.
+    Missing(String),
+    Failed(String),
 }
 
 /// A diff as read.
@@ -343,6 +394,75 @@ async fn read(
     })
 }
 
+/// A call whose failure names a missing program when it is one.
+async fn made<T: DeserializeOwned>(
+    session: &mut Session,
+    method: &str,
+    params: Value,
+) -> Result<Result<T, Unviewed>, Ended> {
+    Ok(match call(session, method, params).await? {
+        Ok(value) => serde_json::from_value(value)
+            .map_err(|error| Unviewed::Failed(format!("an unreadable reply to {method}: {error}"))),
+        Err(error) => Err(missing_tool(&error).map_or(Unviewed::Failed(error.message), Unviewed::Missing)),
+    })
+}
+
+/// Stats a file and, unless the TUI has its digest already, has the
+/// daemon list it or make its preview at the stat's revision.
+async fn view(
+    session: &mut Session,
+    file: &Location,
+    known: Option<Digest>,
+    what: View,
+) -> Result<Result<Viewed, Unviewed>, Ended> {
+    let stat: Stat = match ask(session, "file.stat", json!({"file": file})).await? {
+        Ok(stat) => stat,
+        Err(reason) => return Ok(Err(Unviewed::Failed(reason))),
+    };
+    let version = stat.version;
+    if known == Some(version.sha256) {
+        return Ok(Ok(Viewed::Same(version)));
+    }
+    let revision = version.revision;
+    match what {
+        View::Archive => {
+            let params = json!({"file": file, "expectedRevision": revision});
+            let mut listing = match made::<ArchivePage>(session, "file.archive", params).await? {
+                Ok(page) => Listing::new(page),
+                Err(why) => return Ok(Err(why)),
+            };
+            while let Some(cursor) = listing.next().cloned() {
+                let params = json!({"file": file, "expectedRevision": revision, "cursor": cursor});
+                let page = match made::<ArchivePage>(session, "file.archive", params).await? {
+                    Ok(page) => page,
+                    Err(why) => return Ok(Err(why)),
+                };
+                if listing.push(page).is_err() {
+                    return Ok(Err(Unviewed::Failed("the archive changed while it was listed".into())));
+                }
+            }
+            Ok(Ok(Viewed::Archive(listing)))
+        }
+        View::Preview { width, height } => {
+            let window = u64::from(session.initialized().limits.stream_window_bytes);
+            let params = json!({"file": file, "expectedRevision": revision, "width": width, "height": height,
+                "credit": U64(window)});
+            let preview = match made::<Preview>(session, "file.preview", params).await? {
+                Ok(preview) => preview,
+                Err(why) => return Ok(Err(why)),
+            };
+            let image = match &preview.image {
+                Some(stream) => match take(session, stream, window).await? {
+                    Ok(bytes) => Some(bytes),
+                    Err(reason) => return Ok(Err(Unviewed::Failed(reason))),
+                },
+                None => None,
+            };
+            Ok(Ok(Viewed::Preview(preview.version, Previewed { details: preview.details, image })))
+        }
+    }
+}
+
 impl Files {
     /// The watch is one of these.
     pub fn owns(&self, subscription: &Id) -> bool {
@@ -445,6 +565,10 @@ impl Files {
             FileCommand::Read { request, file, known, limit } => {
                 let outcome = read(session, &file, known, limit).await?;
                 out.send(Update::Read { request, outcome })?;
+            }
+            FileCommand::View { request, file, known, what } => {
+                let outcome = view(session, &file, known, what).await?;
+                out.send(Update::Viewed { request, outcome })?;
             }
             FileCommand::Watch(file) => {
                 if self.watches.iter().any(|(_, watched)| *watched == file) {

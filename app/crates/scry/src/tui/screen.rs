@@ -675,11 +675,17 @@ impl App {
                 // Source, Preview and Diff each move a cursor through their
                 // text; an image's Preview only scrolls.
                 let pictured = presentation == super::document::Presentation::Preview
-                    && matches!(super::document::format_of(path), super::document::Format::Image { .. });
+                    && matches!(
+                        super::document::format_of(path),
+                        super::document::Format::Image { .. }
+                            | super::document::Format::Pdf
+                            | super::document::Format::Video
+                            | super::document::Format::Audio
+                    );
                 // A data file's formatted Preview is read only and folds; a
                 // table's is read only.
                 let preview = presentation == super::document::Presentation::Preview;
-                let formatted = preview && super::document::format_of(path) == super::document::Format::Data;
+                let formatted = preview && super::document::format_of(path).folds();
                 let table = preview && super::document::format_of(path) == super::document::Format::Table;
                 let keys = if finding {
                     "find bar: Enter next · Shift+Enter previous · Tab next field · Esc closes"

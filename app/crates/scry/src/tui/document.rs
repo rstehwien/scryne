@@ -127,25 +127,39 @@ pub enum Format {
 
 impl Format {
     /// Whether Preview draws the format itself: otherwise Preview shows
-    /// Source for a text file and the fallback for a binary one. Archives,
-    /// PDFs and media are recognised and drawn as Text until their own
-    /// previews (023 Phase 06).
+    /// Source for a text file and the fallback for a binary one.
     pub fn previews(self) -> bool {
-        matches!(self, Self::Markdown | Self::Image { .. } | Self::Data | Self::Table)
+        !matches!(self, Self::Text)
     }
 
-    /// Whether Preview lays the file's text out read only: a data file
-    /// formatted, or a CSV or TSV table (spec 023, Data files 4). Its
-    /// Preview has a caret, Copy, Find and Go to line, and no edits.
+    /// Whether Preview lays the file out read only as lines: a data file
+    /// formatted, a CSV or TSV table (spec 023, Data files 4), or an
+    /// archive's entries. Its Preview has a caret, Copy and Find, and no
+    /// edits.
     pub fn formatted(self) -> bool {
-        matches!(self, Self::Data | Self::Table)
+        matches!(self, Self::Data | Self::Table | Self::Archive)
+    }
+
+    /// Whether Preview folds the file's lines: a data file's objects and
+    /// arrays, an archive's folders.
+    pub fn folds(self) -> bool {
+        matches!(self, Self::Data | Self::Archive)
+    }
+
+    /// Whether Preview shows what the daemon makes of the file, never its
+    /// bytes: an archive's listing, or a PDF's, video's or audio file's
+    /// preview (spec 023, Archives and PDF and media). Such a file has no
+    /// Source, as a binary file has none.
+    pub fn remote(self) -> bool {
+        matches!(self, Self::Archive | Self::Pdf | Self::Video | Self::Audio)
     }
 
     /// Whether a file opens in Preview when no presentation was chosen:
-    /// Markdown and images. A data file or table is edited as text, so it
-    /// opens in Source, with its formatted Preview a switch away.
+    /// Markdown, images, archives, PDFs and media. A data file or table is
+    /// edited as text, so it opens in Source, with its formatted Preview a
+    /// switch away.
     pub fn opens_in_preview(self) -> bool {
-        matches!(self, Self::Markdown | Self::Image { .. })
+        matches!(self, Self::Markdown | Self::Image { .. }) || self.remote()
     }
 }
 
@@ -348,6 +362,40 @@ impl Content {
     }
 }
 
+/// What the daemon made of a file whose format is [`Format::remote`]: its
+/// listing, or its preview's details and image with the pixel size it was
+/// made at. The file itself is never read.
+#[derive(Clone, Debug)]
+pub enum Remote {
+    Archive(Arc<scryne_client::files::Listing>),
+    Preview(Box<Previewed>),
+}
+
+/// A PDF's, video's or audio file's preview as the daemon made it.
+#[derive(Clone, Debug)]
+pub struct Previewed {
+    pub version: FileVersion,
+    pub details: scryne_protocol::methods::PreviewDetails,
+    /// A PDF's first page or a video's frame, a PNG.
+    pub image: Option<Arc<Vec<u8>>>,
+}
+
+impl Remote {
+    pub fn version(&self) -> &FileVersion {
+        match self {
+            Self::Archive(listing) => &listing.version,
+            Self::Preview(preview) => &preview.version,
+        }
+    }
+
+    pub fn set_version(&mut self, to: FileVersion) {
+        match self {
+            Self::Archive(listing) => Arc::make_mut(listing).version = to,
+            Self::Preview(preview) => preview.version = to,
+        }
+    }
+}
+
 /// A Git diff as read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Patch {
@@ -489,6 +537,12 @@ pub struct Document {
     pub deleted: bool,
     /// The base: the file's bytes as last read or saved, with their version.
     pub content: Option<Content>,
+    /// What the daemon made of an archive, PDF or media file, which is
+    /// never read into `content`.
+    pub remote: Option<Remote>,
+    /// The pixel size a PDF's or video's preview was last asked for: a
+    /// view of another size asks again.
+    pub asked: Option<(u32, u32)>,
     /// The text Source and Preview show and edit; none for bytes that are
     /// not UTF-8 text.
     pub buffer: Option<Buffer>,
@@ -565,8 +619,9 @@ pub struct Document {
     pub scratch: Option<Scratch>,
     /// The view's find bar, while it is open.
     pub find: Option<super::find::Find>,
-    /// A data file's folded objects and arrays in Preview, by path; kept
-    /// through refreshes, so a fold stays wherever its path still is.
+    /// A data file's folded objects and arrays, or an archive's folded
+    /// folders, in Preview, by path; kept through refreshes, so a fold
+    /// stays wherever its path still is.
     pub folded: std::collections::BTreeSet<String>,
     /// Why the daemon refused the last save of its settings file, with the
     /// line and column; cleared by the next save.
@@ -691,6 +746,20 @@ impl Document {
         let widest = self.text().map_or(0, |text| text.lines().map(super::buffer::columns).max().unwrap_or(0));
         self.widest = Some((self.generation, widest));
         widest
+    }
+
+    /// Whether the document is binary as `path` names it: its bytes look
+    /// binary, or its format is one Preview shows from the daemon
+    /// ([`Format::remote`]), whose bytes are never read. A binary document
+    /// has no Source.
+    pub fn binary(&self, path: &str) -> bool {
+        self.content.as_ref().is_some_and(Content::binary) || format_of(path).remote()
+    }
+
+    /// The version last read or made: the content's, or the daemon's
+    /// listing's or preview's.
+    pub fn version(&self) -> Option<&FileVersion> {
+        self.content.as_ref().map(|content| &content.version).or_else(|| self.remote.as_ref().map(Remote::version))
     }
 
     /// The text shown: the buffer's, or the bytes as read when they are
@@ -1064,19 +1133,22 @@ mod tests {
         for (path, format) in cases {
             assert_eq!(format_of(path), format, "{path}");
         }
-        // Until their own previews, only Markdown, images, data files and
-        // tables draw in Preview; data files and tables open in Source.
-        let drawn: Vec<&str> = cases.iter().filter(|(_, format)| format.previews()).map(|(path, _)| *path).collect();
-        assert_eq!(
-            drawn,
-            ["README.md", "a/b.PNG", "logo.svg", "config.json", "ci.yml", "Cargo.toml", "rows.csv", "rows.TSV"]
-        );
+        // Every format but plain text draws in Preview; data files and
+        // tables open in Source, archives, PDFs and media in Preview, from
+        // what the daemon makes of them.
+        let drawn: Vec<&str> = cases.iter().filter(|(_, format)| !format.previews()).map(|(path, _)| *path).collect();
+        assert_eq!(drawn, ["notes.gz", "main.rs", "Makefile"]);
         let formatted: Vec<&str> =
             cases.iter().filter(|(_, format)| format.formatted()).map(|(path, _)| *path).collect();
-        assert_eq!(formatted, ["config.json", "ci.yml", "Cargo.toml", "rows.csv", "rows.TSV"]);
+        assert_eq!(formatted[..5], ["config.json", "ci.yml", "Cargo.toml", "rows.csv", "rows.TSV"]);
+        assert!(formatted[5..].iter().all(|path| format_of(path) == Format::Archive), "{formatted:?}");
+        let remote: Vec<&str> = cases.iter().filter(|(_, format)| format.remote()).map(|(path, _)| *path).collect();
+        assert_eq!(remote.len(), 11, "six archives, a PDF, two videos and two audio files: {remote:?}");
         let opened: Vec<&str> =
             cases.iter().filter(|(_, format)| format.opens_in_preview()).map(|(path, _)| *path).collect();
-        assert_eq!(opened, ["README.md", "a/b.PNG", "logo.svg"]);
+        assert_eq!(opened[..3], ["README.md", "a/b.PNG", "logo.svg"]);
+        assert_eq!(opened[3..], remote[..]);
+        assert!(Format::Data.folds() && Format::Archive.folds() && !Format::Table.folds());
     }
 
     #[test]

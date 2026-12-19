@@ -341,7 +341,7 @@ impl App {
             // Read only: the cursor, selection, and Enter folding a data
             // file; a table does not fold.
             if !self.caret_key(key, Presentation::Preview, &event)
-                && document::format_of(&key.1) == Format::Data
+                && document::format_of(&key.1).folds()
                 && event.code == KeyCode::Enter
                 && !event.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
             {
@@ -483,7 +483,11 @@ impl App {
         let Some(doc) = self.documents_mut().get_mut(key) else { return };
         let line = super::docview::text::preview(doc).map(|buffer| buffer.position(buffer.cursor()).0);
         if !line.is_some_and(|line| fold_line(doc, line)) {
-            self.notify("Fold: the cursor is not on an object or array");
+            self.notify(if document::format_of(&key.1) == Format::Archive {
+                "Fold: the cursor is not on a folder"
+            } else {
+                "Fold: the cursor is not on an object or array"
+            });
         }
     }
 
@@ -1601,15 +1605,16 @@ impl App {
     /// Shift it extends the selection to there. Source, Preview and Diff
     /// alike (Selection 2 and 5).
     pub(super) fn source_press(&mut self, tab: u64, (row, column): (usize, usize), clicks: u8, shift: bool) {
-        let data = self.panels().tab(tab).is_some_and(
-            |found| matches!(&found.view, Resource::File { path, .. } if document::format_of(path) == Format::Data),
+        let folds = self.panels().tab(tab).is_some_and(
+            |found| matches!(&found.view, Resource::File { path, .. } if document::format_of(path).folds()),
         );
         let Some((doc, presentation)) = self.clicked_document(tab) else { return };
         super::find::release(doc);
         let line = caret_line(doc, presentation, row);
-        // A data file's fold marker: a click folds or unfolds, the cursor
-        // going to its line.
-        let marker = data && presentation == Presentation::Preview && column < MARKER && !shift && clicks == 1;
+        // A data file's or archive's fold marker: a click folds or
+        // unfolds, the cursor going to its line.
+        let marker =
+            folds && presentation == Presentation::Preview && on_marker(doc, line, column) && !shift && clicks == 1;
         if marker && fold_line(doc, line) {
             if let Some(buffer) = super::docview::text::caret(doc, presentation) {
                 buffer.set_cursor(buffer.line_start(line));
@@ -1685,8 +1690,18 @@ fn fold_line(doc: &mut Document, line: usize) -> bool {
     true
 }
 
-/// The cells a data file's fold marker takes at a Preview line's start.
+/// The cells a fold marker takes: at a data file's Preview line's start,
+/// after an archive's row's indent.
 const MARKER: usize = 2;
+
+/// Whether `column` of a Preview line is on its fold marker: the two
+/// cells after the line's indent.
+fn on_marker(doc: &mut Document, line: usize, column: usize) -> bool {
+    let Some(buffer) = super::docview::text::preview(doc) else { return false };
+    let text = buffer.line(line);
+    let lead = text.len() - text.trim_start_matches(' ').len();
+    (lead..lead + MARKER).contains(&column)
+}
 
 fn caret_line(doc: &Document, presentation: Presentation, row: usize) -> usize {
     match (presentation, doc.rendered()) {

@@ -390,15 +390,16 @@ fn a_binary_file_has_no_source_and_an_unknown_type_shows_the_fallback() {
 }
 
 #[test]
-fn formats_with_previews_still_to_come_show_the_fallback_when_binary_and_source_when_text() {
+fn archives_pdfs_and_media_open_in_preview_from_the_daemon_and_data_files_in_source() {
     let mut app = app();
     for path in ["/s/atlas/docs/manual.pdf", "/s/atlas/media/clip.mp4", "/s/atlas/dist/site.tar.gz"] {
         open(&mut app, path, "p1");
-        let [(request, ..)] = reads(&settle(&mut app))[..] else { panic!("one read of {path}") };
-        binary_bytes(&mut app, request);
-        settle(&mut app);
+        let effects = settle(&mut app);
+        assert!(reads(&effects).is_empty(), "{path} is never read: {effects:?}");
+        assert_eq!(views(&effects).len(), 1, "{path}: the daemon makes its preview: {effects:?}");
         assert_eq!(app.presentation_of(&file(path)), Presentation::Preview, "{path}");
-        assert!(draw(&mut app).contains("A binary file of a type Preview does not show"), "{path}");
+        let tab = tab_of(&app, path).unwrap();
+        assert_eq!(app.switch_unavailable(tab, Presentation::Source).as_deref(), Some("binary file"), "{path}");
     }
     // A data file is text: it opens in Source, its formatted Preview a switch away.
     opened(&mut app, "/s/atlas/config.json", "{\"a\": 1}\n");
@@ -1676,4 +1677,294 @@ fn a_table_past_the_limit_shows_the_fallback_too_large_to_format() {
     let shown = draw(&mut app);
     let line = shown.lines().find(|line| line.contains("Too large to format: 16,777,219 bytes")).expect("the fallback");
     assert!(line.contains("[ Source ]"), "{line}");
+}
+
+/// What the daemon is asked to make for the views, by request.
+fn views(effects: &[Effect]) -> Vec<(u64, Location, Option<scryne_protocol::types::Digest>, crate::tui::fetch::View)> {
+    effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Link(0, Command::Files(FileCommand::View { request, file, known, what })) => {
+                Some((*request, file.clone(), *known, *what))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn viewed(app: &mut App, request: u64, outcome: Result<crate::tui::fetch::Viewed, crate::tui::fetch::Unviewed>) {
+    app.apply(Message { workspace: 0, generation: 0, update: Update::Viewed { request, outcome } });
+}
+
+/// A binary file's version, as `file.stat` gives one.
+fn binary_version(revision: &str, length: u64) -> FileVersion {
+    let mut version = version(revision, revision);
+    version.length = scryne_protocol::types::U64(length);
+    version
+}
+
+fn archive_entry(path: &str, kind: &str, length: u64) -> scryne_protocol::methods::ArchiveEntry {
+    serde_json::from_value(serde_json::json!({
+        "segments": path.split('/').map(|name| serde_json::json!({"encoding": "utf8", "value": name})).collect::<Vec<_>>(),
+        "kind": kind, "length": length.to_string(), "modifiedAt": "2026-12-19T10:30:02.000Z",
+    }))
+    .unwrap()
+}
+
+fn archive_listing(revision: &str, paths: &[(&str, &str, u64)], truncated: bool) -> scryne_client::files::Listing {
+    let items: Vec<_> = paths.iter().map(|(path, kind, length)| archive_entry(path, kind, *length)).collect();
+    let page = serde_json::from_value(serde_json::json!({
+        "version": binary_version(revision, 18_734), "items": items, "nextCursor": null,
+        "snapshotId": "s1", "total": paths.len(), "truncated": truncated,
+    }))
+    .unwrap();
+    scryne_client::files::Listing::new(page)
+}
+
+const ARCHIVE_PATH: &str = "/s/atlas/dist/site.zip";
+
+/// Spec 023, Archives: an archive opens in Preview as a tree of its
+/// entries, folders first, with size and date columns; the daemon lists it
+/// and the file is never read; folders fold; entries do not open; a
+/// truncated listing says so; a changed revision lists it again.
+#[test]
+fn an_archive_previews_as_a_tree_the_daemon_lists_and_is_never_read() {
+    use crate::tui::fetch::{View, Viewed};
+    use crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEventKind};
+    let mut app = app();
+    open(&mut app, ARCHIVE_PATH, "p1");
+    assert_eq!(app.presentation_of(&file(ARCHIVE_PATH)), Presentation::Preview, "it opens in Preview");
+    let effects = settle(&mut app);
+    assert!(reads(&effects).is_empty(), "never read: {effects:?}");
+    let [(request, location, None, View::Archive)] = &views(&effects)[..] else { panic!("{effects:?}") };
+    assert_eq!(segments(location), ["dist", "site.zip"]);
+    assert!(effects.contains(&Effect::Link(0, Command::Files(FileCommand::Watch(location.clone())))), "watched");
+    assert!(draw(&mut app).contains("Reading…"));
+    let entries = [
+        ("site/index.html", "file", 5120),
+        ("README.md", "file", 300),
+        ("site/assets/logo.png", "file", 13_312),
+        ("site", "directory", 0),
+    ];
+    viewed(&mut app, *request, Ok(Viewed::Archive(archive_listing("z1", &entries, false))));
+    assert!(views(&settle(&mut app)).is_empty(), "listed once");
+    let shown = draw(&mut app);
+    let row =
+        |name: &str| shown.lines().position(|line| line.contains(name)).unwrap_or_else(|| panic!("{name}: {shown}"));
+    assert!(row("site") < row("assets") && row("assets") < row("logo.png"), "{shown}");
+    assert!(row("logo.png") < row("index.html") && row("index.html") < row("README.md"), "folders first: {shown}");
+    let index = shown.lines().nth(row("index.html")).unwrap();
+    assert!(index.contains("5 KiB  2026-12-19 10:30"), "size and date columns: {index}");
+    assert!(shown.contains("read only · entries do not open here"), "{shown}");
+    let facts = app.document_facts(&("alpha".into(), ARCHIVE_PATH.into()), Presentation::Preview);
+    assert_eq!(facts[0].1, "Archive");
+    assert!(shown.contains("Enter or a click on a marker folds"), "{shown}");
+    // No Source: the archive is binary, and only the daemon reads it.
+    let tab = tab_of(&app, ARCHIVE_PATH).unwrap();
+    assert_eq!(app.switch_unavailable(tab, Presentation::Source).as_deref(), Some("binary file"));
+    assert_eq!(app.check(Cmd::FindInDocument, &target(&app, ARCHIVE_PATH)), Ok(()));
+    assert!(app.check(Cmd::GoToLine, &target(&app, ARCHIVE_PATH)).is_err());
+
+    // A click on a folder's marker folds it; a click on an entry opens nothing.
+    let marker = navigator_marker(&app, true);
+    let (x, y) = cell_at(&mut app, &format!("{marker}site"));
+    let (fx, fy) = cell_at(&mut app, "index.html");
+    let tabs = app.panels().tabs.len();
+    let effects = app.mouse(crossterm::event::MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: fx,
+        row: fy,
+        modifiers: KeyModifiers::NONE,
+    });
+    mouse(&mut app, MouseEventKind::Up(MouseButton::Left), (fx, fy));
+    assert!(views(&effects).is_empty() && reads(&effects).is_empty(), "an entry does not open: {effects:?}");
+    assert_eq!(app.panels().tabs.len(), tabs, "no tab opened");
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), (x, y));
+    mouse(&mut app, MouseEventKind::Up(MouseButton::Left), (x, y));
+    settle(&mut app);
+    let shown = draw(&mut app);
+    assert!(!shown.contains("index.html") && shown.contains("README.md"), "folded: {shown}");
+    // Enter on its line unfolds it.
+    press_with(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+    settle(&mut app);
+    assert!(draw(&mut app).contains("index.html"), "unfolded");
+
+    // Following file: a change lists it again once due, naming the digest
+    // it has; an unchanged archive is not listed again.
+    let start = app.now();
+    let changed = |app: &mut App| {
+        let update = Update::File { file: location.clone(), news: FileNews::Changed };
+        app.apply(Message { workspace: 0, generation: 0, update });
+    };
+    changed(&mut app);
+    app.set_now(start + Duration::from_secs(2));
+    let effects = settle(&mut app);
+    let [(request, _, Some(known), View::Archive)] = views(&effects)[..] else { panic!("{effects:?}") };
+    assert_eq!(known, binary_version("z1", 0).sha256);
+    viewed(&mut app, request, Ok(Viewed::Same(binary_version("z1", 18_734))));
+    assert!(draw(&mut app).contains("index.html"));
+    // A changed revision's listing replaces it; a cut-short one says so.
+    changed(&mut app);
+    app.set_now(start + Duration::from_secs(30));
+    let [(request, ..)] = views(&settle(&mut app))[..] else { panic!("listed again") };
+    let entries = [("CHANGELOG.md", "file", 10), ("NEWS.md", "file", 20)];
+    viewed(&mut app, request, Ok(Viewed::Archive(archive_listing("z2", &entries, true))));
+    settle(&mut app);
+    let shown = draw(&mut app);
+    assert!(shown.contains("CHANGELOG.md") && !shown.contains("index.html"), "{shown}");
+    assert!(shown.contains("Showing the first 2 entries · the archive holds more"), "{shown}");
+}
+
+/// The navigator's open or closed folder mark.
+fn navigator_marker(app: &App, open: bool) -> String {
+    crate::tui::navigator::folder_mark(app.glyphs(), open)
+}
+
+const PDF_PATH: &str = "/s/atlas/docs/manual.pdf";
+
+/// Spec 023, PDF and media 1 and Fallbacks 1: a PDF's first page through
+/// the picture path at the view's pixel size, then its details; a terminal
+/// drawing no images notes the half blocks; another view size asks again.
+#[test]
+fn a_pdf_previews_its_first_page_then_its_details_and_a_new_size_asks_again() {
+    use crate::tui::fetch::{Previewed, View, Viewed};
+    use scryne_protocol::methods::PreviewDetails;
+    let mut app = coloured();
+    open(&mut app, PDF_PATH, "p1");
+    let effects = settle(&mut app);
+    assert!(reads(&effects).is_empty(), "never read: {effects:?}");
+    let [(request, _, None, View::Preview { width, height })] = views(&effects)[..] else { panic!("{effects:?}") };
+    // The pixels the view's cells take in the terminal's font, less the
+    // details block and the note.
+    let view = app.shown_documents().into_iter().find(|view| view.key.1 == PDF_PATH).unwrap();
+    let font = app.graphics().font_size();
+    let rows = crate::tui::media::picture_rows(view.area.height, true);
+    assert_eq!(
+        (width, height),
+        (u32::from(view.area.width) * u32::from(font.width), u32::from(rows) * u32::from(font.height))
+    );
+    let details = PreviewDetails { pages: Some(2), ..PreviewDetails::default() };
+    let previewed = Previewed { details, image: Some(CHECKER.to_vec()) };
+    viewed(&mut app, request, Ok(Viewed::Preview(binary_version("p1", 650), previewed)));
+    assert!(views(&settle(&mut app)).is_empty(), "made once at this size");
+    let shown = draw(&mut app);
+    let note = shown.lines().position(|line| line.contains("This terminal draws no images")).expect(&shown);
+    let picture = shown.lines().position(|line| line.contains('▀')).expect("half blocks");
+    let pages = shown.lines().position(|line| line.contains("2 pages · 650 B")).expect(&shown);
+    assert!(note < picture && picture < pages, "the note, the page, then its details:\n{shown}");
+    assert!(shown.lines().nth(note).unwrap().contains("[ Open in default app ]"), "{shown}");
+    assert!(!shown.contains("[ Source ]") && shown.contains(" PDF "), "{shown}");
+    let buf = buffer(&mut app);
+    let x = shown.lines().nth(pages).unwrap().find("2 pages").unwrap();
+    let cell = &buf[(u16::try_from(x).unwrap(), u16::try_from(pages).unwrap())];
+    assert_eq!(Some(cell.fg), app.styles().of(style::Role::TextMuted).fg, "details in text.muted");
+    // Hovering the note names it whole.
+    let reason = fallback_part(&app, crate::tui::fallback::Part::Reason).unwrap();
+    assert_eq!(
+        app.hit_at(reason.x + 3, reason.y).and_then(|hit| hit.name(&app)).as_deref(),
+        Some(crate::tui::fallback::Reason::NoImages.text().as_str())
+    );
+
+    // A smaller view asks for the size it now takes, the cache's key.
+    let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
+    terminal.draw(|frame| app.render(frame)).unwrap();
+    let effects = app.reconcile();
+    let [(_, _, None, View::Preview { width: smaller, .. })] = views(&effects)[..] else { panic!("{effects:?}") };
+    assert!(smaller < width, "{smaller} < {width}");
+
+    // Graphics off: no picture, why, then the details.
+    let mut app = app_with_pdf();
+    app.invoke(Cmd::ToggleGraphics, target(&app, PDF_PATH));
+    settle(&mut app);
+    let shown = draw(&mut app);
+    assert!(shown.contains("The image is not shown: inline graphics are off"), "{shown}");
+    assert!(shown.contains("2 pages") && !shown.contains('▀'), "{shown}");
+}
+
+/// A PDF opened and its preview made.
+fn app_with_pdf() -> App {
+    use crate::tui::fetch::{Previewed, Viewed};
+    use scryne_protocol::methods::PreviewDetails;
+    let mut app = app();
+    open(&mut app, PDF_PATH, "p1");
+    let [(request, ..)] = views(&settle(&mut app))[..] else { panic!("one view") };
+    let details = PreviewDetails { pages: Some(2), ..PreviewDetails::default() };
+    let previewed = Previewed { details, image: Some(CHECKER.to_vec()) };
+    viewed(&mut app, request, Ok(Viewed::Preview(binary_version("p1", 650), previewed)));
+    settle(&mut app);
+    app
+}
+
+/// Spec 023, PDF and media 1: a video's frame with its duration,
+/// resolution and codec; audio's details only, with its tags.
+#[test]
+fn a_video_shows_its_frame_and_details_and_audio_its_details_only() {
+    use crate::tui::fetch::{Previewed, View, Viewed};
+    use scryne_protocol::methods::PreviewDetails;
+    use scryne_protocol::types::U64;
+    let mut app = app();
+    open(&mut app, "/s/atlas/media/clip.mp4", "p1");
+    let [(request, _, None, View::Preview { .. })] = views(&settle(&mut app))[..] else { panic!("one view") };
+    let details = PreviewDetails {
+        duration_ms: Some(U64(2000)),
+        width: Some(64),
+        height: Some(48),
+        codec: Some("mpeg4".into()),
+        ..PreviewDetails::default()
+    };
+    let previewed = Previewed { details, image: Some(CHECKER.to_vec()) };
+    viewed(&mut app, request, Ok(Viewed::Preview(binary_version("v1", 3_000), previewed)));
+    settle(&mut app);
+    let shown = draw(&mut app);
+    assert!(shown.contains('▀') && shown.contains("0:02 · 64×48 · mpeg4 · 2 KiB"), "{shown}");
+
+    open(&mut app, "/s/atlas/media/tone.flac", "p1");
+    let [(request, _, None, View::Preview { .. })] = views(&settle(&mut app))[..] else { panic!("one view") };
+    let details = PreviewDetails {
+        duration_ms: Some(U64(1500)),
+        codec: Some("flac".into()),
+        tags: Some(BTreeMap::from([("artist".into(), "Scryne".into()), ("title".into(), "A tone".into())])),
+        ..PreviewDetails::default()
+    };
+    viewed(&mut app, request, Ok(Viewed::Preview(binary_version("a1", 26_418), Previewed { details, image: None })));
+    settle(&mut app);
+    let shown = draw(&mut app);
+    for line in ["0:02 · flac · 25 KiB", "artist: Scryne", "title: A tone"] {
+        assert!(shown.contains(line), "{line}: {shown}");
+    }
+    assert!(!shown.contains('▀') && !shown.contains("draws no images"), "no picture: {shown}");
+    assert!(shown.contains(" Audio "), "{shown}");
+    // Audio asks once whatever the view's size.
+    let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
+    terminal.draw(|frame| app.render(frame)).unwrap();
+    assert_eq!(views(&app.reconcile()).len(), 0);
+}
+
+/// Spec 023, PDF and media 2 and Fallbacks 1: a tool missing on the
+/// workspace's host draws the fallback naming it; a read error draws its
+/// own.
+#[test]
+fn a_missing_tool_draws_the_fallback_naming_it_and_a_read_error_its_reason() {
+    use crate::tui::fetch::Unviewed;
+    let mut app = app();
+    open(&mut app, PDF_PATH, "p1");
+    let [(request, ..)] = views(&settle(&mut app))[..] else { panic!("one view") };
+    viewed(&mut app, request, Err(Unviewed::Missing("pdftoppm".into())));
+    settle(&mut app);
+    let shown = draw(&mut app);
+    let line = shown.lines().find(|line| line.contains("Needs pdftoppm, which alpha's host")).expect(&shown);
+    assert!(line.contains("[ Open in default app ]") && !line.contains("[ Source ]"), "{line}");
+    let reason = fallback_part(&app, crate::tui::fallback::Part::Reason).unwrap();
+    assert_eq!(
+        app.hit_at(reason.x + 3, reason.y).and_then(|hit| hit.name(&app)).as_deref(),
+        Some("Needs pdftoppm, which alpha's host does not have: install it there"),
+        "the tool and where to install it, whole on hover"
+    );
+    assert!(views(&settle(&mut app)).is_empty(), "not asked again until something changes");
+
+    open(&mut app, ARCHIVE_PATH, "p1");
+    let [(request, ..)] = views(&settle(&mut app))[..] else { panic!("one view") };
+    viewed(&mut app, request, Err(Unviewed::Failed("Not an archive of a known format".into())));
+    settle(&mut app);
+    assert!(draw(&mut app).contains("It could not be read: Not an archive of a known format"));
 }

@@ -358,14 +358,19 @@ impl App {
     pub(super) fn findable(&self, key: &DocKey) -> Result<(), String> {
         let doc = self.documents().get(key).ok_or("the document is not open")?;
         match self.find_presentation(key) {
-            Presentation::Source if doc.content.as_ref().is_some_and(|content| content.binary()) => {
-                Err("a binary file has no text to find in".into())
-            }
+            Presentation::Source if doc.binary(&key.1) => Err("a binary file has no text to find in".into()),
             Presentation::Source if doc.buffer.is_none() => Err("the document has no text yet".into()),
             Presentation::Preview
-                if !matches!(document::format_of(&key.1), Format::Markdown | Format::Data | Format::Table) =>
+                if !matches!(
+                    document::format_of(&key.1),
+                    Format::Markdown | Format::Data | Format::Table | Format::Archive
+                ) =>
             {
-                Err("an image has no text to find in".into())
+                Err(match document::format_of(&key.1) {
+                    Format::Pdf | Format::Video | Format::Audio => "a PDF or media file has no text to find in",
+                    _ => "an image has no text to find in",
+                }
+                .into())
             }
             Presentation::Preview if doc.rendered().is_none() => Err("Preview is still laying it out".into()),
             Presentation::Diff if doc.patch.as_ref().is_none_or(|made| made.value.is_err()) => {

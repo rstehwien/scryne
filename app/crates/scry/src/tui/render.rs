@@ -1,5 +1,5 @@
 //! Render jobs: Markdown layout, data files formatted, CSV and TSV tables,
-//! highlighting, images, SVG and Mermaid diagrams, run off the input path
+//! archive trees, highlighting, images, SVG and Mermaid diagrams, run off the input path
 //! with bounded work.
 //!
 //! The model asks for a job as an effect; [`Runner`] runs it on Tokio's
@@ -145,6 +145,15 @@ pub enum Work {
         width: u16,
         styles: Styles,
     },
+    /// An archive's entries laid out as a tree for Preview, the folders in
+    /// `folded` closed.
+    Archive {
+        listing: Arc<scryne_client::files::Listing>,
+        folded: BTreeSet<String>,
+        glyphs: super::glyphs::Glyphs,
+        width: u16,
+        styles: Styles,
+    },
     /// A data file formatted for Preview, with its folds closed.
     Data {
         text: Arc<str>,
@@ -281,6 +290,9 @@ pub fn run(work: Work, cancel: &Cancel, limits: &Limits) -> Result<Output, Strin
                 return Err(too_large("the table", data::FORMAT_LIMIT.min(limits.text_bytes)));
             }
             Ok(Output::Preview(table::render(&text, delimiter, ascii, width, &styles)))
+        }
+        Work::Archive { listing, folded, glyphs, width, styles } => {
+            Ok(Output::Preview(super::archive::render(&listing, &folded, &glyphs, width, &styles)))
         }
         Work::Highlight { text, hint, styles } => {
             if text.len() > limits.text_bytes {

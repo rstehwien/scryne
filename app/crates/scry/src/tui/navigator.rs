@@ -448,7 +448,7 @@ fn caret(set: GlyphSet) -> &'static str {
 /// A root or folder's disclosure marker, then its glyph (`folder-open`
 /// when expanded) unless the glyph is itself a triangle, `>` or `v`, as in
 /// the Unicode and ASCII sets.
-fn folder_mark(glyphs: &Glyphs, expanded: bool) -> String {
+pub(super) fn folder_mark(glyphs: &Glyphs, expanded: bool) -> String {
     let glyph = glyphs.get(if expanded { Glyph::FolderOpen } else { Glyph::Folder });
     if matches!(glyph, "▸" | "▾" | ">" | "v") {
         format!("{} ", marker(glyphs, expanded))

@@ -70,11 +70,12 @@ impl App {
     /// Why Go to line or Set language cannot act on a document now.
     pub(super) fn check_goto(&self, cmd: Cmd, key: &DocKey) -> Result<(), String> {
         let doc = self.documents().get(key).ok_or("the document is not open")?;
-        let binary = doc.content.as_ref().is_some_and(document::Content::binary);
+        let binary = doc.binary(&key.1);
         let format = document::format_of(&key.1);
         match cmd {
             Cmd::GoToLine => match shown_as(self.presentation_of(&key_resource(key)), &key.1) {
                 Presentation::Diff => Err("Go to line moves in Source and Preview; this shows Diff".into()),
+                Presentation::Preview if format.remote() => Err("a binary file has no lines".into()),
                 Presentation::Preview if !matches!(format, Format::Markdown | Format::Data | Format::Table) => {
                     Err("an image has no lines; Source shows an SVG's text".into())
                 }

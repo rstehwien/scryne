@@ -71,6 +71,7 @@
 pub mod about;
 pub mod actions;
 pub mod app;
+pub mod archive;
 pub mod attachments;
 pub mod attention;
 pub mod browse;
@@ -98,6 +99,7 @@ pub mod layout;
 pub mod link;
 pub mod location;
 pub mod markdown;
+pub mod media;
 pub mod menus;
 pub mod model;
 pub mod navigator;

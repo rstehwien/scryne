@@ -26,16 +26,18 @@ use super::app::{App, Effect, Hit, Point, Scrolls};
 use super::browse::host_path;
 use super::data;
 use super::document::{
-    self, Asset, Content, DocKey, Document, Format, Made, Patch, Presentation, Row, Slot, State, Timings, visual_key,
+    self, Asset, Content, DocKey, Document, Format, Made, Patch, Presentation, Remote, Row, Slot, State, Timings,
+    visual_key,
 };
 use super::editing::name_of;
 use super::fallback::{self, Reason};
-use super::fetch::{DiffText, Fetched, FileCommand, FileNews};
+use super::fetch::{DiffText, Fetched, FileCommand, FileNews, Unviewed, View, Viewed};
 use super::glyphs::{Glyph, GlyphSet};
 use super::goto::Chip;
 use super::layout::Role;
 use super::link::Command;
 use super::markdown::{Embed, Piece};
+use super::media;
 use super::model::field;
 use super::panels::{ProjectRef, Resource, Tab};
 use super::places;
@@ -93,12 +95,14 @@ pub enum Pending {
     /// An image a document embeds, by its path on the host.
     Asset(DocKey, String),
     Diff(DocKey),
+    /// An archive's listing or a PDF's or media file's preview.
+    View(DocKey),
 }
 
 impl Pending {
     pub(super) fn key(&self) -> &DocKey {
         match self {
-            Self::Document(key) | Self::Asset(key, _) | Self::Diff(key) => key,
+            Self::Document(key) | Self::Asset(key, _) | Self::Diff(key) | Self::View(key) => key,
         }
     }
 }
@@ -296,14 +300,18 @@ impl App {
         pictures_off(self.documents().settings(), self.graphics().protocol_type()).is_none()
     }
 
+    /// The terminal draws no images: Preview's pictures are half blocks.
+    fn half_blocks(&self) -> bool {
+        self.graphics().protocol_type() == ratatui_image::picker::ProtocolType::Halfblocks
+    }
+
     /// How a view presents its document: as chosen, else Preview for
     /// Markdown and images and Source for the rest, data files included.
     /// A binary file has no Source: it shows in Preview (spec 023, Binary
     /// files 2).
     pub fn presentation_of(&self, resource: &Resource) -> Presentation {
-        let binary = key_of(resource)
-            .and_then(|key| self.documents().get(&key))
-            .is_some_and(|doc| doc.content.as_ref().is_some_and(Content::binary));
+        let binary =
+            key_of(resource).is_some_and(|key| self.documents().get(&key).is_some_and(|doc| doc.binary(&key.1)));
         match self.panels().presentation.get(&resource.key()) {
             Some(Presentation::Source) if binary => Presentation::Preview,
             Some(chosen) => *chosen,
@@ -638,7 +646,9 @@ impl App {
                 doc.recheck = true;
                 effects.push(Effect::Link(index, Command::Files(FileCommand::Watch(location.clone()))));
             }
-            if doc.reading.is_some() {
+            // An archive, PDF or media file is never read: the daemon lists
+            // it or makes its preview once a view shows it, at its size.
+            if doc.reading.is_some() || document::format_of(&key.1).remote() {
                 continue;
             }
             // Hidden documents wait until they are shown.
@@ -660,6 +670,7 @@ impl App {
             }
         }
         for view in shown {
+            self.remote_read(&view, effects);
             self.render_jobs(&view, effects);
             if view.presentation == Presentation::Diff {
                 self.diff_read(&view, effects);
@@ -677,6 +688,8 @@ impl App {
         let format = document::format_of(&view.key.1);
         let hint = self.hint(&view.key);
         let ascii = self.glyphs().set() == GlyphSet::Ascii;
+        let glyphs = self.glyphs().clone();
+        let noted = off.is_none() && self.half_blocks();
         let (width, height) = (view.area.width, view.area.height);
         let cols = width.saturating_sub(2).max(1);
         let rows = height.saturating_sub(1).clamp(1, PICTURE_ROWS);
@@ -705,10 +718,13 @@ impl App {
             })
             .collect();
         let Some(doc) = self.documents_mut().get_mut(&view.key) else { return };
-        // A new file's draft has text and no content read yet.
+        // A new file's draft has text and no content read yet; an archive,
+        // PDF or media file has none, only what the daemon made of it.
         let content = doc.content.clone();
-        let Some(text) = doc.text().cloned() else { return };
-        let binary = content.as_ref().is_some_and(Content::binary);
+        let Some(text) = doc.text().cloned().or_else(|| format.remote().then(|| std::sync::Arc::from(""))) else {
+            return;
+        };
+        let binary = doc.binary(&view.key.1);
         let generation = doc.generation;
         let key = &view.key;
         let mut jobs: Vec<Job> = Vec::new();
@@ -798,6 +814,43 @@ impl App {
                     }));
                 }
             }
+            (Presentation::Preview, Format::Archive) => {
+                if let Some(Remote::Archive(listing)) = &doc.remote {
+                    let folds = data::stamp(&doc.folded);
+                    let set = glyphs.set();
+                    let stamp = format!("{generation} {width} {folds} {set:?} {}", styles.stamp());
+                    let made = doc.preview.as_ref().map(|made| made.stamp.clone());
+                    let (listing, folded) = (listing.clone(), doc.folded.clone());
+                    jobs.extend(doc.job(key, For::Preview, &stamp, made.as_deref(), || Work::Archive {
+                        listing,
+                        folded,
+                        glyphs,
+                        width,
+                        styles: styles.clone(),
+                    }));
+                }
+            }
+            (Presentation::Preview, format) if media::pictured(format) => {
+                // The daemon's image, fitted to the rows above the details.
+                let visual = "document".to_string();
+                if let Some(off) = off {
+                    doc.pictures.insert(visual, ("off".into(), Slot::Failed(off.to_string())));
+                } else if let Some(Remote::Preview(preview)) = &doc.remote
+                    && let Some(png) = &preview.image
+                {
+                    let rows = media::picture_rows(height, noted);
+                    let stamp = format!("{generation} {width}x{rows} {protocol}");
+                    let made = doc.pictures.get(&visual).map(|(stamp, _)| stamp.clone());
+                    let bytes = png.clone();
+                    jobs.extend(doc.job(key, For::Visual(visual), &stamp, made.as_deref(), || Work::Image {
+                        bytes,
+                        svg: false,
+                        cols: width,
+                        rows,
+                        picker,
+                    }));
+                }
+            }
             (Presentation::Preview, Format::Image { svg }) => {
                 let visual = "document".to_string();
                 if let Some(off) = off {
@@ -883,7 +936,7 @@ impl App {
         }
         let Some(doc) = self.documents().get(&view.key) else { return };
         let (Some(repository), Some(location)) = (doc.repository.clone(), doc.location.clone()) else { return };
-        let revision = doc.content.as_ref().map_or("-", |content| content.version.revision.as_str());
+        let revision = doc.version().map_or("-", |version| version.revision.as_str());
         let moved = space.row("repository", &repository).map_or("-", |row| row.revision.as_str());
         let stamp = format!("{} {revision} {moved}", doc.diff_target.param());
         let have = doc.patch.as_ref().is_some_and(|made| made.stamp == stamp);
@@ -959,8 +1012,98 @@ impl App {
                 };
                 doc.assets.insert(host, asset);
             }
-            Some(Pending::Diff(_)) | None => {}
+            Some(Pending::Diff(_) | Pending::View(_)) | None => {}
         }
+    }
+
+    /// Asks the daemon for what a shown archive, PDF or media file's
+    /// Preview draws, never reading the file: when opened, reconnected,
+    /// asked or due, and for a PDF or video when the view's size moved
+    /// from the one last asked for. A refresh at the same size names the
+    /// digest it has, so an unchanged file is not made again.
+    fn remote_read(&mut self, view: &Shown, effects: &mut Vec<Effect>) {
+        let format = document::format_of(&view.key.1);
+        if !format.remote() || view.presentation != Presentation::Preview {
+            return;
+        }
+        let Some(index) = self.workspaces().iter().position(|space| space.name == view.key.0) else { return };
+        if !self.workspaces()[index].live() {
+            return;
+        }
+        let noted =
+            pictures_off(self.documents().settings(), self.graphics().protocol_type()).is_none() && self.half_blocks();
+        let font = self.graphics().font_size();
+        let rows = media::picture_rows(view.area.height, noted);
+        let (width, height) = media::pixels(view.area.width, rows, (font.width, font.height));
+        let size = media::pictured(format).then_some((width, height));
+        let (now, timings) = (self.now(), self.documents().settings().timings);
+        let Some(doc) = self.documents_mut().get_mut(&view.key) else { return };
+        let Some(location) = doc.location.clone() else { return };
+        if doc.reading.is_some() || doc.deleted || !doc.watched {
+            return;
+        }
+        let due = doc.refresh.due(&timings).is_some_and(|due| due <= now);
+        let resized = size.is_some() && doc.asked != size;
+        if !(doc.recheck || due || resized) {
+            return;
+        }
+        if due || doc.refresh.pending() {
+            doc.refresh.attempt(now);
+        }
+        doc.recheck = false;
+        let known = doc.remote.as_ref().filter(|_| !resized).map(|remote| remote.version().sha256);
+        doc.asked = size;
+        let what = if format == Format::Archive { View::Archive } else { View::Preview { width, height } };
+        let request = self.request(Pending::View(view.key.clone()));
+        if let Some(doc) = self.documents_mut().get_mut(&view.key) {
+            doc.reading = Some(request);
+        }
+        effects.push(Effect::Link(index, Command::Files(FileCommand::View { request, file: location, known, what })));
+    }
+
+    /// What the daemon made of an archive, PDF or media file came back: a
+    /// new listing or preview replaces the shown one; a missing tool or a
+    /// failure draws the fallback saying so, or marks what is shown stale.
+    pub(super) fn viewed(&mut self, request: u64, outcome: Result<Viewed, Unviewed>) {
+        let Some(Pending::View(key)) = self.documents_mut().reads.remove(&request) else { return };
+        let Some(doc) = self.documents_mut().get_mut(&key) else { return };
+        if doc.reading != Some(request) {
+            return;
+        }
+        doc.reading = None;
+        let made = match outcome {
+            Ok(Viewed::Same(version)) => {
+                doc.stale = None;
+                if let Some(remote) = &mut doc.remote {
+                    remote.set_version(version);
+                }
+                return;
+            }
+            Ok(Viewed::Archive(listing)) => Remote::Archive(std::sync::Arc::new(listing)),
+            Ok(Viewed::Preview(version, previewed)) => Remote::Preview(Box::new(document::Previewed {
+                version,
+                details: previewed.details,
+                image: previewed.image.map(std::sync::Arc::new),
+            })),
+            Err(why) => {
+                let reason = match why {
+                    Unviewed::Missing(tool) => Reason::Missing { tool, workspace: key.0.clone() },
+                    Unviewed::Failed(reason) => Reason::Unreadable(reason),
+                };
+                if doc.remote.is_some() {
+                    doc.stale = Some(format!("not refreshed: {}", reason.text()));
+                } else {
+                    doc.problem = Some(reason.text());
+                    doc.unshown = Some(reason);
+                }
+                return;
+            }
+        };
+        doc.remote = Some(made);
+        doc.generation += 1;
+        doc.problem = None;
+        doc.unshown = None;
+        doc.stale = None;
     }
 
     /// A diff read came back.
@@ -1066,7 +1209,7 @@ impl App {
             doc.reading = None;
             doc.diffing = None;
             doc.assets.retain(|_, asset| !matches!(asset, Asset::Reading(_)));
-            if doc.content.is_some() {
+            if doc.content.is_some() || doc.remote.is_some() {
                 doc.stale = Some("the workspace is not connected".into());
             }
             for content in [&mut doc.content, &mut doc.server].into_iter().flatten() {
@@ -1190,8 +1333,12 @@ impl App {
     /// line….
     pub fn document_facts(&self, key: &DocKey, presentation: Presentation) -> Vec<(Option<Chip>, String)> {
         let Some(doc) = self.documents().get(key) else { return Vec::new() };
-        let binary = doc.content.as_ref().is_some_and(document::Content::binary);
+        let binary = doc.binary(&key.1);
         let language = match document::format_of(&key.1) {
+            Format::Archive => "Archive".to_string(),
+            Format::Pdf => "PDF".to_string(),
+            Format::Video => "Video".to_string(),
+            Format::Audio => "Audio".to_string(),
             _ if binary => "Binary".to_string(),
             Format::Image { svg: false } => "Image".to_string(),
             _ => super::highlight::syntax_for(&self.hint(key))
@@ -1314,7 +1461,7 @@ impl App {
             } else if doc.reading.is_some() {
                 parts.push("checking the server's file…".into());
             }
-        } else if doc.refresh.pending() || doc.reading.is_some() && doc.content.is_some() {
+        } else if doc.refresh.pending() || doc.reading.is_some() && doc.version().is_some() {
             parts.push(if doc.reading.is_some() { "refreshing…".into() } else { "Newer version available".into() });
         }
         if doc.content.is_some()
@@ -1329,9 +1476,11 @@ impl App {
         if doc.content.as_ref().is_some_and(|content| content.lossy) {
             parts.push("shown with replacement characters".into());
         }
-        let binary = doc.content.as_ref().is_some_and(document::Content::binary);
+        let binary = doc.binary(&key.1);
         match (presentation, document::format_of(&key.1)) {
             (Presentation::Diff, _) => parts.push(doc.diff_target.label().into()),
+            // Spec 023, Archives 2.
+            (Presentation::Preview, Format::Archive) => parts.push("read only · entries do not open here".into()),
             (Presentation::Preview, format) if !format.previews() && !binary => {
                 parts.push("Preview renders Markdown, images and data files; this is Source".into());
             }
@@ -1411,14 +1560,21 @@ impl App {
         settle(doc);
         if let Some(reason) = fallback_of(doc, &key.1, presentation) {
             // A text file's Source; a binary file has none.
-            let text = doc.text().is_some() && !doc.content.as_ref().is_some_and(Content::binary);
+            let text = doc.text().is_some() && !doc.binary(&key.1);
             let source = presentation == Presentation::Preview && text;
             self.draw_fallback((key, tab), &reason, source, area, buf);
             return;
         }
+        // A PDF's, video's or audio file's preview: its picture, then its
+        // details.
+        if presentation == Presentation::Preview && format.remote() && format != Format::Archive && doc.remote.is_some()
+        {
+            self.draw_media((key, tab), area, buf);
+            return;
+        }
         // Diff needs no text of the file: a deleted file shows its last
-        // committed text there.
-        if doc.text().is_none() && presentation != Presentation::Diff {
+        // committed text there; an archive's Preview its listing.
+        if doc.text().is_none() && presentation != Presentation::Diff && doc.remote.is_none() {
             let text = match &doc.problem {
                 Some(problem) => problem.clone(),
                 None if live => "Reading…".into(),
@@ -1443,7 +1599,7 @@ impl App {
                 }
                 scrolled
             }
-            (Presentation::Preview, Format::Markdown | Format::Data | Format::Table) => {
+            (Presentation::Preview, Format::Markdown | Format::Data | Format::Table | Format::Archive) => {
                 let scrolled = draw_preview(doc, area, buf, (&styles, &matches), focused);
                 if let Some(rendered) = doc.rendered() {
                     let rows = doc.rows(rendered);
@@ -1501,7 +1657,67 @@ impl App {
     fn fallback_shown(&self, tab: u64) -> Option<Reason> {
         let resource = self.panels().tab(tab)?.view.clone();
         let key = key_of(&resource)?;
-        fallback_of(self.documents().get(&key)?, &key.1, self.presentation_of(&resource))
+        let presentation = self.presentation_of(&resource);
+        let doc = self.documents().get(&key)?;
+        fallback_of(doc, &key.1, presentation)
+            .or_else(|| self.noted(doc, &key.1, presentation).then_some(Reason::NoImages))
+    }
+
+    /// Whether a PDF's or video's Preview notes above its picture that the
+    /// terminal draws no images, so the picture is half blocks (spec 023,
+    /// Fallbacks 1).
+    fn noted(&self, doc: &Document, path: &str, presentation: Presentation) -> bool {
+        presentation == Presentation::Preview
+            && media::pictured(document::format_of(path))
+            && matches!(&doc.remote, Some(Remote::Preview(preview)) if preview.image.is_some())
+            && pictures_off(self.documents().settings(), self.graphics().protocol_type()).is_none()
+            && self.half_blocks()
+    }
+
+    /// Draws a PDF's, video's or audio file's Preview: for a PDF or video
+    /// the daemon's image, after the note that it is half blocks when the
+    /// terminal draws no images, or why it is not shown; then the details
+    /// block in `text.muted`, cut at the view's bottom.
+    fn draw_media(&mut self, (key, tab): (&DocKey, u64), area: Rect, buf: &mut Buffer) {
+        let styles = self.styles().clone();
+        let format = document::format_of(&key.1);
+        let Some(doc) = self.documents().get(key) else { return };
+        let Some(Remote::Preview(preview)) = doc.remote.clone() else { return };
+        let document::Previewed { version, details, image } = *preview;
+        let noted = self.noted(doc, &key.1, Presentation::Preview);
+        let lines = media::details(format, &details, version.length.0);
+        let mut y = area.y;
+        if media::pictured(format) && image.is_some() {
+            if noted {
+                self.draw_fallback((key, tab), &Reason::NoImages, false, Rect { height: 1, ..area }, buf);
+                y += 1;
+            }
+            let rows = media::picture_rows(area.height, noted).min(area.bottom().saturating_sub(y));
+            let room = Rect { y, height: rows, ..area };
+            let said = match self.docs().get(key).and_then(|doc| doc.pictures.get("document")).map(|(_, slot)| slot) {
+                Some(Slot::Ready(picture)) => {
+                    SlicedImage::new(&picture.protocol, SignedPosition { x: 0, y: 0 }).render(room, buf);
+                    y += picture.rows.min(rows);
+                    None
+                }
+                Some(Slot::Failed(reason)) => Some(format!("The image is not shown: {reason}")),
+                Some(Slot::Rendering) | None => Some("Rendering…".to_string()),
+            };
+            if let Some(said) = said
+                && y < area.bottom()
+            {
+                buf.set_stringn(area.x, y, said, usize::from(area.width), muted(&styles));
+                y += 1;
+            }
+            y += 1;
+        }
+        for line in lines {
+            if y >= area.bottom() {
+                break;
+            }
+            buf.set_stringn(area.x, y, line, usize::from(area.width), muted(&styles));
+            y += 1;
+        }
     }
 
     /// What hovering a part of a view's fallback says: the reason whole,

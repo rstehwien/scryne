@@ -49,6 +49,7 @@ impl App {
             Update::Notice(text) => self.notice = Some(format!("{name}: {text}")),
             Update::Started => self.daemon_started(),
             Update::Read { request, outcome } => self.read_done(request, outcome),
+            Update::Viewed { request, outcome } => self.viewed(request, outcome),
             Update::Diff { request, outcome } => self.diff_done(request, outcome),
             Update::File { file, news } => self.file_news(&name, &file, &news),
             Update::Saved { operation, outcome } => self.save_done(&name, &operation, outcome),

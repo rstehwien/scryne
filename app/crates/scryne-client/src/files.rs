@@ -10,10 +10,14 @@
 //!
 //! A download assembles `file.read` ranges bound to one revision and checks
 //! the whole against the version's digest; any mismatch or conflict
-//! discards it.
+//! discards it. An archive's listing assembles `file.archive` pages bound
+//! to one revision the same way, so a client shows what an archive holds
+//! without reading it (protocol 0.4).
 
 use scryne_protocol::frame::Frame;
-use scryne_protocol::methods::{FileSave, SaveEffect, SaveMode, Saved, UploadOpen, UploadPurpose};
+use scryne_protocol::methods::{
+    ArchiveEntry, ArchivePage, FileSave, SaveEffect, SaveMode, Saved, UploadOpen, UploadPurpose,
+};
 use scryne_protocol::rpc::{ErrorKind, RpcError};
 use scryne_protocol::types::{Digest, FileVersion, Id, Location, Object, Operation, OperationState, Revision, U64};
 use serde_json::{Value, json};
@@ -299,6 +303,48 @@ impl Download {
     }
 }
 
+/// An archive's listing assembled from `file.archive` pages bound to one
+/// revision: its entries in archive order, and whether the daemon stopped
+/// at its bound.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Listing {
+    pub version: FileVersion,
+    pub entries: Vec<ArchiveEntry>,
+    pub truncated: bool,
+    /// The cursor of the next page; `None` once the last page is in.
+    next: Option<Id>,
+}
+
+impl Listing {
+    /// A listing whose first page is `page`.
+    pub fn new(page: ArchivePage) -> Self {
+        Self { version: page.version, entries: page.items, truncated: page.truncated, next: page.next_cursor }
+    }
+
+    /// The cursor of the page to read next, `None` when whole.
+    pub fn next(&self) -> Option<&Id> {
+        self.next.as_ref()
+    }
+
+    /// Adds the next page: one at another revision discards the listing.
+    pub fn push(&mut self, page: ArchivePage) -> Result<(), Discarded> {
+        if page.version.revision != self.version.revision {
+            return Err(Discarded::Changed { current: Some(page.version.revision) });
+        }
+        self.entries.extend(page.items);
+        self.truncated |= page.truncated;
+        self.next = page.next_cursor;
+        Ok(())
+    }
+}
+
+/// The program a daemon's `unsupported` error names as missing on its
+/// host (`file.preview`'s `details.tool`), to be installed there.
+pub fn missing_tool(error: &RpcError) -> Option<String> {
+    let data = error.data.as_ref().filter(|data| data.kind == ErrorKind::Unsupported)?;
+    data.details.as_ref()?.get("tool")?.as_str().map(str::to_string)
+}
+
 #[cfg(test)]
 mod tests {
     use scryne_protocol::types::Name;
@@ -470,5 +516,37 @@ mod tests {
         let mut mixed = Download::new(version("r1", bytes));
         mixed.push(&version("r1", bytes), 0, b"0123x56789").unwrap();
         assert_eq!(mixed.finish(), Err(Discarded::Digest));
+    }
+
+    fn page(revision: &str, names: &[&str], next: Option<&str>, truncated: bool) -> ArchivePage {
+        serde_json::from_value(json!({"version": version(revision, b"zip"),
+            "items": names.iter().map(|name| json!({"segments": [{"encoding": "utf8", "value": name}],
+                "kind": "file", "length": "3", "modifiedAt": null})).collect::<Vec<_>>(),
+            "nextCursor": next, "snapshotId": "s1", "total": names.len(), "truncated": truncated}))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_listing_is_whole_at_one_revision() {
+        let mut listing = Listing::new(page("r1", &["a", "b"], Some("s1-2"), false));
+        assert_eq!(listing.next().map(Id::as_str), Some("s1-2"));
+        listing.push(page("r1", &["c"], None, true)).unwrap();
+        assert_eq!(listing.next(), None);
+        let names: Vec<&str> = listing.entries.iter().map(|entry| entry.segments[0].value.as_str()).collect();
+        assert_eq!((names, listing.truncated), (vec!["a", "b", "c"], true));
+        let mut changed = Listing::new(page("r1", &["a"], Some("s1-1"), false));
+        assert_eq!(changed.push(page("r2", &["b"], None, false)), Err(Discarded::Changed { current: Some(id("r2")) }));
+    }
+
+    #[test]
+    fn a_missing_tool_is_named_by_an_unsupported_error_only() {
+        let error = |kind: &str, details: Value| -> RpcError {
+            serde_json::from_value(json!({"code": -32012, "message": "no",
+                "data": {"kind": kind, "retry": "never", "details": details}}))
+            .unwrap()
+        };
+        assert_eq!(missing_tool(&error("unsupported", json!({"tool": "pdftoppm"}))).as_deref(), Some("pdftoppm"));
+        assert_eq!(missing_tool(&error("unsupported", json!({}))), None, "a file with no video or audio");
+        assert_eq!(missing_tool(&error("deadline", json!({"tool": "ffmpeg"}))), None, "a tool that hung");
     }
 }
