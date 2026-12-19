@@ -78,6 +78,7 @@ pub mod buffer;
 pub mod chrome;
 pub mod commands;
 pub mod config;
+pub mod data;
 pub mod document;
 pub mod docview;
 pub mod editing;

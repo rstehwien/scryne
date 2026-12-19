@@ -12,6 +12,8 @@ use super::glyphs::{GlyphSet, width};
 pub enum Reason {
     /// Past the document limit, in bytes.
     TooLarge { bytes: u64, limit: u64 },
+    /// A data file past the limit Preview formats, in bytes (Data files 5).
+    TooLargeToFormat { bytes: u64, limit: u64 },
     /// A binary file of a type Preview does not draw.
     Binary,
     /// A program the preview needs is missing on the workspace's host.
@@ -29,6 +31,9 @@ impl Reason {
         match self {
             Self::TooLarge { bytes, limit } => {
                 format!("Too large to show: {} bytes, past the {} MiB limit", grouped(*bytes), limit / 1024 / 1024)
+            }
+            Self::TooLargeToFormat { bytes, limit } => {
+                format!("Too large to format: {} bytes, past the {} MiB limit", grouped(*bytes), limit / 1024 / 1024)
             }
             Self::Binary => "A binary file of a type Preview does not show".into(),
             Self::Missing { tool, workspace } => {
@@ -115,12 +120,14 @@ mod tests {
             Reason::Missing { tool: "pdftoppm".into(), workspace: "beta".into() }.text(),
             Reason::NoImages.text(),
             Reason::Unreadable("permission denied".into()).text(),
+            Reason::TooLargeToFormat { bytes: 20_000_000, limit: 16 * 1024 * 1024 }.text(),
         ];
         assert_eq!(texts[0], "Too large to show: 20,000,000 bytes, past the 16 MiB limit");
         assert_eq!(texts[1], "A binary file of a type Preview does not show");
         assert!(texts[2].contains("pdftoppm") && texts[2].contains("beta's host"), "{}", texts[2]);
         assert!(texts[3].contains("half blocks"), "{}", texts[3]);
         assert_eq!(texts[4], "It could not be read: permission denied");
+        assert_eq!(texts[5], "Too large to format: 20,000,000 bytes, past the 16 MiB limit");
         assert!(texts.iter().all(|text| !text.contains('\n')));
     }
 

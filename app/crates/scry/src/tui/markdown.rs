@@ -123,6 +123,9 @@ pub struct Rendered {
     pub blocks: Vec<Block>,
     /// The width it was laid out at, in cells.
     pub width: u16,
+    /// A data file's fold markers, by piece: the path each line's marker
+    /// folds and unfolds (spec 023, Data files 1). Markdown has none.
+    pub folds: BTreeMap<usize, String>,
 }
 
 impl Rendered {

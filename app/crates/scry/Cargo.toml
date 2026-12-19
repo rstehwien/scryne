@@ -45,6 +45,10 @@ rpassword.workspace = true
 rustls.workspace = true
 rustls-native-certs.workspace = true
 rustls-pki-types.workspace = true
+# `scry tui`'s YAML Preview: the parser alone, whose events keep the file's
+# key order and carry source spans and error positions. Pure Rust, MIT or
+# Apache-2.0; no tree, emitter or encoding crates.
+saphyr-parser = "0.4"
 scryne-client = { path = "../scryne-client" }
 scryne-protocol = { path = "../scryne-protocol" }
 # The launcher, daemon paths, descriptor reading and protected files.

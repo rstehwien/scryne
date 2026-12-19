@@ -400,7 +400,7 @@ fn formats_with_previews_still_to_come_show_the_fallback_when_binary_and_source_
         assert_eq!(app.presentation_of(&file(path)), Presentation::Preview, "{path}");
         assert!(draw(&mut app).contains("A binary file of a type Preview does not show"), "{path}");
     }
-    // A data file is text: Source, as before its preview.
+    // A data file is text: it opens in Source, its formatted Preview a switch away.
     opened(&mut app, "/s/atlas/config.json", "{\"a\": 1}\n");
     assert_eq!(app.presentation_of(&file("/s/atlas/config.json")), Presentation::Source);
     assert!(draw(&mut app).contains("{\"a\": 1}"));
@@ -1385,4 +1385,163 @@ fn find_in_preview_scrolls_to_the_block_holding_the_match() {
     }
     assert!(draw(&mut app).contains("Paragraph 42."));
     assert!(app.docs()[&key].scroll(Presentation::Preview) > 0);
+}
+
+const DATA_PATH: &str = "/s/atlas/config.json";
+
+fn data_key() -> DocKey {
+    ("alpha".into(), DATA_PATH.into())
+}
+
+/// A JSON file opened, shown in Preview.
+fn data_app(text: &str) -> App {
+    let mut app = app();
+    opened(&mut app, DATA_PATH, text);
+    // A data file opens in Source; Preview formats it.
+    assert_eq!(app.presentation_of(&file(DATA_PATH)), Presentation::Source);
+    assert_eq!(app.check(Cmd::ShowPreview, &target(&app, DATA_PATH)), Ok(()));
+    app.invoke(Cmd::ShowPreview, target(&app, DATA_PATH));
+    settle(&mut app);
+    app
+}
+
+/// Moves Preview's cursor to the start of the line holding `needle`.
+fn data_caret_to(app: &mut App, needle: &str) {
+    let doc = app.documents_mut().get_mut(&data_key()).unwrap();
+    let buffer = text::preview(doc).unwrap();
+    let at = buffer.text().find(needle).unwrap_or_else(|| panic!("no {needle}"));
+    let line = buffer.position(at).0;
+    buffer.set_cursor(buffer.line_start(line));
+}
+
+/// Spec 023, Data files 1 and 4: a JSON file formatted in its own key
+/// order, read only, folding by a click on its marker or Enter on its
+/// line, the fold kept through a Following file refresh.
+#[test]
+fn a_data_file_previews_formatted_and_folds_by_click_and_enter() {
+    use crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEventKind};
+    let mut app = data_app("{\"zeta\": 1, \"alpha\": {\"b\": [1, 2], \"a\": true}}\n");
+    let shown = draw(&mut app);
+    for line in ["▾ {", "    \"zeta\": 1,", "▾   \"alpha\": {", "▾     \"b\": [", "      \"a\": true", "  }"] {
+        assert!(shown.contains(line), "{line} in {shown}");
+    }
+    assert!(shown.find("\"zeta\"") < shown.find("\"alpha\""), "the file's key order");
+    assert!(shown.contains("formatted, read only · Source edits the file"), "{shown}");
+    assert!(shown.contains("Enter or a click on a marker folds"), "{shown}");
+
+    // Typing does not change the text.
+    let generation = app.docs()[&data_key()].generation;
+    press_with(&mut app, KeyCode::Char('x'), KeyModifiers::NONE);
+    assert_eq!(app.docs()[&data_key()].generation, generation, "the formatted view is read only");
+
+    // A click on the marker folds; one on its text only moves the cursor.
+    let (x, y) = cell_at(&mut app, "▾   \"alpha\"");
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), (x + 4, y));
+    mouse(&mut app, MouseEventKind::Up(MouseButton::Left), (x + 4, y));
+    settle(&mut app);
+    assert!(draw(&mut app).contains("▾   \"alpha\": {"), "a click on the text does not fold");
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), (x, y));
+    mouse(&mut app, MouseEventKind::Up(MouseButton::Left), (x, y));
+    settle(&mut app);
+    let shown = draw(&mut app);
+    assert!(shown.contains("▸   \"alpha\": { … }") && !shown.contains("\"a\": true"), "{shown}");
+    assert_eq!(app.docs()[&data_key()].folded, BTreeSet::from(["/alpha".to_string()]));
+
+    // A refresh keeps the fold where its path still is.
+    app.invoke(Cmd::RefreshNow, target(&app, DATA_PATH));
+    let [(request, ..)] = reads(&settle(&mut app))[..] else { panic!("one read") };
+    bytes(&mut app, request, "{\"alpha\": {\"a\": false}, \"zeta\": 2, \"new\": [3]}\n", "rev2");
+    settle(&mut app);
+    let shown = draw(&mut app);
+    assert!(shown.contains("▸   \"alpha\": { … },") && shown.contains("\"zeta\": 2,"), "{shown}");
+    assert!(shown.contains("▾   \"new\": ["), "{shown}");
+
+    // Enter with the cursor on a marker's line unfolds it, and folds again.
+    data_caret_to(&mut app, "\"alpha\"");
+    press_with(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+    settle(&mut app);
+    assert!(draw(&mut app).contains("      \"a\": false"));
+    data_caret_to(&mut app, "\"alpha\"");
+    press_with(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+    settle(&mut app);
+    assert!(draw(&mut app).contains("▸   \"alpha\": { … },"));
+    // On a line without one, Enter says so.
+    data_caret_to(&mut app, "\"zeta\"");
+    press_with(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+    assert_eq!(app.notice(), Some("Fold: the cursor is not on an object or array"));
+
+    // Copy gives the formatted text without the markers; Find and Go to
+    // line work on it; rendered edits are Markdown's.
+    data_caret_to(&mut app, "\"zeta\"");
+    press_with(&mut app, KeyCode::End, KeyModifiers::SHIFT);
+    let effects = app.invoke(Cmd::Copy, target(&app, DATA_PATH));
+    let copy = effects.into_iter().find_map(|effect| match effect {
+        Effect::Host(super::super::host::Action::Copy { text, .. }) => Some(text),
+        _ => None,
+    });
+    assert_eq!(copy.as_deref(), Some("  \"zeta\": 2,"));
+    assert_eq!(app.check(Cmd::FindInDocument, &target(&app, DATA_PATH)), Ok(()));
+    assert_eq!(app.check(Cmd::GoToLine, &target(&app, DATA_PATH)), Ok(()));
+    assert!(app.check(Cmd::ToggleCheckbox, &target(&app, DATA_PATH)).is_err());
+    // Source shows and edits the file as written.
+    app.invoke(Cmd::ShowSource, target(&app, DATA_PATH));
+    let shown = draw(&mut app);
+    assert!(shown.contains("{\"alpha\": {\"a\": false}, \"zeta\": 2, \"new\": [3]}"), "{shown}");
+}
+
+/// Spec 023, Data files 1: a file that does not parse shows its first
+/// error's line and column, then its source; YAML and TOML format too.
+#[test]
+fn a_data_file_that_does_not_parse_shows_where_then_its_source() {
+    let mut app = data_app("{\n  \"a\": 1,\n  \"b\" 2\n}\n");
+    let shown = draw(&mut app);
+    let error = shown.lines().position(|line| line.contains("Not valid JSON at line 3, column 7: expected `:`"));
+    let source = shown.lines().position(|line| line.contains("  \"b\" 2"));
+    assert!(error.is_some() && error < source, "{shown}");
+
+    for (path, text, line) in [
+        ("/s/atlas/ci.yml", "jobs:\n  test: {runs: 2}\n", "▾   test:"),
+        ("/s/atlas/Cargo.toml", "[package]\nname = \"scry\"\n", "▾ [package]"),
+    ] {
+        opened(&mut app, path, text);
+        app.invoke(Cmd::ShowPreview, target(&app, path));
+        settle(&mut app);
+        let shown = draw(&mut app);
+        assert!(shown.contains(line), "{line} in {shown}");
+    }
+}
+
+/// Spec 023, Data files 5: past 16 MiB a data file is not formatted; the
+/// fallback says so, with Source when the text is there.
+#[test]
+fn a_data_file_past_the_limit_shows_the_fallback_too_large_to_format() {
+    use crate::tui::fallback::Part;
+    let mut app = data_app("{}\n");
+    // A draft grown past the limit: Source still has it.
+    let big = format!("[\"{}\"]", "x".repeat(crate::tui::data::FORMAT_LIMIT));
+    app.documents_mut()
+        .get_mut(&data_key())
+        .unwrap()
+        .edit(|buffer| {
+            buffer.replace_all(&big);
+            true
+        })
+        .unwrap();
+    settle(&mut app);
+    let shown = draw(&mut app);
+    let line = shown.lines().find(|line| line.contains("Too large to format: 16,777,220 bytes")).expect("the fallback");
+    assert!(line.contains("[ Source ]") && line.contains("[ Open in default app ]"), "{line}");
+    assert!(fallback_part(&app, Part::Source).is_some());
+
+    // A file not read for its size says the same in Preview, and Source
+    // that it is too large to show.
+    let path = "/s/atlas/huge.yaml";
+    open(&mut app, path, "p1");
+    let [(request, ..)] = reads(&settle(&mut app))[..] else { panic!("one read") };
+    answer(&mut app, request, Ok(Fetched::TooLarge(version("", "big"))));
+    settle(&mut app);
+    assert!(draw(&mut app).contains("Too large to show"));
+    app.invoke(Cmd::ShowPreview, target(&app, path));
+    settle(&mut app);
+    assert!(draw(&mut app).contains("Too large to format"));
 }

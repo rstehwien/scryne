@@ -334,6 +334,17 @@ impl App {
             && self.documents().get(key).is_some_and(|doc| doc.rendered().is_some())
         {
             return self.preview_key(key, event);
+        } else if presentation == Presentation::Preview
+            && document::format_of(&key.1) == Format::Data
+            && self.documents().get(key).is_some_and(|doc| doc.rendered().is_some())
+        {
+            // Read only: the cursor, selection, and Enter folding.
+            if !self.caret_key(key, Presentation::Preview, &event)
+                && event.code == KeyCode::Enter
+                && !event.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+            {
+                self.fold_at_cursor(key);
+            }
         } else if presentation == Presentation::Diff
             && self.documents().get(key).is_some_and(|doc| doc.patch.as_ref().is_some_and(|made| made.value.is_ok()))
         {
@@ -461,6 +472,17 @@ impl App {
             _ => {}
         }
         Vec::new()
+    }
+
+    /// Folds or unfolds the object or array on the line of a data file's
+    /// Preview cursor (spec 023, Data files 1); says so when the line has
+    /// no marker.
+    pub fn fold_at_cursor(&mut self, key: &DocKey) {
+        let Some(doc) = self.documents_mut().get_mut(key) else { return };
+        let line = super::docview::text::preview(doc).map(|buffer| buffer.position(buffer.cursor()).0);
+        if !line.is_some_and(|line| fold_line(doc, line)) {
+            self.notify("Fold: the cursor is not on an object or array");
+        }
     }
 
     /// The block at Preview's cursor, as a target of the layout on screen.
@@ -1477,7 +1499,7 @@ impl App {
                 if cmd != Cmd::Copy {
                     return Err("Preview and Diff are not edited as text; use Source".into());
                 }
-                if presentation == Presentation::Preview && !preview {
+                if presentation == Presentation::Preview && !preview && document::format_of(&key.1) != Format::Data {
                     return Err("an image has no text to copy; Copy path copies where it is".into());
                 }
                 let buffer = super::docview::text::current(doc, presentation).ok_or("select text first")?;
@@ -1577,9 +1599,21 @@ impl App {
     /// Shift it extends the selection to there. Source, Preview and Diff
     /// alike (Selection 2 and 5).
     pub(super) fn source_press(&mut self, tab: u64, (row, column): (usize, usize), clicks: u8, shift: bool) {
+        let data = self.panels().tab(tab).is_some_and(
+            |found| matches!(&found.view, Resource::File { path, .. } if document::format_of(path) == Format::Data),
+        );
         let Some((doc, presentation)) = self.clicked_document(tab) else { return };
         super::find::release(doc);
         let line = caret_line(doc, presentation, row);
+        // A data file's fold marker: a click folds or unfolds, the cursor
+        // going to its line.
+        let marker = data && presentation == Presentation::Preview && column < MARKER && !shift && clicks == 1;
+        if marker && fold_line(doc, line) {
+            if let Some(buffer) = super::docview::text::caret(doc, presentation) {
+                buffer.set_cursor(buffer.line_start(line));
+            }
+            return;
+        }
         let Some(buffer) = super::docview::text::caret(doc, presentation) else { return };
         let offset = buffer.offset_at(line, column);
         if shift {
@@ -1638,6 +1672,20 @@ impl App {
 
 /// The line of a presentation's text a view row shows: Source's and
 /// Diff's rows are their lines; Preview's show its pieces.
+/// Folds or unfolds the object or array a data file's Preview line opens;
+/// false when the line has no marker.
+fn fold_line(doc: &mut Document, line: usize) -> bool {
+    let Some(path) = doc.rendered().and_then(|rendered| super::data::fold_at(rendered, line)).map(str::to_string)
+    else {
+        return false;
+    };
+    super::data::toggle(&mut doc.folded, &path);
+    true
+}
+
+/// The cells a data file's fold marker takes at a Preview line's start.
+const MARKER: usize = 2;
+
 fn caret_line(doc: &Document, presentation: Presentation, row: usize) -> usize {
     match (presentation, doc.rendered()) {
         (Presentation::Preview, Some(rendered)) => super::docview::text::line_of(&doc.rows(rendered), row),

@@ -1,7 +1,7 @@
 # Plan 023-previews
 
 Spec: [023-previews-spec.md](023-previews-spec.md).
-Status: Phases 01–03 complete (2026-12-19); Phases 04–08 not started. Approved for implementation by the developer's instruction to plan and implement the whole spec in one run (2026-12-19).
+Status: Phases 01–04 complete (2026-12-19); Phases 05–08 not started. Approved for implementation by the developer's instruction to plan and implement the whole spec in one run (2026-12-19).
 
 ## Run rules
 
@@ -391,13 +391,13 @@ Developer observations added to Phase 09: none.
 Goal: data files show formatted, highlighted and foldable in Preview, with parse errors placed.
 
 ### Tasks
-- [ ] `tui/data.rs`: parse to one ordered tree (`serde_json` with
+- [x] `tui/data.rs`: parse to one ordered tree (`serde_json` with
       `preserve_order`, `toml_edit`, the YAML crate), format in the
       file's own syntax, highlight through `highlight.rs`.
-- [ ] `▸`/`▾` per object and array in `gutter`; a click, or Enter with
+- [x] `▸`/`▾` per object and array in `gutter`; a click, or Enter with
       the Preview caret on its line, folds and unfolds.
-- [ ] A parse error shows its line and column, then the source.
-- [ ] Above 16 MiB, the fallback says too large to format.
+- [x] A parse error shows its line and column, then the source.
+- [x] Above 16 MiB, the fallback says too large to format.
 
 ### Acceptance criteria
 - Model tests per spec Acceptance 1 for each format: key order kept,
@@ -406,6 +406,90 @@ Goal: data files show formatted, highlighted and foldable in Preview, with parse
 ### Risks / blockers
 - Folding state must survive a Following file refresh where the path
   still exists.
+
+### Evidence
+
+Modules changed:
+- `scry` `tui/data.rs` (new): `Syntax` by extension; `format` to
+  `Formatted` lines with their source bytes and fold paths (`/` then each
+  key or index, escaped as a JSON pointer; YAML paths start with the
+  document's index). JSON is checked by `serde_json` (its error's line,
+  column and message), then walked for each value's bytes; YAML from
+  `saphyr-parser` events (character positions turned to bytes; nesting
+  past 128 is an error); TOML from `toml_edit::Document` spans (values
+  and dotted keys first, then `[table]` and `[[array]]` headers one level
+  in). Scalars as written on one line, else double-quoted. `render`:
+  the gutter marker (`▾`/`▸`, `v`/`>` in ASCII) in `gutter`, then the
+  line highlighted through `highlight::lines`, as one code block so wide
+  lines scroll sideways; a parse error lays out `Not valid JSON at line
+  L, column C: …`, a blank line, then the source with exact bytes.
+- `tui/markdown.rs`: `Rendered.folds` (piece to fold path).
+- `tui/render.rs`: `Work::Data`. `tui/document.rs`: `Format::previews`
+  takes `Data`; `Format::opens_in_preview` (Markdown, images);
+  `Document.folded`, which a refresh keeps. `tui/fallback.rs`:
+  `Reason::TooLargeToFormat`.
+- `tui/docview.rs`: the data Preview job (stamped by generation, width,
+  folds, glyph set and theme); drawn as Markdown's Preview; `fallback_of`
+  gives too large to format past `FORMAT_LIMIT` (16 MiB) with `[ Source ]`
+  when the text is there, and for a file not read for its size; status
+  `formatted, read only · Source edits the file`.
+- `tui/editing.rs`: data Preview keys (cursor and selection, Enter folds,
+  nothing edits); a click on the marker's two cells folds; Copy allowed.
+  `tui/find.rs`, `tui/goto.rs`: Find in Preview and Go to line work on
+  data files (Go to line lands on the formatted line showing that source
+  line). `tui/screen.rs`: the status hint. `tui/actions.rs`: Show
+  Preview's refusal names data files.
+- `scry/Cargo.toml`: `saphyr-parser` 0.4 (MIT or Apache-2.0, pure Rust,
+  deps `arraydeque` and `thiserror`), with a comment.
+
+Tests added:
+- `data::tests` (6): JSON, YAML and TOML formatted in key order with
+  their fold paths, folded and unfolded, line sources; parse errors'
+  line and column in each syntax and the nesting bound; the layout's
+  gutter, ASCII markers, error line then source; toggling and the stamp.
+- `docview::tests::a_data_file_previews_formatted_and_folds_by_click_and_enter`
+  (key order, read only, a click on the marker folds and on the text does
+  not, the fold kept through a refresh, Enter unfolds and folds, Enter
+  off a marker, Copy, Find and Go to line allowed, rendered edits refused,
+  Source as written), `a_data_file_that_does_not_parse_shows_where_then_its_source`
+  (and YAML and TOML in Preview),
+  `a_data_file_past_the_limit_shows_the_fallback_too_large_to_format`.
+- `fallback::tests::each_reason_says_why_in_one_line` gains the new reason.
+
+Test count: 1348 before, 1357 after (`cargo test --workspace`, Linux).
+
+Expected text changed: `document::tests::formats_are_known_by_extension_and_a_tar_by_its_compression`:
+`Format::previews` now includes the three data files (and checks
+`opens_in_preview` keeps Markdown and images).
+
+Checks: `cargo fmt --check` pass; `cargo clippy` (pedantic, `-D warnings`)
+pass; `cargo test --workspace` pass (1357); wasm32 `scryne-protocol` pass;
+wasm32 `scryne-client` pass; Windows clippy pass; Windows build pass;
+`cargo audit` pass (8 allowed warnings, unchanged); `cargo deny check
+licenses` pass, no license added.
+
+Deviations:
+- A data file still opens in Source when no presentation was chosen;
+  Preview formats it on the switch. The spec names no default, and data
+  files (`Cargo.toml`, `package.json`, the daemon's settings) are edited
+  as text daily; the formatted view is read only.
+- JSON keeps its order by walking the checked text, not through
+  `serde_json::Value` with `preserve_order`, so lines keep their source
+  bytes and numbers stay as written; `serde_json` only checks and names
+  the error.
+- The YAML crate is `saphyr-parser` alone (events with spans), not
+  `saphyr`'s tree. Comments, anchors on collections and tags are not
+  shown; an anchored scalar and an alias show as written.
+- TOML dotted keys show as written (`owner.name = …`); implicit parent
+  tables get a header line of their own; inline tables open over lines.
+- A folded line shows `{ … }`, `[ … ]` or `[table] …`, with no count.
+- A data Preview is one code block, so a line wider than the view
+  scrolls sideways with the bar after the last line, as a Markdown code
+  block's does; the markers scroll with it.
+- Folding has no palette command; Enter and the marker click are its
+  ways in (spec Data files 1).
+
+Developer observations added to Phase 09: none.
 
 ## Phase 05 - CSV and TSV tables
 

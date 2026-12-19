@@ -362,7 +362,7 @@ impl App {
                 Err("a binary file has no text to find in".into())
             }
             Presentation::Source if doc.buffer.is_none() => Err("the document has no text yet".into()),
-            Presentation::Preview if document::format_of(&key.1) != Format::Markdown => {
+            Presentation::Preview if !matches!(document::format_of(&key.1), Format::Markdown | Format::Data) => {
                 Err("an image has no text to find in".into())
             }
             Presentation::Preview if doc.rendered().is_none() => Err("Preview is still laying it out".into()),

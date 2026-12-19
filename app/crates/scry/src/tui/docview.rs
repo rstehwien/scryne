@@ -24,6 +24,7 @@ use scryne_protocol::types::{Id, Location, Name};
 
 use super::app::{App, Effect, Hit, Point, Scrolls};
 use super::browse::host_path;
+use super::data;
 use super::document::{
     self, Asset, Content, DocKey, Document, Format, Made, Patch, Presentation, Row, Slot, State, Timings, visual_key,
 };
@@ -295,8 +296,9 @@ impl App {
     }
 
     /// How a view presents its document: as chosen, else Preview for
-    /// Markdown and images and Source for the rest. A binary file has no
-    /// Source: it shows in Preview (spec 023, Binary files 2).
+    /// Markdown and images and Source for the rest, data files included.
+    /// A binary file has no Source: it shows in Preview (spec 023, Binary
+    /// files 2).
     pub fn presentation_of(&self, resource: &Resource) -> Presentation {
         let binary = key_of(resource)
             .and_then(|key| self.documents().get(&key))
@@ -305,7 +307,9 @@ impl App {
             Some(Presentation::Source) if binary => Presentation::Preview,
             Some(chosen) => *chosen,
             None => match resource {
-                Resource::File { path, .. } if !document::format_of(path).previews() && !binary => Presentation::Source,
+                Resource::File { path, .. } if !document::format_of(path).opens_in_preview() && !binary => {
+                    Presentation::Source
+                }
                 _ => Presentation::Preview,
             },
         }
@@ -671,6 +675,7 @@ impl App {
         let protocol = format!("{:?} {:?}", self.graphics().protocol_type(), self.graphics().font_size());
         let format = document::format_of(&view.key.1);
         let hint = self.hint(&view.key);
+        let ascii = self.glyphs().set() == GlyphSet::Ascii;
         let (width, height) = (view.area.width, view.area.height);
         let cols = width.saturating_sub(2).max(1);
         let rows = height.saturating_sub(1).clamp(1, PICTURE_ROWS);
@@ -755,6 +760,25 @@ impl App {
                             },
                         },
                     }
+                }
+            }
+            (Presentation::Preview, Format::Data) => {
+                if let Some(syntax) = data::Syntax::of(&key.1)
+                    && !binary
+                    && text.len() <= data::FORMAT_LIMIT
+                {
+                    let folds = data::stamp(&doc.folded);
+                    let stamp = format!("{generation} {width} {folds} {ascii} {}", styles.stamp());
+                    let made = doc.preview.as_ref().map(|made| made.stamp.clone());
+                    let folded = doc.folded.clone();
+                    jobs.extend(doc.job(key, For::Preview, &stamp, made.as_deref(), || Work::Data {
+                        text,
+                        syntax,
+                        folded,
+                        ascii,
+                        width,
+                        styles: styles.clone(),
+                    }));
                 }
             }
             (Presentation::Preview, Format::Image { svg }) => {
@@ -1292,7 +1316,11 @@ impl App {
         match (presentation, document::format_of(&key.1)) {
             (Presentation::Diff, _) => parts.push(doc.diff_target.label().into()),
             (Presentation::Preview, format) if !format.previews() && !binary => {
-                parts.push("Preview renders Markdown and images; this is Source".into());
+                parts.push("Preview renders Markdown, images and data files; this is Source".into());
+            }
+            // Spec 023, Data files 4.
+            (Presentation::Preview, Format::Data) if !binary => {
+                parts.push("formatted, read only · Source edits the file".into());
             }
             _ => {}
         }
@@ -1398,7 +1426,7 @@ impl App {
                 }
                 scrolled
             }
-            (Presentation::Preview, Format::Markdown) => {
+            (Presentation::Preview, Format::Markdown | Format::Data) => {
                 let scrolled = draw_preview(doc, area, buf, (&styles, &matches), focused);
                 if let Some(rendered) = doc.rendered() {
                     let rows = doc.rows(rendered);
@@ -1522,17 +1550,31 @@ impl App {
 }
 
 /// Why a document shown as `presentation` draws the fallback, if it does:
-/// a file too large or not read, or binary bytes anywhere but an image's
-/// Preview. Diff draws its own.
+/// a file too large or not read, binary bytes anywhere but an image's
+/// Preview, or a data file's Preview past the size it is formatted at
+/// (spec 023, Data files 5). Diff draws its own.
 fn fallback_of(doc: &Document, path: &str, presentation: Presentation) -> Option<Reason> {
     if presentation == Presentation::Diff {
         return None;
     }
-    if doc.text().is_none() {
-        return doc.problem.as_ref().and(doc.unshown.clone());
+    let format = document::format_of(path);
+    let data = presentation == Presentation::Preview && format == Format::Data;
+    let Some(text) = doc.text() else {
+        let reason = doc.problem.as_ref().and(doc.unshown.clone());
+        return match reason {
+            Some(Reason::TooLarge { bytes, limit }) if data => Some(Reason::TooLargeToFormat { bytes, limit }),
+            reason => reason,
+        };
+    };
+    let picture = presentation == Presentation::Preview && matches!(format, Format::Image { .. });
+    if doc.content.as_ref().is_some_and(Content::binary) && !picture {
+        return Some(Reason::Binary);
     }
-    let picture = presentation == Presentation::Preview && matches!(document::format_of(path), Format::Image { .. });
-    (doc.content.as_ref().is_some_and(Content::binary) && !picture).then_some(Reason::Binary)
+    let limit = data::FORMAT_LIMIT;
+    (data && text.len() > limit).then(|| Reason::TooLargeToFormat {
+        bytes: u64::try_from(text.len()).unwrap_or(u64::MAX),
+        limit: u64::try_from(limit).unwrap_or(u64::MAX),
+    })
 }
 
 /// The source offset Preview shows at its top.

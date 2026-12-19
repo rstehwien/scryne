@@ -127,10 +127,17 @@ pub enum Format {
 
 impl Format {
     /// Whether Preview draws the format itself: otherwise Preview shows
-    /// Source for a text file and the fallback for a binary one. Data and
-    /// tables, archives, PDFs and media are recognised and drawn as Text
-    /// until their own previews (023 Phases 04–06).
+    /// Source for a text file and the fallback for a binary one. Tables,
+    /// archives, PDFs and media are recognised and drawn as Text until
+    /// their own previews (023 Phases 05–06).
     pub fn previews(self) -> bool {
+        matches!(self, Self::Markdown | Self::Image { .. } | Self::Data)
+    }
+
+    /// Whether a file opens in Preview when no presentation was chosen:
+    /// Markdown and images. A data file is edited as text, so it opens in
+    /// Source, with its formatted Preview a switch away.
+    pub fn opens_in_preview(self) -> bool {
         matches!(self, Self::Markdown | Self::Image { .. })
     }
 }
@@ -551,6 +558,9 @@ pub struct Document {
     pub scratch: Option<Scratch>,
     /// The view's find bar, while it is open.
     pub find: Option<super::find::Find>,
+    /// A data file's folded objects and arrays in Preview, by path; kept
+    /// through refreshes, so a fold stays wherever its path still is.
+    pub folded: std::collections::BTreeSet<String>,
     /// Why the daemon refused the last save of its settings file, with the
     /// line and column; cleared by the next save.
     pub refused: Option<String>,
@@ -1045,9 +1055,13 @@ mod tests {
         for (path, format) in cases {
             assert_eq!(format_of(path), format, "{path}");
         }
-        // Until their own previews, only Markdown and images draw in Preview.
+        // Until their own previews, only Markdown, images and data files
+        // draw in Preview; data files open in Source.
         let drawn: Vec<&str> = cases.iter().filter(|(_, format)| format.previews()).map(|(path, _)| *path).collect();
-        assert_eq!(drawn, ["README.md", "a/b.PNG", "logo.svg"]);
+        assert_eq!(drawn, ["README.md", "a/b.PNG", "logo.svg", "config.json", "ci.yml", "Cargo.toml"]);
+        let opened: Vec<&str> =
+            cases.iter().filter(|(_, format)| format.opens_in_preview()).map(|(path, _)| *path).collect();
+        assert_eq!(opened, ["README.md", "a/b.PNG", "logo.svg"]);
     }
 
     #[test]

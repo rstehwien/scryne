@@ -1,5 +1,6 @@
-//! Render jobs: Markdown layout, highlighting, images, SVG and Mermaid
-//! diagrams, run off the input path with bounded work.
+//! Render jobs: Markdown layout, data files formatted, highlighting,
+//! images, SVG and Mermaid diagrams, run off the input path with bounded
+//! work.
 //!
 //! The model asks for a job as an effect; [`Runner`] runs it on Tokio's
 //! blocking threads, at most [`Limits::concurrency`] at once and
@@ -12,6 +13,7 @@
 //! bounded: document and image bytes, decoded size, diagram source, graph
 //! size and SVG size. SVG never loads anything it links to.
 
+use std::collections::BTreeSet;
 use std::io::Cursor;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -27,6 +29,7 @@ use resvg::{tiny_skia, usvg};
 use tokio::sync::Semaphore;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
+use super::data;
 use super::highlight::{self, Stop};
 use super::markdown::{self, Rendered};
 use super::pixels;
@@ -132,6 +135,15 @@ pub enum Work {
         cols: u16,
         rows: u16,
         picker: Box<Picker>,
+    },
+    /// A data file formatted for Preview, with its folds closed.
+    Data {
+        text: Arc<str>,
+        syntax: data::Syntax,
+        folded: BTreeSet<String>,
+        ascii: bool,
+        width: u16,
+        styles: Styles,
     },
 }
 
@@ -248,6 +260,12 @@ pub fn run(work: Work, cancel: &Cancel, limits: &Limits) -> Result<Output, Strin
                 return Err(too_large("the document", limits.text_bytes));
             }
             Ok(Output::Preview(markdown::render(&text, width, &styles)))
+        }
+        Work::Data { text, syntax, folded, ascii, width, styles } => {
+            if text.len() > data::FORMAT_LIMIT.min(limits.text_bytes) {
+                return Err(too_large("the data file", data::FORMAT_LIMIT.min(limits.text_bytes)));
+            }
+            Ok(Output::Preview(data::render(&text, syntax, &folded, ascii, width, &styles)))
         }
         Work::Highlight { text, hint, styles } => {
             if text.len() > limits.text_bytes {
