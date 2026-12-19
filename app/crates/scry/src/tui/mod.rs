@@ -82,6 +82,7 @@ pub mod document;
 pub mod docview;
 pub mod editing;
 pub mod entries;
+pub mod fallback;
 pub mod fetch;
 pub mod find;
 pub mod glyphs;

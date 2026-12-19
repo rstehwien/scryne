@@ -1,7 +1,7 @@
 # Plan 023-previews
 
 Spec: [023-previews-spec.md](023-previews-spec.md).
-Status: Phases 01–02 complete (2026-12-19); Phases 03–08 not started. Approved for implementation by the developer's instruction to plan and implement the whole spec in one run (2026-12-19).
+Status: Phases 01–03 complete (2026-12-19); Phases 04–08 not started. Approved for implementation by the developer's instruction to plan and implement the whole spec in one run (2026-12-19).
 
 ## Run rules
 
@@ -299,14 +299,14 @@ Developer observations added to Phase 09: none.
 Goal: a binary file has Source unavailable and shows in Preview, and every unshowable file draws the one-line fallback.
 
 ### Tasks
-- [ ] `document.rs` `Format` gains `Data`, `Table`, `Archive`, `Pdf`,
+- [x] `document.rs` `Format` gains `Data`, `Table`, `Archive`, `Pdf`,
       `Video`, `Audio`; formats added later draw the fallback until
       their phase.
-- [ ] The presentation switch shows Source unavailable for a binary
+- [x] The presentation switch shows Source unavailable for a binary
       file, its reason `binary file` in the status line on hover; a
       binary file opens in Preview. Diff says there is no text to
       compare.
-- [ ] `tui/fallback.rs`: icon, reason, `[ Source ]` for text files,
+- [x] `tui/fallback.rs`: icon, reason, `[ Source ]` for text files,
       `[ Open in default app ]`; cut with `…`, full reason on hover.
       Reasons: too large, unknown binary, missing tool (naming it), no
       images (half-block shown), read error.
@@ -317,6 +317,74 @@ Goal: a binary file has Source unavailable and shows in Preview, and every unsho
 
 ### Out of scope
 - A hex Source view (a `TODO.md` candidate, Phase 08).
+
+### Evidence
+
+Modules changed:
+- `scry` `tui/document.rs`: `Format` gains `Data`, `Table`, `Archive`,
+  `Pdf`, `Video`, `Audio` (`format_of` by extension; `.tar.gz`,
+  `.tar.xz`, `.tar.zst` by name); `Format::previews` (Markdown and
+  images only, until Phases 04–06); `Content` finds `binary` once;
+  `Document.unshown`, the fallback's reason for a file too large or not
+  read.
+- `tui/fallback.rs` (new): `Reason` (too large, binary, missing tool
+  naming it and the workspace, no images, unreadable) and its one-line
+  text; `grouped` (`48,213`); `layout`: icon and reason cut with `…`,
+  then `[ Source ]` and `[ Open in default app ]`, Source giving way
+  first, then Open, so the reason keeps twelve cells.
+- `tui/docview.rs`: `presentation_of` opens a binary file in Preview and
+  never in Source; `fallback_of` (binary bytes anywhere but an image's
+  Preview, too large, unreadable); `draw_fallback`, `fallback_said`,
+  `fallback_click`; Diff says `binary: no text to compare` for binary
+  content too; `draw_source`'s binary sentence removed.
+- `tui/actions.rs`: Show Source refused for a binary file with
+  `binary file`; Show Preview allowed for one. `tui/editing.rs`:
+  `shows_source` by `Format::previews`. `tui/app/mouse.rs`:
+  `Hit::Fallback` hovers, names its part (the reason whole) and clicks
+  (Show Source, Open in default app through `invoke`).
+- `tui/icons.rs`: `tsv`, `tgz`, `zst`, `mov`, `mkv`, `webm`, `flac`,
+  `ogg`, `m4a` take the existing CSV, archive, video and audio icons.
+
+Tests added:
+- `fallback::tests` (4): each reason's text, grouped numbers, the wide
+  line, the narrow cut and buttons giving way (ASCII `...` too).
+- `document::tests::formats_are_known_by_extension_and_a_tar_by_its_compression`.
+- `docview::tests::a_binary_file_has_no_source_and_an_unknown_type_shows_the_fallback`
+  (spec Acceptance 2: Preview, Source dim with `Source: binary file` on
+  hover, click and Show Source refused, the fallback with Open and no
+  Source, Open's hover and click, Diff's note),
+  `formats_with_previews_still_to_come_show_the_fallback_when_binary_and_source_when_text`,
+  `the_fallback_is_cut_to_fit_and_names_its_reason_whole_on_hover`
+  (40, 60 and 80 columns).
+
+Test count: 1340 before, 1348 after (`cargo test --workspace`, Linux).
+
+Expected text changed: `docview::tests::an_image_file_previews_as_a_picture_and_source_says_it_is_binary`
+became `…_and_has_no_source`: Source is unavailable for an image now
+(spec Binary files 2), where it drew `A binary file of …`.
+
+Checks: `cargo fmt --check` pass; `cargo clippy` (pedantic, `-D warnings`)
+pass; `cargo test --workspace` pass (1348); wasm32 `scryne-protocol` pass;
+wasm32 `scryne-client` pass; Windows clippy pass; Windows build pass;
+`cargo audit` pass (8 allowed warnings, unchanged); `cargo deny check
+licenses` pass. No crate added.
+
+Deviations:
+- `Data` and `Table` files are text, so until Phases 04 and 05 they
+  keep Source with Preview unavailable, as before, rather than draw the
+  fallback; archives, PDFs and media are binary in practice and draw it
+  (`A binary file of a type Preview does not show`) until Phase 06.
+- A file too large or not read draws the fallback in Source as in
+  Preview (neither has text); its reason text replaces the old
+  `… past the 16 MiB document limit; Open in default app or Copy path`
+  sentence.
+- Keyboard: the buttons are the palette's Show Source and Open in
+  default app; the line has no focus of its own.
+- `[ Source ]` is built and laid out but has no reason that reaches it
+  until a text file's preview can fail (Phases 04–06), as with the
+  missing-tool and no-images reasons.
+
+Developer observations added to Phase 09: none.
 
 ## Phase 04 - JSON, YAML and TOML
 

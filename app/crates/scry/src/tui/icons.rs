@@ -110,10 +110,11 @@ const BY_EXTENSION: &[(&str, &str)] = &[
     ("tf", "\u{e69a}"),      // seti-terraform
     ("xml", "\u{e619}"),     // seti-xml
     ("csv", "\u{e64a}"),     // seti-csv
-    ("sql", "\u{f01bc}"),    // md-database
-    ("db", "\u{e64d}"),      // seti-db
-    ("lock", "\u{e672}"),    // seti-lock
-    ("txt", "\u{f0f6}"),     // fa-file_text_o
+    ("tsv", "\u{e64a}"),
+    ("sql", "\u{f01bc}"), // md-database
+    ("db", "\u{e64d}"),   // seti-db
+    ("lock", "\u{e672}"), // seti-lock
+    ("txt", "\u{f0f6}"),  // fa-file_text_o
     ("log", "\u{f0f6}"),
     ("tex", "\u{e69b}"), // seti-tex
     ("pdf", "\u{e67d}"), // seti-pdf
@@ -125,12 +126,20 @@ const BY_EXTENSION: &[(&str, &str)] = &[
     ("ico", "\u{f1c5}"),
     ("svg", "\u{f0721}"), // md-svg
     ("mp4", "\u{e69f}"),  // seti-video
-    ("mp3", "\u{e638}"),  // seti-audio
+    ("mov", "\u{e69f}"),
+    ("mkv", "\u{e69f}"),
+    ("webm", "\u{e69f}"),
+    ("mp3", "\u{e638}"), // seti-audio
     ("wav", "\u{e638}"),
+    ("flac", "\u{e638}"),
+    ("ogg", "\u{e638}"),
+    ("m4a", "\u{e638}"),
     ("zip", "\u{e6aa}"), // seti-zip
     ("gz", "\u{e6aa}"),
     ("tar", "\u{e6aa}"),
     ("xz", "\u{e6aa}"),
+    ("tgz", "\u{e6aa}"),
+    ("zst", "\u{e6aa}"),
     ("ini", "\u{e615}"), // seti-config
     ("conf", "\u{e615}"),
     ("cfg", "\u{e615}"),

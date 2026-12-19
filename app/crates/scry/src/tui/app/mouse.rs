@@ -155,6 +155,11 @@ pub enum Hit {
         tab: u64,
         part: crate::tui::find::Part,
     },
+    /// A part of a document view's fallback line.
+    Fallback {
+        tab: u64,
+        part: crate::tui::fallback::Part,
+    },
     /// A scrollbar's track, or its thumb.
     Scrollbar {
         scrolls: Scrolls,
@@ -193,6 +198,7 @@ impl Hit {
                 | Self::More
                 | Self::Choice(_)
                 | Self::Find { .. }
+                | Self::Fallback { .. }
                 | Self::Scrollbar { .. }
         )
     }
@@ -346,6 +352,7 @@ impl Hit {
             },
             Self::Choice(_) => app.tip(),
             Self::Find { part, .. } => Some(part.tip().into()),
+            Self::Fallback { tab, part } => app.fallback_said(*tab, *part),
             Self::Scrollbar { thumb: true, .. } => Some("Scrollbar: drag to scroll".into()),
             Self::Scrollbar { thumb: false, .. } => {
                 Some("Scrollbar: click to page toward the click, drag the thumb to scroll".into())
@@ -939,6 +946,7 @@ impl App {
                 }
             }
             Some(Hit::Find { tab, part }) => return self.find_click(tab, part),
+            Some(Hit::Fallback { tab, part }) => return self.fallback_click(tab, part),
             Some(Hit::Chip { group, tab, chip }) => {
                 self.set_focus(Point { group: group.clone(), tab: Some(tab) });
                 let item = match self.panels.tab(tab).map(|found| &found.view) {

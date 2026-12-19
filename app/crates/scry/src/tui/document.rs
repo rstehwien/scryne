@@ -112,8 +112,27 @@ pub enum Format {
     Image {
         svg: bool,
     },
+    /// JSON, YAML and TOML.
+    Data,
+    /// CSV and TSV.
+    Table,
+    /// `.zip`, `.tar`, `.tar.gz`, `.tgz`, `.tar.xz` and `.tar.zst`.
+    Archive,
+    Pdf,
+    Video,
+    Audio,
     /// Anything else: Preview shows Source.
     Text,
+}
+
+impl Format {
+    /// Whether Preview draws the format itself: otherwise Preview shows
+    /// Source for a text file and the fallback for a binary one. Data and
+    /// tables, archives, PDFs and media are recognised and drawn as Text
+    /// until their own previews (023 Phases 04–06).
+    pub fn previews(self) -> bool {
+        matches!(self, Self::Markdown | Self::Image { .. })
+    }
 }
 
 fn extension(path: &str) -> String {
@@ -123,10 +142,20 @@ fn extension(path: &str) -> String {
 
 /// The format a path's extension names.
 pub fn format_of(path: &str) -> Format {
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(path).to_ascii_lowercase();
+    if [".tar.gz", ".tar.xz", ".tar.zst"].iter().any(|tarred| name.ends_with(tarred)) {
+        return Format::Archive;
+    }
     match extension(path).as_str() {
         "md" | "markdown" | "mdown" | "mkd" => Format::Markdown,
         "png" | "jpg" | "jpeg" | "gif" | "webp" => Format::Image { svg: false },
         "svg" => Format::Image { svg: true },
+        "json" | "yaml" | "yml" | "toml" => Format::Data,
+        "csv" | "tsv" => Format::Table,
+        "zip" | "tar" | "tgz" => Format::Archive,
+        "pdf" => Format::Pdf,
+        "mp4" | "m4v" | "mov" | "mkv" | "webm" | "avi" => Format::Video,
+        "mp3" | "wav" | "flac" | "ogg" | "oga" | "opus" | "m4a" | "aac" => Format::Audio,
         _ => Format::Text,
     }
 }
@@ -278,6 +307,8 @@ pub struct Content {
     /// never matches again: a save is checked against it only once the file
     /// has been read again on this connection.
     pub outdated: bool,
+    /// A NUL in the first 8000 bytes (spec 023, Binary files 1), found once.
+    binary: bool,
 }
 
 impl Content {
@@ -286,7 +317,8 @@ impl Content {
             Ok(text) => (text, false),
             Err(error) => (String::from_utf8_lossy(error.as_bytes()).into_owned(), true),
         };
-        Self { version, bytes: Arc::new(bytes), text: text.into(), lossy, outdated: false }
+        let binary = bytes.iter().take(8000).any(|byte| *byte == 0);
+        Self { version, bytes: Arc::new(bytes), text: text.into(), lossy, outdated: false, binary }
     }
 
     /// The file was read again and still has these bytes: `version` is the
@@ -296,9 +328,9 @@ impl Content {
         self.outdated = false;
     }
 
-    /// Bytes that look binary: a NUL early on.
+    /// Bytes that look binary: a NUL in the first 8000.
     pub fn binary(&self) -> bool {
-        self.bytes.iter().take(8000).any(|byte| *byte == 0)
+        self.binary
     }
 }
 
@@ -457,6 +489,9 @@ pub struct Document {
     pub generation: u64,
     /// Why there is no content.
     pub problem: Option<String>,
+    /// With `problem`, the fallback's reason when the file was read and
+    /// cannot be shown: too large, or a read error.
+    pub unshown: Option<super::fallback::Reason>,
     /// Why the content shown may not be current.
     pub stale: Option<String>,
     /// A read in flight, by request.
@@ -756,6 +791,7 @@ impl Document {
         self.changed = false;
         self.generation += 1;
         self.problem = None;
+        self.unshown = None;
         self.stale = None;
         self.anchor = top;
         // Pictures stay until their replacements are ready; assets are
@@ -978,6 +1014,40 @@ mod tests {
             refresh.changed(first + ms(second * 1000));
         }
         assert_eq!(refresh.due(&timings), Some(first + ms(30_000)), "later notifications do not restart it");
+    }
+
+    #[test]
+    fn formats_are_known_by_extension_and_a_tar_by_its_compression() {
+        let cases = [
+            ("README.md", Format::Markdown),
+            ("a/b.PNG", Format::Image { svg: false }),
+            ("logo.svg", Format::Image { svg: true }),
+            ("config.json", Format::Data),
+            ("ci.yml", Format::Data),
+            ("Cargo.toml", Format::Data),
+            ("rows.csv", Format::Table),
+            ("rows.TSV", Format::Table),
+            ("site.zip", Format::Archive),
+            ("site.tar", Format::Archive),
+            ("site.tgz", Format::Archive),
+            (r"C:\w\site.tar.gz", Format::Archive),
+            ("site.tar.xz", Format::Archive),
+            ("site.tar.zst", Format::Archive),
+            ("notes.gz", Format::Text),
+            ("manual.pdf", Format::Pdf),
+            ("clip.mp4", Format::Video),
+            ("clip.webm", Format::Video),
+            ("song.flac", Format::Audio),
+            ("song.mp3", Format::Audio),
+            ("main.rs", Format::Text),
+            ("Makefile", Format::Text),
+        ];
+        for (path, format) in cases {
+            assert_eq!(format_of(path), format, "{path}");
+        }
+        // Until their own previews, only Markdown and images draw in Preview.
+        let drawn: Vec<&str> = cases.iter().filter(|(_, format)| format.previews()).map(|(path, _)| *path).collect();
+        assert_eq!(drawn, ["README.md", "a/b.PNG", "logo.svg"]);
     }
 
     #[test]

@@ -127,10 +127,12 @@ pub(super) fn name_of(path: &str) -> &str {
     path.rsplit(['/', '\\']).next().unwrap_or(path)
 }
 
-/// Whether a presentation of a file shows its Source.
+/// Whether a presentation of a file shows its Source: Preview does for a
+/// format it does not draw (a binary file's draws the fallback, and its
+/// document has no text to edit).
 pub fn shows_source(presentation: Presentation, path: &str) -> bool {
     presentation == Presentation::Source
-        || (presentation == Presentation::Preview && document::format_of(path) == Format::Text)
+        || (presentation == Presentation::Preview && !document::format_of(path).previews())
 }
 
 /// What a presentation of a file shows: Source for Preview of a file it

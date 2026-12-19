@@ -28,6 +28,7 @@ use super::document::{
     self, Asset, Content, DocKey, Document, Format, Made, Patch, Presentation, Row, Slot, State, Timings, visual_key,
 };
 use super::editing::name_of;
+use super::fallback::{self, Reason};
 use super::fetch::{DiffText, Fetched, FileCommand, FileNews};
 use super::glyphs::{Glyph, GlyphSet};
 use super::goto::Chip;
@@ -294,14 +295,19 @@ impl App {
     }
 
     /// How a view presents its document: as chosen, else Preview for
-    /// Markdown and images and Source for the rest.
+    /// Markdown and images and Source for the rest. A binary file has no
+    /// Source: it shows in Preview (spec 023, Binary files 2).
     pub fn presentation_of(&self, resource: &Resource) -> Presentation {
-        if let Some(chosen) = self.panels().presentation.get(&resource.key()) {
-            return *chosen;
-        }
-        match resource {
-            Resource::File { path, .. } if document::format_of(path) == Format::Text => Presentation::Source,
-            _ => Presentation::Preview,
+        let binary = key_of(resource)
+            .and_then(|key| self.documents().get(&key))
+            .is_some_and(|doc| doc.content.as_ref().is_some_and(Content::binary));
+        match self.panels().presentation.get(&resource.key()) {
+            Some(Presentation::Source) if binary => Presentation::Preview,
+            Some(chosen) => *chosen,
+            None => match resource {
+                Resource::File { path, .. } if !document::format_of(path).previews() && !binary => Presentation::Source,
+                _ => Presentation::Preview,
+            },
         }
     }
 
@@ -604,9 +610,11 @@ impl App {
                         doc.repository = repository;
                         doc.separator = separator;
                         doc.problem = None;
+                        doc.unshown = None;
                     }
                     None if known => {
                         doc.problem = Some(format!("{} is not under a registered root of {}", key.1, key.0));
+                        doc.unshown = None;
                     }
                     None => {}
                 }
@@ -879,14 +887,15 @@ impl App {
                     }
                     Ok(Fetched::TooLarge(version)) => {
                         doc.content = None;
-                        doc.problem = Some(format!(
-                            "{} bytes is past the {} MiB document limit; Open in default app or Copy path to see it",
-                            version.length.0,
-                            TEXT_LIMIT / 1024 / 1024
-                        ));
+                        let reason = Reason::TooLarge { bytes: version.length.0, limit: TEXT_LIMIT };
+                        doc.problem = Some(reason.text());
+                        doc.unshown = Some(reason);
                     }
                     Err(reason) if doc.content.is_some() => doc.stale = Some(format!("not refreshed: {reason}")),
-                    Err(reason) => doc.problem = Some(format!("it could not be read: {reason}")),
+                    Err(reason) => {
+                        doc.problem = Some(format!("it could not be read: {reason}"));
+                        doc.unshown = Some(Reason::Unreadable(reason));
+                    }
                 }
                 if self.docs().get(&key).is_some_and(|doc| doc.text().is_some())
                     && let Some((line, column)) = self.documents_mut().take_hit(&key)
@@ -1279,9 +1288,10 @@ impl App {
         if doc.content.as_ref().is_some_and(|content| content.lossy) {
             parts.push("shown with replacement characters".into());
         }
+        let binary = doc.content.as_ref().is_some_and(document::Content::binary);
         match (presentation, document::format_of(&key.1)) {
             (Presentation::Diff, _) => parts.push(doc.diff_target.label().into()),
-            (Presentation::Preview, Format::Text) => {
+            (Presentation::Preview, format) if !format.previews() && !binary => {
                 parts.push("Preview renders Markdown and images; this is Source".into());
             }
             _ => {}
@@ -1354,6 +1364,13 @@ impl App {
             return;
         };
         settle(doc);
+        if let Some(reason) = fallback_of(doc, &key.1, presentation) {
+            // A text file's Source; a binary file has none.
+            let text = doc.text().is_some() && !doc.content.as_ref().is_some_and(Content::binary);
+            let source = presentation == Presentation::Preview && text;
+            self.draw_fallback((key, tab), &reason, source, area, buf);
+            return;
+        }
         // Diff needs no text of the file: a deleted file shows its last
         // committed text there.
         if doc.text().is_none() && presentation != Presentation::Diff {
@@ -1431,6 +1448,91 @@ impl App {
             self.draw_bar(buf, bar, scrolls, (group_focused, style::Role::Surface));
         }
     }
+}
+
+impl App {
+    /// Why a tab's view draws the fallback, if it draws one.
+    fn fallback_shown(&self, tab: u64) -> Option<Reason> {
+        let resource = self.panels().tab(tab)?.view.clone();
+        let key = key_of(&resource)?;
+        fallback_of(self.documents().get(&key)?, &key.1, self.presentation_of(&resource))
+    }
+
+    /// What hovering a part of a view's fallback says: the reason whole,
+    /// or what a button does.
+    pub(super) fn fallback_said(&self, tab: u64, part: fallback::Part) -> Option<String> {
+        let reason = self.fallback_shown(tab)?;
+        Some(match part {
+            fallback::Part::Reason => reason.text(),
+            fallback::Part::Source => "Click: show Source, the file's text".into(),
+            fallback::Part::Open => {
+                "Click: Open in default app, the application its host opens it with; also in the palette".into()
+            }
+        })
+    }
+
+    /// A click on a view's fallback: Source shows the text; Open in
+    /// default app opens the file there.
+    pub(super) fn fallback_click(&mut self, tab: u64, part: fallback::Part) -> Vec<Effect> {
+        let Some(found) = self.panels().tab(tab).cloned() else { return Vec::new() };
+        self.set_focus(Point { group: found.group.clone(), tab: Some(tab) });
+        let Resource::File { workspace, path } = found.view else { return Vec::new() };
+        let target = super::commands::Target {
+            item: super::commands::Item::File { workspace, path },
+            tab: Some(tab),
+            group: Some(found.group),
+        };
+        match part {
+            fallback::Part::Reason => Vec::new(),
+            fallback::Part::Source => self.invoke(super::commands::Cmd::ShowSource, target),
+            fallback::Part::Open => self.invoke(super::commands::Cmd::OpenDefaultApp, target),
+        }
+    }
+
+    /// Draws the fallback on `area`'s first row: the file's icon and the
+    /// reason in `text.muted`, cut to fit, then its buttons, `source`
+    /// giving `[ Source ]`. Each part answers the mouse.
+    fn draw_fallback(
+        &mut self,
+        (key, tab): (&DocKey, u64),
+        reason: &Reason,
+        source: bool,
+        area: Rect,
+        buf: &mut Buffer,
+    ) {
+        let styles = self.styles().clone();
+        let icon = super::icons::file(self.glyphs(), &key.1).to_string();
+        let parts = fallback::layout(&icon, &reason.text(), source, area.width, self.glyphs().set());
+        let mut hits = Vec::new();
+        for (part, text, x) in parts {
+            let at = Rect { x: area.x + x, y: area.y, width: 0, height: 1 };
+            let rect = if part == fallback::Part::Reason {
+                let width = u16::try_from(super::glyphs::width(&text)).unwrap_or(area.width);
+                buf.set_stringn(at.x, at.y, &text, usize::from(width), muted(&styles));
+                Rect { width, ..at }
+            } else {
+                let hovered = self.hovering(Rect { width: super::chrome::button_width(part.label()), ..at });
+                let state = super::chrome::Button { hovered, ..super::chrome::Button::default() };
+                super::chrome::button(buf, (at.x, at.y), part.label(), None, state, &styles)
+            };
+            hits.push((rect.intersection(area), Hit::Fallback { tab, part }));
+        }
+        self.record(hits);
+    }
+}
+
+/// Why a document shown as `presentation` draws the fallback, if it does:
+/// a file too large or not read, or binary bytes anywhere but an image's
+/// Preview. Diff draws its own.
+fn fallback_of(doc: &Document, path: &str, presentation: Presentation) -> Option<Reason> {
+    if presentation == Presentation::Diff {
+        return None;
+    }
+    if doc.text().is_none() {
+        return doc.problem.as_ref().and(doc.unshown.clone());
+    }
+    let picture = presentation == Presentation::Preview && matches!(document::format_of(path), Format::Image { .. });
+    (doc.content.as_ref().is_some_and(Content::binary) && !picture).then_some(Reason::Binary)
 }
 
 /// The source offset Preview shows at its top.
@@ -1614,14 +1716,6 @@ fn draw_source(
     numbers: bool,
 ) -> (Option<(u16, u16)>, u16, Scrolled) {
     let Some(text) = doc.text().cloned() else { return (None, 0, Scrolled::default()) };
-    if let Some(content) = doc.content.as_ref().filter(|content| content.binary()) {
-        let text = format!(
-            "A binary file of {} bytes; Source shows text. Open in default app shows it.",
-            content.version.length.0
-        );
-        Paragraph::new(Line::styled(text, muted(styles))).wrap(Wrap { trim: false }).render(area, buf);
-        return (None, 0, Scrolled::default());
-    }
     let total = doc.buffer.as_ref().map_or_else(|| text.lines().count(), super::buffer::Buffer::lines).max(1);
     // `[documents] line-numbers = false` drops the gutter.
     let gutter = if numbers { u16::try_from(total.to_string().len() + 1).unwrap_or(8).min(area.width / 2) } else { 0 };
@@ -1762,7 +1856,7 @@ fn draw_diff(
     };
     let (patch, stamp) = patch;
     let mut notes = vec![format!("Diff · {target} · read only")];
-    if patch.binary {
+    if patch.binary || doc.content.as_ref().is_some_and(Content::binary) {
         notes.push("binary: no text to compare".into());
     }
     if patch.untracked {

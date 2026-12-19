@@ -337,8 +337,13 @@ impl App {
                     return Err("select an open document first".into());
                 };
                 let doc = self.documents().get(&(workspace.clone(), path.clone())).ok_or_else(gone)?;
-                if cmd == Cmd::ShowPreview && super::document::format_of(path) == super::document::Format::Text {
+                let binary = doc.content.as_ref().is_some_and(super::document::Content::binary);
+                if cmd == Cmd::ShowPreview && !super::document::format_of(path).previews() && !binary {
                     return Err("Preview renders Markdown and images; this file shows as Source".into());
+                }
+                // Spec 023, Binary files 2: the reason the switch names on hover.
+                if cmd == Cmd::ShowSource && binary {
+                    return Err("binary file".into());
                 }
                 if matches!(cmd, Cmd::ShowDiff | Cmd::ChooseDiffTarget) && doc.repository.is_none() {
                     return Err(if doc.location.is_some() {

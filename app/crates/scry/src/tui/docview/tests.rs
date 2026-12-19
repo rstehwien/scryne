@@ -282,16 +282,166 @@ fn preview_pictures_images_and_diagrams_and_shows_fallbacks_with_reasons() {
 }
 
 #[test]
-fn an_image_file_previews_as_a_picture_and_source_says_it_is_binary() {
+fn an_image_file_previews_as_a_picture_and_has_no_source() {
     let mut app = app();
     open(&mut app, "/s/atlas/images/checker.png", "p1");
     let [(request, ..)] = reads(&settle(&mut app))[..] else { panic!("one read") };
     answer(&mut app, request, Ok(Fetched::Bytes(version("png", "i1"), CHECKER.to_vec())));
     settle(&mut app);
     assert!(draw(&mut app).contains('▀'));
+    let tab = tab_of(&app, "/s/atlas/images/checker.png").unwrap();
+    assert_eq!(app.switch_unavailable(tab, Presentation::Source).as_deref(), Some("binary file"));
     app.invoke(Cmd::ShowSource, target(&app, "/s/atlas/images/checker.png"));
     settle(&mut app);
-    assert!(draw(&mut app).contains("A binary file of"));
+    assert_eq!(app.presentation_of(&file("/s/atlas/images/checker.png")), Presentation::Preview);
+    assert!(draw(&mut app).contains('▀'), "still the picture");
+}
+
+/// Bytes with a NUL early on: binary.
+fn binary_bytes(app: &mut App, request: u64) {
+    let blob = b"\x7fELF\x02\x01\x01\x00\x00\x00 some program".to_vec();
+    answer(app, request, Ok(Fetched::Bytes(version("blob", "b1"), blob)));
+}
+
+/// The rect of a part of the fallback line, as last drawn.
+fn fallback_part(app: &App, part: crate::tui::fallback::Part) -> Option<ratatui::layout::Rect> {
+    app.hits()
+        .iter()
+        .find(|(_, hit)| matches!(hit, Hit::Fallback { part: of, .. } if *of == part))
+        .map(|(rect, _)| *rect)
+}
+
+#[test]
+fn a_binary_file_has_no_source_and_an_unknown_type_shows_the_fallback() {
+    use crate::tui::fallback::Part;
+    use crossterm::event::{MouseButton, MouseEventKind};
+    let path = "/s/atlas/bin/tool";
+    let mut app = coloured();
+    open(&mut app, path, "p1");
+    // Before the bytes arrive, an unknown type opens as Source.
+    assert_eq!(app.presentation_of(&file(path)), Presentation::Source);
+    let [(request, ..)] = reads(&settle(&mut app))[..] else { panic!("one read") };
+    binary_bytes(&mut app, request);
+    settle(&mut app);
+    // The file shows in Preview; Source is unavailable with its reason.
+    assert_eq!(app.presentation_of(&file(path)), Presentation::Preview);
+    let tab = tab_of(&app, path).unwrap();
+    assert_eq!(app.switch_unavailable(tab, Presentation::Source).as_deref(), Some("binary file"));
+    assert_eq!(app.switch_unavailable(tab, Presentation::Preview), None);
+    let buf = buffer(&mut app);
+    let source = segment(&app, Presentation::Source);
+    assert_eq!(Some(buf[(source.x + 3, source.y)].fg), app.styles().of(style::Role::TextDisabled).fg, "Source is dim");
+    mouse(&mut app, MouseEventKind::Moved, (source.x + 2, source.y));
+    assert!(draw(&mut app).contains("Source: binary file"), "the reason on hover");
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), (source.x + 2, source.y));
+    assert_eq!(app.presentation_of(&file(path)), Presentation::Preview, "a click does not switch");
+    // By keyboard too: Show Source is refused, with the same reason, and
+    // Open in default app is the palette's command.
+    assert_eq!(app.check(Cmd::ShowSource, &target(&app, path)), Err("binary file".into()));
+    assert_eq!(app.check(Cmd::OpenDefaultApp, &target(&app, path)), Ok(()));
+
+    // The fallback: icon, reason, Open in default app, and no Source.
+    let shown = draw(&mut app);
+    let line = shown.lines().find(|line| line.contains("A binary file of a type Preview does not show")).unwrap();
+    assert!(line.contains("[ Open in default app ]") && !line.contains("[ Source ]"), "{line}");
+    assert!(fallback_part(&app, Part::Source).is_none());
+    let reason = fallback_part(&app, Part::Reason).unwrap();
+    let reason_text = &buffer(&mut app);
+    let first: String = (reason.x..reason.x + 2).map(|x| reason_text[(x, reason.y)].symbol().to_string()).collect();
+    assert_eq!(first.trim_end(), app.glyphs().get(crate::tui::glyphs::Glyph::File), "the file's icon first");
+    assert_eq!(
+        Some(reason_text[(reason.x + 2, reason.y)].fg),
+        app.styles().of(style::Role::TextMuted).fg,
+        "the reason in text.muted"
+    );
+    let open = fallback_part(&app, Part::Open).unwrap();
+    assert_eq!(Some(reason_text[(open.x, open.y)].fg), app.styles().of(style::Role::Button).fg, "a button");
+    // Hovering the button names it; a click opens the file on its host.
+    mouse(&mut app, MouseEventKind::Moved, (open.x + 2, open.y));
+    assert!(draw(&mut app).contains("Click: Open in default app"));
+    assert_eq!(Some(buffer(&mut app)[(open.x, open.y)].fg), app.styles().of(style::Role::ButtonHover).fg, "lit");
+    let effects = app.mouse(crossterm::event::MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: open.x + 2,
+        row: open.y,
+        modifiers: crossterm::event::KeyModifiers::NONE,
+    });
+    assert!(
+        effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Link(0, Command::Open(open)) if open.path.ends_with("tool"))),
+        "{effects:?}"
+    );
+    // The language chip says Binary; Diff says there is no text to compare.
+    assert!(shown.contains(" Binary "), "{shown}");
+    app.invoke(Cmd::ShowDiff, target(&app, path));
+    let effects = settle(&mut app);
+    let request = effects
+        .iter()
+        .find_map(|effect| match effect {
+            Effect::Link(0, Command::Files(FileCommand::Diff { request, .. })) => Some(*request),
+            _ => None,
+        })
+        .unwrap();
+    let outcome = Ok(DiffText { text: String::new(), binary: false, untracked: false });
+    app.apply(Message { workspace: 0, generation: 0, update: Update::Diff { request, outcome } });
+    settle(&mut app);
+    assert!(draw(&mut app).contains("binary: no text to compare"));
+}
+
+#[test]
+fn formats_with_previews_still_to_come_show_the_fallback_when_binary_and_source_when_text() {
+    let mut app = app();
+    for path in ["/s/atlas/docs/manual.pdf", "/s/atlas/media/clip.mp4", "/s/atlas/dist/site.tar.gz"] {
+        open(&mut app, path, "p1");
+        let [(request, ..)] = reads(&settle(&mut app))[..] else { panic!("one read of {path}") };
+        binary_bytes(&mut app, request);
+        settle(&mut app);
+        assert_eq!(app.presentation_of(&file(path)), Presentation::Preview, "{path}");
+        assert!(draw(&mut app).contains("A binary file of a type Preview does not show"), "{path}");
+    }
+    // A data file is text: Source, as before its preview.
+    opened(&mut app, "/s/atlas/config.json", "{\"a\": 1}\n");
+    assert_eq!(app.presentation_of(&file("/s/atlas/config.json")), Presentation::Source);
+    assert!(draw(&mut app).contains("{\"a\": 1}"));
+}
+
+#[test]
+fn the_fallback_is_cut_to_fit_and_names_its_reason_whole_on_hover() {
+    use crate::tui::fallback::Part;
+    use crossterm::event::MouseEventKind;
+    let path = "/s/atlas/data/huge.log";
+    let mut app = app();
+    open(&mut app, path, "p1");
+    let [(request, ..)] = reads(&settle(&mut app))[..] else { panic!("one read") };
+    let mut large = version("x", "big");
+    large.length = scryne_protocol::types::U64(40_000_000);
+    answer(&mut app, request, Ok(Fetched::TooLarge(large)));
+    settle(&mut app);
+    let whole = "Too large to show: 40,000,000 bytes, past the 16 MiB limit";
+    assert!(draw(&mut app).contains(whole));
+    assert!(fallback_part(&app, Part::Source).is_none(), "nothing was read to show as Source");
+    // Narrow, the reason is cut with … and the buttons give way.
+    let narrow = |app: &mut App, width: u16| {
+        let mut terminal = Terminal::new(TestBackend::new(width, 20)).unwrap();
+        terminal.draw(|frame| app.render(frame)).unwrap();
+        text(terminal.backend().buffer()).join("\n")
+    };
+    for width in [40_u16, 60, 80] {
+        let shown = narrow(&mut app, width);
+        let reason = fallback_part(&app, Part::Reason).unwrap_or_else(|| panic!("{width}: {shown}"));
+        let row = shown.lines().nth(usize::from(reason.y)).unwrap();
+        assert!(row.contains("Too large") && row.contains('…') && !row.contains(whole), "{width}: {row}");
+        assert_eq!(
+            app.hit_at(reason.x + 3, reason.y).and_then(|hit| hit.name(&app)).as_deref(),
+            Some(whole),
+            "{width}: the reason whole on hover"
+        );
+        mouse(&mut app, MouseEventKind::Moved, (reason.x + 3, reason.y));
+        let shown = narrow(&mut app, width);
+        let status = shown.lines().last().unwrap();
+        assert!(status.contains("Too large to show"), "{width}: in the status line: {status}");
+    }
 }
 
 #[test]
