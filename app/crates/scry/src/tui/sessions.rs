@@ -697,11 +697,16 @@ impl App {
 /// New agent here's last row: Edit workspace settings… on `workspace`, to
 /// add an agent profile to its daemon's settings file, `file` as
 /// `daemon.settingsFile` gave it; unknown, where it usually is on a host
-/// of `platform`.
+/// of `platform`. The file comes last, so a narrow row keeps its end.
 pub fn add_agent_choice(workspace: &str, file: Option<&str>, platform: Option<&str>) -> Choice<Pick> {
-    let file = file.map_or_else(|| platform.map_or("its settings.toml", settings_file).to_string(), str::to_string);
+    let file = file.map_or_else(
+        || platform.map_or_else(|| format!("{workspace}'s settings.toml"), |platform| settings_file(platform).into()),
+        str::to_string,
+    );
     let mut choice = Choice::new("Add an agent", Pick::Command(Cmd::WorkspaceSettings));
-    choice.detail = format!("Edit workspace settings…: a profile with agent = true in {file} on {workspace}'s host");
+    let before = "Edit workspace settings…: a profile with agent = true in ";
+    choice.detail = format!("{before}{file}");
+    choice.detail_path = Some(before.len());
     choice
 }
 

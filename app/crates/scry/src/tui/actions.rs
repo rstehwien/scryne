@@ -727,6 +727,7 @@ impl App {
                             let mut choice =
                                 Choice::new(text.clone(), Pick::Copy { text, what: "the relative path".into() });
                             choice.detail = format!("relative to {root}");
+                            choice.path = true;
                             choice
                         })
                         .collect();

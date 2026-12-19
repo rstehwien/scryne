@@ -1673,6 +1673,24 @@ fn settings_app(text: &str, revision: Option<&str>) -> App {
     app
 }
 
+/// 017 Phase 18: a settings document's state line ends in its file's path,
+/// which keeps its end where the line does not fit.
+#[test]
+fn a_settings_documents_state_keeps_its_files_end() {
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+    let mut app = settings_app(SETTINGS_TEXT, Some("sf1"));
+    let file = "/home/a/.config/scryned/profiles/agents/and/shells/settings.toml".to_string();
+    let read = crate::tui::model::DaemonSettings { file: Some(file), ..Default::default() };
+    update(&mut app, Update::Settings(Box::new(read)));
+    let mut terminal = Terminal::new(TestBackend::new(260, 30)).unwrap();
+    terminal.draw(|frame| app.render(frame)).unwrap();
+    let rows = crate::tui::app::text(terminal.backend().buffer());
+    let all = rows.join("\n");
+    let row = rows.iter().find(|row| row.contains("alpha's daemon settings")).unwrap_or_else(|| panic!("{all}"));
+    assert!(row.contains("alpha's daemon settings: …/") && row.contains("/settings.toml"), "{all}");
+}
+
 /// Spec Settings file 6, Phase 10: Edit workspace settings… opens the
 /// daemon's settings file as a Source document read through
 /// `daemon.settingsFile`; Save sends `daemon.saveSettings` with the

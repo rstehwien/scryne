@@ -16,7 +16,7 @@ use ratatui::layout::Rect;
 use scryne_protocol::types::Id;
 
 use super::browse::host_path;
-use super::chrome::{Pointer, fit_end_text};
+use super::chrome::{Pointer, fit_words};
 use super::glyphs::GlyphSet;
 use super::menus::mark_row;
 use super::model::{Workspace, field};
@@ -407,7 +407,8 @@ impl Browser {
                 Row::Root { path, .. } | Row::Folder(path) => (format!("▸ {path}"), Role::Text),
                 Row::Note(text) => (format!("  {text}"), Role::TextMuted),
             };
-            let text = fit_end_text(&format!(" {text}"), usize::from(rect.width), set);
+            // A path in it keeps its end.
+            let text = fit_words(&format!(" {text}"), usize::from(rect.width), set);
             buf.set_stringn(rect.x, rect.y, text, usize::from(rect.width), styles.of(role));
             mark_row(buf, rect, index == self.selected, pointer.on(rect), styles);
             hits.push((rect, index));
@@ -451,6 +452,25 @@ mod tests {
             repository_id: None,
             symlink_target: None,
             version: None,
+        }
+    }
+
+    /// 017 Phase 18: a row too long keeps its path's end.
+    #[test]
+    fn a_row_too_long_keeps_its_paths_end() {
+        let styles = crate::tui::style::Styles::terminal(true);
+        let path = "/s/atlas/documents/drafts/archive/2026/december";
+        let rows = [
+            Row::Up(format!("‹ Choose another folder than {path}")),
+            Row::Here(format!("Move here: {path}")),
+            Row::Root { id: id("r1"), path: path.into() },
+        ];
+        let area = Rect::new(0, 0, 40, 3);
+        let mut buf = Buffer::empty(area);
+        Browser::new().render(&rows, area, &mut buf, (&styles, GlyphSet::Unicode), Pointer::default());
+        for y in 0..3 {
+            let row: String = (0..area.width).map(|x| buf[(x, y)].symbol()).collect();
+            assert!(row.contains("…/") && row.trim_end().ends_with("/december"), "{row:?}");
         }
     }
 

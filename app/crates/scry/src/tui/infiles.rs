@@ -20,6 +20,7 @@ use std::collections::BTreeMap;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use regex::{Regex, RegexBuilder};
 use scryne_protocol::methods::TextHit;
@@ -670,11 +671,8 @@ impl App {
                 Row::File(file) => {
                     let matches = &results.files[file];
                     let count = matches.hits.len().to_string();
-                    let head = Line::from(vec![
-                        Span::styled(matches.shown.clone(), title),
-                        Span::styled(format!("  {}", matches.root), dim),
-                    ]);
-                    let mut line = chrome::fit_end(&head, room.saturating_sub(width(&count) + 2), set);
+                    let room = room.saturating_sub(width(&count) + 2);
+                    let mut line = file_head(&matches.shown, &matches.root, room, (title, dim), set);
                     let pad = room.saturating_sub(line.width() + width(&count) + 1).max(1);
                     line.spans.push(Span::raw(" ".repeat(pad)));
                     line.spans.push(Span::styled(count, dim));
@@ -801,6 +799,17 @@ fn hit_line(found: &Found, pattern: Option<&Regex>, room: usize, (styles, set): 
         Span::raw(shown(&text[range.end..])),
     ]);
     chrome::fit_end(&line, room, set)
+}
+
+/// A file's header row in `room` cells: its path below its root in
+/// `title`, then the root in `dim`. The root is cut first; then the path is
+/// cut at its start, keeping its end.
+fn file_head(shown: &str, root: &str, room: usize, (title, dim): (Style, Style), set: GlyphSet) -> Line<'static> {
+    if width(shown) > room {
+        return Line::from(Span::styled(chrome::fit_path(shown, room, set), title));
+    }
+    let head = Line::from(vec![Span::styled(shown.to_string(), title), Span::styled(format!("  {root}"), dim)]);
+    chrome::fit_end(&head, room, set)
 }
 
 /// `at`, or the start of the character it falls in.

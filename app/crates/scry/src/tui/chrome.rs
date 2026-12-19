@@ -7,8 +7,10 @@
 //! Menus, the palette and dialogs are [`raised`] with a strip title and a
 //! shadow over a dimmed screen, their choices drawn as [`button`]s. Rows
 //! that never scroll sideways are fitted: [`fit_end`] ends a row in `…`,
-//! and [`fit_path`] cuts a path at its start (`…/src/tui/view.rs`); the
-//! `ascii` set draws `...` for `…`.
+//! and [`fit_path`] cuts a path at its start (`…/src/tui/view.rs`);
+//! [`fit_parts`] and [`fit_words`] fit text holding paths, cutting each
+//! path at its start before the text at its end. The `ascii` set draws
+//! `...` for `…`.
 
 use std::collections::BTreeMap;
 
@@ -371,9 +373,103 @@ pub fn fit_end_text(text: &str, room: usize, set: GlyphSet) -> String {
     fit_end(&Line::from(text), room, set).spans.iter().map(|span| span.content.as_ref()).collect()
 }
 
+/// What separates a path's parts, and a breadcrumb's.
+const SEPARATORS: [char; 3] = ['/', '\\', '›'];
+
+/// The cells a path is never cut below by [`fit_parts`]: `…` and its last
+/// part from its separator (`…/view.rs`, `…/docs/`); the whole path when
+/// it has no separator.
+fn floor(path: &str, set: GlyphSet) -> usize {
+    let wide = width(path);
+    match path.trim_end_matches(SEPARATORS).rfind(SEPARATORS) {
+        Some(at) => (width(ellipsis(set)) + width(&path[at..])).min(wide),
+        None => wide,
+    }
+}
+
+/// Text whose parts marked `true` are paths, fitted to `room` cells: whole
+/// when it fits, else cut so that it ends in `…` ([`fit_end`]). A path that
+/// cut would reach is cut at its start instead ([`fit_path`]): to what
+/// leaves room for the text after it, but never below `…` and its last part
+/// (`…/view.rs`) while that fits. Each part keeps its style.
+pub fn fit_parts(parts: &[(Span<'_>, bool)], room: usize, set: GlyphSet) -> Line<'static> {
+    let shown = |text: &str| width(&spelled(text, set));
+    let mark = width(ellipsis(set));
+    let total: usize = parts.iter().map(|(span, _)| shown(&span.content)).sum();
+    let mut spans: Vec<Span<'static>> = Vec::new();
+    let mut used = 0;
+    // Once a part other than a path is cut, the rest goes.
+    let mut cut = total <= room;
+    for (at, (span, path)) in parts.iter().enumerate() {
+        let text = span.content.as_ref();
+        let wide = shown(text);
+        let left = room.saturating_sub(used);
+        if cut || used + wide + mark <= room || !path || left <= mark {
+            cut = cut || used + wide + mark > room;
+            spans.push(Span::styled(text.to_string(), span.style));
+            used += wide;
+            continue;
+        }
+        let rest: usize = parts[at + 1..].iter().map(|(span, _)| shown(&span.content)).sum();
+        let keep = if rest == 0 { left } else { left.saturating_sub(rest).max(floor(text, set)).min(left - mark) };
+        let fitted = fit_path(text, keep, set);
+        used += shown(&fitted);
+        spans.push(Span::styled(fitted, span.style));
+    }
+    fit_end(&Line::from(spans), room, set)
+}
+
+/// `text` in parts, its paths marked `true`: a path is a word holding a
+/// `/` or `\`; a single space between two such words joins them, as a
+/// folder's name may hold one.
+pub fn path_words(text: &str) -> Vec<(String, bool)> {
+    let mut parts: Vec<(String, bool)> = Vec::new();
+    for piece in text.split_inclusive(' ') {
+        let word = piece.trim_end_matches(' ');
+        for (bit, path) in [(word, word.contains(['/', '\\'])), (&piece[word.len()..], false)] {
+            if bit.is_empty() {
+                continue;
+            }
+            let n = parts.len();
+            if path && n >= 2 && parts[n - 1].0 == " " && parts[n - 2].1 {
+                parts.pop();
+                let (joined, _) = &mut parts[n - 2];
+                joined.push(' ');
+                joined.push_str(bit);
+                continue;
+            }
+            match parts.last_mut() {
+                Some((last, was)) if *was == path => last.push_str(bit),
+                _ => parts.push((bit.to_string(), path)),
+            }
+        }
+    }
+    parts
+}
+
+/// `text` fitted to `room` cells, its paths ([`path_words`]) cut at their
+/// start before the text is cut at its end ([`fit_parts`]).
+pub fn fit_words(text: &str, room: usize, set: GlyphSet) -> String {
+    let parts: Vec<(Span<'_>, bool)> =
+        path_words(text).into_iter().map(|(word, path)| (Span::raw(word), path)).collect();
+    fit_parts(&parts, room, set).spans.iter().map(|span| span.content.as_ref()).collect()
+}
+
+/// A row's text fitted to `room` cells: a path or a breadcrumb (it holds a
+/// `/`, `\` or `›`) keeps its end ([`fit_path`]); other text ends in `…`.
+/// In `ascii` its `…` and `›` are `...` and `>`.
+pub fn fit_row(text: &str, room: usize, set: GlyphSet) -> String {
+    if text.contains(SEPARATORS) {
+        fit_end_text(&fit_path(text, room, set), room, set)
+    } else {
+        fit_end_text(text, room, set)
+    }
+}
+
 /// A path fitted to `room` cells: whole when it fits, else cut at its
 /// start, keeping its end from a separator where one fits:
-/// `…/src/tui/view.rs` (`.../src/tui/view.rs` in `ascii`).
+/// `…/src/tui/view.rs` (`.../src/tui/view.rs` in `ascii`). A breadcrumb's
+/// `›` is a separator too: `…› README.md`.
 pub fn fit_path(path: &str, room: usize, set: GlyphSet) -> String {
     if width(path) <= room {
         return path.to_string();
@@ -386,7 +482,7 @@ pub fn fit_path(path: &str, room: usize, set: GlyphSet) -> String {
     // From a separator, the longest end that fits.
     let from_separator = path
         .char_indices()
-        .filter(|(_, c)| matches!(c, '/' | '\\'))
+        .filter(|(_, c)| SEPARATORS.contains(c))
         .map(|(at, _)| &path[at..])
         .find(|end| width(end) <= keep);
     let end = from_separator.map_or_else(
@@ -627,6 +723,55 @@ mod tests {
         assert_eq!(fit_path(path, 6, GlyphSet::Unicode), "…ew.rs", "a name too long keeps what fits of its end");
         assert_eq!(fit_path(r"C:\work\atlas\README.md", 12, GlyphSet::Unicode), r"…\README.md");
         assert_eq!(fit_path(path, 0, GlyphSet::Unicode), "");
+    }
+
+    #[test]
+    fn text_holding_a_path_cuts_the_path_at_its_start_before_cutting_its_own_end() {
+        let uni = GlyphSet::Unicode;
+        let notice = "Moved a.txt to /s/atlas/docs/drafts/a.txt; press Ctrl+Z to undo";
+        assert_eq!(fit_words(notice, 80, uni), notice, "text that fits is whole");
+        assert_eq!(
+            fit_words(notice, 51, uni),
+            "Moved a.txt to /s/atlas/docs/drafts/a.txt; press C…",
+            "the cut is past it"
+        );
+        assert_eq!(fit_words(notice, 38, uni), "Moved a.txt to …/a.txt; press Ctrl+Z …");
+        assert_eq!(
+            fit_words(notice, 30, uni),
+            "Moved a.txt to …/a.txt; press…",
+            "the path down to its last part, then the end of the text"
+        );
+        assert_eq!(
+            fit_words("Removed atlas; its folder stays: /s/atlas/docs/", 40, uni),
+            "Removed atlas; its folder stays: …/docs/"
+        );
+        assert_eq!(
+            fit_words(r"in C:\Users\Jo Smith\AppData\scryne\settings.toml", 36, uni),
+            r"in …\AppData\scryne\settings.toml"
+        );
+        // A breadcrumb is a path: its parts are cut from the start.
+        assert_eq!(fit_row("alpha › atlas › src/tui/view.rs", 16, uni), "…/tui/view.rs");
+        assert_eq!(fit_row("alpha › atlas › README.md", 16, uni), "…› README.md");
+        assert_eq!(fit_row("alpha › atlas › README.md", 16, GlyphSet::Ascii), "...> README.md");
+        assert_eq!(fit_row("Layout of the group", 10, uni), "Layout of…", "a name ends in …");
+        let words = path_words("Moved b.md to /s/My Docs/b.md: was  /s/b.md");
+        let words: Vec<(&str, bool)> = words.iter().map(|(word, path)| (word.as_str(), *path)).collect();
+        assert_eq!(
+            words,
+            [("Moved b.md to ", false), ("/s/My Docs/b.md:", true), (" was  ", false), ("/s/b.md", true)]
+        );
+        let parts = [(Span::raw("Target: "), false), (Span::raw("alpha › atlas › src/tui/view.rs"), true)];
+        assert_eq!(crate::tui::summary::plain(&fit_parts(&parts, 24, uni)), "Target: …/tui/view.rs");
+        assert_eq!(
+            crate::tui::summary::plain(&fit_parts(&parts, 14, uni)),
+            "Target: …ew.rs",
+            "a last path keeps its end"
+        );
+        let name = "app/docs/notes.md  relative to /s/atlas";
+        assert_eq!(fit_words(name, 36, uni), "app/docs/notes.md  relative to …tlas", "the path the cut reaches");
+        assert_eq!(fit_words(name, 30, uni), "app/docs/notes.md  relative t…", "a cut past the path");
+        assert_eq!(fit_words(name, 16, uni), "…/notes.md  rel…", "down to its last part");
+        assert_eq!(fit_words(name, 8, uni), "…tes.md…", "then less, its end kept");
     }
 
     #[test]

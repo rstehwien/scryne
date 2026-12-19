@@ -1,7 +1,7 @@
 # Plan 017-visual-design
 
 Spec: [017-visual-design-spec.md](017-visual-design-spec.md).
-Status: Phases 01–14 and 16 complete (2026-12-10); Phase 15 deferred by the developer until the daily driver is ready. `017-visual-design-questions-03.md` folded (2026-12-19), every recommendation accepted; Phase 17 (2026-12-19) checked those decisions against code and tests and closed the gaps.
+Status: Phases 01–14 and 16 complete (2026-12-10); Phase 15 deferred by the developer until the daily driver is ready. `017-visual-design-questions-03.md` folded (2026-12-19), every recommendation accepted; Phase 17 (2026-12-19) checked those decisions against code and tests and closed the gaps; Phase 18 (2026-12-19) keeps a path's end wherever a row or the status line cuts one.
 
 ## Run rules
 
@@ -1744,4 +1744,91 @@ Goal: the presentation row drops its pieces in the spec's order, and tests pin `
   (`x86_64-pc-windows-gnu`) pass; `cargo audit` pass (8 allowed
   warnings); `cargo deny check licenses` pass.
 - **Deviations.** None.
+- **Developer observations added to Phase 15:** none.
+
+## Phase 18 - Paths keep their end
+
+Runs before Phase 15, which stays deferred. Scrollbars 7: a path that does
+not fit, in a row or in the status line, is cut at its start and keeps its
+end. An audit found rows and status texts that still cut a path at its end.
+
+Goal: every row or status text that holds a path keeps the path's end when it does not fit.
+
+### Tasks
+- [x] `chrome`: one helper fits text holding paths: a path the end cut
+      would reach is cut at its start instead, down to `…` and its last part
+      while that fits; a notice's paths are its words that hold a separator.
+- [x] Status line: a notice's paths (daemon reasons included), a picker's
+      or context menu's target breadcrumb, and an open list's row name.
+- [x] `Target:` rows of the palette and the Ctrl+K menu, the context
+      menu's breadcrumb title, and a picker's breadcrumb scope.
+- [x] The folder browser's rows.
+- [x] Find in files: a file's header drops its root before its path is cut.
+- [x] Copy relative path's choices are paths.
+- [x] A settings document's state line keeps its file's end.
+- [x] New agent here's Add an agent row ends in its settings file, which
+      keeps its end.
+
+### Acceptance criteria
+- For each task a test draws a long path at a narrow width and finds its
+  end; each fails before its fix.
+
+### Out of scope
+- Rows that show only a name (a file, folder, tab or dialog title): they
+  end in `…`.
+
+### Risks / blockers
+- A notice carries no mark for its path, so its paths are found by their
+  separators: a word holding `/` or `\`, two such words joined by one
+  space. A word such as `P/Z/F` counts too, but is cut only where the end
+  cut reaches it.
+
+### Notes
+- `chrome::fit_path` already keeps a path's end; Phase 10 used it for
+  picker labels and the status line's row name.
+
+### Evidence
+
+- **Modules changed.** `chrome.rs`: `fit_parts` (text in parts, paths
+  marked), `path_words`, `fit_words`, `fit_row` (a path or breadcrumb keeps
+  its end, other text ends in `…`); `fit_path` treats `›` as a separator.
+  `screen.rs`: `status_text` returns parts, a notice's paths through
+  `path_words`; `destination` returns a picker's or context menu's
+  breadcrumb apart; `draw_status` fits the parts, then the row name with
+  `fit_words` (hints branch too), then the hints only where room is left.
+  `palette.rs` `Target:` row (`fit_parts`) and scope (`fit_row`);
+  `menus.rs` `Target:` row and the context menu's title; `location.rs`
+  rows (`fit_words`); `infiles.rs` `file_head` (root cut first, then
+  `fit_path`); `actions.rs` Copy relative path `choice.path = true`;
+  `docview.rs` state line (`fit_words`); `sessions.rs` `add_agent_choice`.
+  Docs: `docs/tui-design.md` Scrollbar and Status line rows,
+  `docs/tui-walkthrough.md` 13.1 step 3 (Add an agent).
+- **Tests added:** `chrome::tests::text_holding_a_path_cuts_the_path_at_its_start_before_cutting_its_own_end`,
+  `app::tests::a_notice_holding_a_path_keeps_the_paths_end_in_the_status_line`,
+  `app::tests::a_pickers_rows_target_and_status_line_keep_their_paths_end`,
+  `palette::tests::a_pickers_target_and_scope_keep_their_paths_end`,
+  `menus::tests::a_menus_target_and_a_context_menus_title_keep_their_paths_end`,
+  `location::tests::a_row_too_long_keeps_its_paths_end`,
+  `infiles::tests::a_file_header_drops_its_root_then_keeps_its_paths_end`,
+  `editing::tests::a_settings_documents_state_keeps_its_files_end`,
+  `sessions::tests::add_an_agents_row_keeps_the_settings_files_end`. All
+  but the `chrome` and `sessions` tests failed before their fix (the
+  `chrome` one did not compile; the `sessions` fix went in with its test).
+  Changed: `sessions::tests::new_agent_lists_every_agent_profile_and_last_edit_workspace_settings`
+  (new detail), `tests/protocol.rs` `edit_betas_settings` (the cut state
+  now ends in `…`: `beta's daemo`).
+- **Test count:** 1308 before, 1317 after, 0 failed, 0 ignored. No
+  capture changed.
+- **Checks** (Linux): `cargo fmt --check` pass; clippy (pedantic, `-D
+  warnings`) pass; `cargo test --workspace` pass; wasm32 builds of
+  `scryne-protocol` and `scryne-client` pass; Windows clippy and build
+  (`x86_64-pc-windows-gnu`) pass; `cargo audit` pass (8 allowed
+  warnings); `cargo deny check licenses` pass.
+- **Deviations.** Add an agent's detail no longer says `on {workspace}'s
+  host`: at the picker's widest (90 columns) the text before the file left
+  it no room. It reads `Edit workspace settings…: a profile with agent =
+  true in {file}`; an unknown file with no platform is `{workspace}'s
+  settings.toml`. A path cut below its last part, with text after it,
+  ends in `…` (`….toml…`). The status line's key hints show only where room
+  is left after the row name.
 - **Developer observations added to Phase 15:** none.

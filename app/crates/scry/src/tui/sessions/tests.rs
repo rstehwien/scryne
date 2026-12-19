@@ -352,7 +352,7 @@ fn new_agent_lists_every_agent_profile_and_last_edit_workspace_settings() {
     assert_eq!(picker.choices[1].disabled, None, "it runs Edit workspace settings…");
     assert_eq!(
         picker.choices[1].detail,
-        "Edit workspace settings…: a profile with agent = true in ~/.config/scryned/settings.toml on alpha's host"
+        "Edit workspace settings…: a profile with agent = true in ~/.config/scryned/settings.toml"
     );
     app.key(plain(KeyCode::Down));
     assert!(no_change(&app.key(plain(KeyCode::Enter))), "it opens a tab; the read follows the draw");
@@ -365,9 +365,9 @@ fn new_agent_lists_every_agent_profile_and_last_edit_workspace_settings() {
 
     assert_eq!(settings_file("windows"), r"%APPDATA%\scryned\settings.toml");
     let unknown = add_agent_choice("beta", None, None).detail;
-    assert!(unknown.ends_with("in its settings.toml on beta's host"), "{unknown}");
+    assert!(unknown.ends_with("in beta's settings.toml"), "{unknown}");
     let read = add_agent_choice("beta", Some("/home/b/.config/scryned/settings.toml"), Some("linux")).detail;
-    assert!(read.contains("in /home/b/.config/scryned/settings.toml on beta's host"), "{read}");
+    assert!(read.ends_with("in /home/b/.config/scryned/settings.toml"), "{read}");
 }
 
 /// Spec Context menus 3 and Settings file 7: with no launch profile of a
@@ -772,4 +772,22 @@ fn detect_profiles_is_in_the_palette_and_the_no_profile_dialog() {
     assert!(effects.contains(&Effect::Link(0, Command::DetectProfiles)), "{effects:?}");
     assert!(app.overlay().is_none(), "it closes; the status line tells");
     assert_eq!(app.notice(), Some("Detect profiles on alpha…"));
+}
+
+/// 017 Phase 18: Add an agent's detail ends in the settings file, whose end
+/// a narrow row keeps.
+#[test]
+fn add_an_agents_row_keeps_the_settings_files_end() {
+    use ratatui::buffer::Buffer;
+    use ratatui::layout::Rect;
+    let choice = add_agent_choice("alpha", Some("/home/a/.config/scryned/profiles/agents/settings.toml"), None);
+    let mut picker = crate::tui::palette::Picker::new("New agent here", "Agents", vec![choice]);
+    let area = Rect::new(0, 0, 100, 8);
+    let mut buf = Buffer::empty(area);
+    let styles = crate::tui::style::Styles::terminal(true);
+    picker.render(area, &mut buf, None, (&styles, GlyphSet::Unicode), crate::tui::chrome::Pointer::default());
+    let rows: Vec<String> =
+        (0..area.height).map(|y| (0..area.width).map(|x| buf[(x, y)].symbol()).collect::<String>()).collect();
+    let row = rows.iter().find(|row| row.contains("Add an agent")).expect("the row");
+    assert!(row.contains("agent = true in …/") && row.contains("/settings.toml"), "{row:?}");
 }

@@ -263,8 +263,9 @@ impl<T> Picker<T> {
         let dim = styles.of(Role::TextMuted);
         let mut y = inner.y;
         if let Some(target) = target {
-            let line = Line::from(vec![Span::styled("Target: ", dim), Span::raw(target.to_string())]);
-            buf.set_line(inner.x, y, &chrome::fit_end(&line, usize::from(inner.width), set), inner.width);
+            // The breadcrumb keeps its end, as a path does.
+            let parts = [(Span::styled("Target: ", dim), false), (Span::raw(target), true)];
+            buf.set_line(inner.x, y, &chrome::fit_parts(&parts, usize::from(inner.width), set), inner.width);
             y += 1;
         }
         // The filter is labeled, so it never looks like the selected row's ›.
@@ -276,7 +277,7 @@ impl<T> Picker<T> {
         // What the list covers, right of the filter, as far as it fits.
         let room = usize::from(inner.width).saturating_sub(prompt.width() + 2);
         if room > 1 {
-            let scope = chrome::fit_end_text(&self.scope, room, set);
+            let scope = chrome::fit_row(&self.scope, room, set);
             let x = inner.right() - u16::try_from(glyphs::width(&scope)).unwrap_or(inner.width);
             buf.set_string(x, y, scope, dim);
         }
@@ -537,6 +538,28 @@ mod tests {
         let all = rows.join("\n");
         let row = rows.iter().find(|row| row.contains("Claude Code")).expect(&all);
         assert!(row.contains("Claude Code  detected · …/") && row.ends_with("/bin/claude"), "{all}");
+    }
+
+    /// 017 Phase 18: the target and a breadcrumb scope keep their path's end.
+    #[test]
+    fn a_pickers_target_and_scope_keep_their_paths_end() {
+        let styles = Styles::terminal(true);
+        let mut picker = Picker::new(
+            "New agent here",
+            "alpha › atlas › docs/drafts/archive/2026/december",
+            vec![Choice::new("Claude", 0)],
+        );
+        let area = Rect::new(0, 0, 44, 12);
+        let mut buf = Buffer::empty(area);
+        let crumb = "alpha › atlas › docs/drafts/archive/2026/december/meeting-notes.md";
+        picker.render(area, &mut buf, Some(crumb), (&styles, GlyphSet::Unicode), Pointer::default());
+        let rows: Vec<String> =
+            (0..area.height).map(|y| (0..area.width).map(|x| buf[(x, y)].symbol()).collect::<String>()).collect();
+        let all = rows.join("\n");
+        let target = rows.iter().find(|row| row.contains("Target: ")).expect(&all);
+        assert!(target.contains("Target: …/") && target.trim_end().ends_with("/meeting-notes.md"), "{all}");
+        let scope = rows.iter().find(|row| row.contains("Search: ")).expect(&all);
+        assert!(scope.contains("…/") && scope.trim_end().ends_with("/december"), "{all}");
     }
 
     #[test]

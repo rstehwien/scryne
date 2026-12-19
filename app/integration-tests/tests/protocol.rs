@@ -140,7 +140,8 @@ fn edit_betas_settings(sandbox: &Sandbox) -> Tty {
     tty.right_click(before.locate("▣ beta"));
     tty.click(tty.menu_entry(&before, "Edit workspace settings…"));
     let shot = tty.wait_for("[profiles.shell]");
-    assert!(shot.contains("Following file · beta's daemon"), "beta's settings file:\n{}", shot.text());
+    // Cut where it does not fit, it ends in `…` (017 Phase 18).
+    assert!(shot.contains("Following file · beta's daemo"), "beta's settings file:\n{}", shot.text());
     tty
 }
 

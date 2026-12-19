@@ -379,7 +379,9 @@ pub fn render(
     let top = window(selected.unwrap_or(0), view).min(count.saturating_sub(view));
     let mut hits = Vec::new();
     if inner.height > 0 {
-        buf.set_line(inner.x, inner.y, &chrome::fit_end(&header, usize::from(inner.width), set), inner.width);
+        // The target's breadcrumb keeps its end, as a path does.
+        let parts = [(Span::styled("Target: ", dim), false), (Span::raw(target), true)];
+        buf.set_line(inner.x, inner.y, &chrome::fit_parts(&parts, usize::from(inner.width), set), inner.width);
     }
     for (n, (text, row)) in texts.iter().zip(&rows).enumerate().skip(top).take(view) {
         let Ok(offset) = u16::try_from(n - top + 1) else { break };
@@ -586,7 +588,9 @@ impl ContextMenu {
         let x = self.at.0.min(area.right().saturating_sub(width + 1));
         let y = self.at.1.min(area.bottom().saturating_sub(height + 1));
         let rect = Rect { x, y, width, height };
-        let inner = chrome::raised(buf, rect, area, (breadcrumb, ""), styles, set);
+        // A breadcrumb title keeps its end, as a path does.
+        let title = chrome::fit_row(breadcrumb, usize::from(width.saturating_sub(2)), set);
+        let inner = chrome::raised(buf, rect, area, (&title, ""), styles, set);
         // The selection kept in view, with as little scrolling as it takes.
         let view = usize::from(inner.height).min(texts.len());
         if self.selected < self.top {
@@ -811,6 +815,28 @@ mod tests {
             context.render(narrow, &mut buf, "Layout…", &|_| Ok(()), (&styles, GlyphSet::Ascii), Pointer::default());
         let all = drawn(&buf, rect).join("\n");
         assert!(!all.contains('…') && all.contains("..."), "cut rows end in ...: {all}");
+    }
+
+    /// 017 Phase 18: the Ctrl+K menu's target and a context menu's
+    /// breadcrumb title keep their path's end.
+    #[test]
+    fn a_menus_target_and_a_context_menus_title_keep_their_paths_end() {
+        let styles = Styles::terminal(true);
+        let crumb = "alpha › atlas › docs/drafts/archive/2026/december/meeting-notes.md";
+        let area = Rect::new(0, 0, 30, 30);
+        let mut buf = Buffer::empty(area);
+        let menu = Menu::Root { selected: 0 };
+        let (rect, _, _) =
+            render(&menu, area, &mut buf, crumb, &|_| Ok(()), (&styles, GlyphSet::Unicode), Pointer::default());
+        let rows = drawn(&buf, rect);
+        assert!(rows.iter().any(|row| row.contains("Target: …/") && row.contains("/meeting-notes.md")), "{rows:#?}");
+        let target = Target { item: crate::tui::commands::Item::None, tab: None, group: None };
+        let mut context = ContextMenu::new(target, None, Some(Kind::Tab), vec![vec![Cmd::CloseView]], (0, 0));
+        let mut buf = Buffer::empty(area);
+        let (rect, _, _) =
+            context.render(area, &mut buf, crumb, &|_| Ok(()), (&styles, GlyphSet::Unicode), Pointer::default());
+        let rows = drawn(&buf, rect);
+        assert!(rows[0].contains(" …/") && rows[0].trim_end().ends_with("/meeting-notes.md"), "{rows:#?}");
     }
 
     /// Spec 019 Values: a context menu's groups are divided by separator

@@ -1480,8 +1480,8 @@ fit.
   entries (Scenario 13.2) and `+ Add folder…` last.
 - Step 3: the picker lists `Fixture agent` and, last, `Add an agent`, whose
   detail reads `Edit workspace settings…: a profile with agent = true in`
-  alpha's settings file (cut where it does not fit); Enter on it would open
-  that file (Scenario 16.2). Enter starts the fixture agent: its row,
+  alpha's settings file, whose path keeps its end where it does not fit;
+  Enter on it would open that file (Scenario 16.2). Enter starts the fixture agent: its row,
   `◆ Fixture agent  atlas  ↻`, stands where the `AGENTS` label would, one
   step under the project, with no label above it: it is the group's only
   row. The two offers are gone. Soon the row ends in `? input`, and `atlas`

@@ -624,22 +624,29 @@ impl App {
         lines
     }
 
-    /// Where typed keys go now.
-    fn destination(&self) -> String {
+    /// Where typed keys go now, and the breadcrumb of what an open picker
+    /// or context menu acts on: a path, which keeps its end.
+    fn destination(&self) -> (String, Option<String>) {
         if self.menu().is_some() {
-            return "Ctrl+K menu".into();
+            return ("Ctrl+K menu".into(), None);
         }
         if let Some(overlay) = self.overlay() {
             return match overlay {
-                Overlay::Picker(picker, target) => format!("{} · target {}", picker.title, self.breadcrumb(target)),
-                Overlay::Context(menu) => format!(
-                    "{} · target {}",
-                    menu.title.as_deref().unwrap_or("Context actions"),
-                    self.breadcrumb(&menu.target)
+                Overlay::Picker(picker, target) => {
+                    (format!("{} · target ", picker.title), Some(self.breadcrumb(target)))
+                }
+                Overlay::Context(menu) => (
+                    format!("{} · target ", menu.title.as_deref().unwrap_or("Context actions")),
+                    Some(self.breadcrumb(&menu.target)),
                 ),
-                other => other.name().into(),
+                other => (other.name().into(), None),
             };
         }
+        (self.focused_destination(), None)
+    }
+
+    /// Where typed keys go with no list or dialog open.
+    fn focused_destination(&self) -> String {
         match self.focused_resource() {
             Some(Resource::Projects) => "Projects navigator".into(),
             Some(Resource::Attention) => "Attention".into(),
@@ -734,7 +741,7 @@ impl App {
     /// name in its place, or an open menu's or picker's selected row's.
     /// The path or name comes apart from the rest, to be fitted to the
     /// room left. Read once the status line's own hits are recorded.
-    fn status_text(&self) -> (Line<'static>, Option<String>, Option<String>) {
+    fn status_text(&self) -> (Vec<(Span<'static>, bool)>, Option<String>, Option<String>) {
         let styles = self.styles();
         let (plain, muted) = (styles.of(Role::Text), styles.of(Role::TextMuted));
         if let Some(drop) = self.dropping() {
@@ -751,24 +758,31 @@ impl App {
                     format!("Drop: split {} {}", self.live().label(group), if *right { "right" } else { "down" })
                 }
             };
-            return (Line::styled(format!(" {text}"), plain), None, None);
+            return (vec![(Span::styled(format!(" {text}"), plain), false)], None, None);
         }
         match self.dragging() {
             Some(Drag::Tab { moved: true, .. }) => {
                 return (
-                    Line::styled(
-                        " Drag onto a group to move the tab there, onto its tabs to place it among them; its right or bottom edge splits it",
-                        plain,
-                    ),
+                    vec![(
+                        Span::styled(
+                            " Drag onto a group to move the tab there, onto its tabs to place it among them; its right or bottom edge splits it",
+                            plain,
+                        ),
+                        false,
+                    )],
                     None,
                     None,
                 );
             }
             Some(Drag::Divider(_)) => {
-                return (Line::styled(" Resizing: release to keep the new sizes", plain), None, None);
+                return (vec![(Span::styled(" Resizing: release to keep the new sizes", plain), false)], None, None);
             }
             Some(Drag::Thumb { .. }) => {
-                return (Line::styled(" Scrolling: drag along the bar, release to stop", plain), None, None);
+                return (
+                    vec![(Span::styled(" Scrolling: drag along the bar, release to stop", plain), false)],
+                    None,
+                    None,
+                );
             }
             _ => {}
         }
@@ -788,24 +802,31 @@ impl App {
         if let Some(menus::Menu::Pending { .. }) = self.menu() {
             lead.push("Ctrl+K …".into());
         }
-        let mut spans = vec![Span::raw(" ")];
+        // A notice's paths, as a daemon's reasons hold them, keep their end.
+        let mut parts = vec![(Span::raw(" "), false)];
         if !lead.is_empty() {
-            spans.push(Span::styled(format!("{} · ", lead.join(" · ")), plain));
+            let lead = format!("{} · ", lead.join(" · "));
+            parts.extend(chrome::path_words(&lead).into_iter().map(|(word, path)| (Span::styled(word, plain), path)));
         }
         // `ascii` draws no East Asian ambiguous-width arrow.
-        spans.push(Span::styled(if self.glyphs().is_ascii() { "Input -> " } else { "Input → " }, muted));
-        spans.push(Span::styled(self.destination(), plain));
+        parts.push((Span::styled(if self.glyphs().is_ascii() { "Input -> " } else { "Input → " }, muted), false));
+        let (destination, crumb) = self.destination();
+        parts.push((Span::styled(destination, plain), false));
+        parts.extend(crumb.map(|crumb| (Span::styled(crumb, plain), true)));
         if let Some(Overlay::Resize { .. }) = self.overlay() {
-            spans.push(Span::styled(
-                format!(
-                    " · Resize {}: ←→ its side · ↑↓ its top or bottom · Enter keep · Esc undo",
-                    self.live().label(self.focus())
+            parts.push((
+                Span::styled(
+                    format!(
+                        " · Resize {}: ←→ its side · ↑↓ its top or bottom · Enter keep · Esc undo",
+                        self.live().label(self.focus())
+                    ),
+                    plain,
                 ),
-                plain,
+                false,
             ));
         }
         let name = row_name.or_else(|| self.overlay_selection().and_then(|hit| hit.name(self)));
-        (Line::from(spans), name.or_else(|| self.selection_path()), self.list_hints())
+        (parts, name.or_else(|| self.selection_path()), self.list_hints())
     }
 
     /// The notice the status line shows. While a list is shown, a notice
@@ -916,28 +937,22 @@ impl App {
             // A cell clear of the indicators; the keycaps keep their own.
             end -= 1;
         }
-        let (mut left, name, hints) = self.status_text();
+        let (parts, name, hints) = self.status_text();
         let width = end - status.x;
         let set = self.glyphs().set();
-        if let Some(hints) = hints {
-            // An open list's row says what it does or why it cannot run,
-            // then come the list's key hints, cut first.
-            if let Some(name) = name {
-                left.spans.push(Span::styled(format!("   {name}"), styles.of(Role::TextDisabled)));
-            }
+        // Its paths cut at their start before its own end is cut.
+        let mut left = chrome::fit_parts(&parts, usize::from(width), set);
+        // The path or row name takes what room is left, three cells on; a
+        // path in it keeps its end.
+        let room = usize::from(width).saturating_sub(left.width() + 3);
+        if let Some(name) = name.filter(|_| room > 1) {
+            let fitted = chrome::fit_words(&name, room, set);
+            left.spans.push(Span::styled(format!("   {fitted}"), styles.of(Role::TextDisabled)));
+        }
+        // An open list's key hints come last, cut first.
+        let room = usize::from(width).saturating_sub(left.width() + 3);
+        if let Some(hints) = hints.filter(|_| room > 1) {
             left.spans.push(Span::styled(format!("   {hints}"), styles.of(Role::TextMuted)));
-        } else {
-            // The path or row name takes what room is left, three cells on;
-            // a path cut keeps its end.
-            let room = usize::from(width).saturating_sub(left.width() + 3);
-            if let Some(name) = name.filter(|_| room > 1) {
-                let fitted = if name.contains(['/', '\\']) {
-                    chrome::fit_path(&name, room, set)
-                } else {
-                    chrome::fit_end_text(&name, room, set)
-                };
-                left.spans.push(Span::styled(format!("   {fitted}"), styles.of(Role::TextDisabled)));
-            }
         }
         // Text too long for its room ends in `…`.
         buf.set_line(status.x, status.y, &chrome::fit_end(&left, usize::from(width), set), width);

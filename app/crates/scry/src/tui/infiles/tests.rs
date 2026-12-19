@@ -78,3 +78,18 @@ fn a_hit_row_highlights_its_match() {
     let line = hit_line(&found(1, 3, "a needle"), None, 40, (&styles, set));
     assert_eq!(line.spans[1].content, "a ");
 }
+
+/// 017 Phase 18: a file's header drops its root before its path is cut,
+/// and the path keeps its end.
+#[test]
+fn a_file_header_drops_its_root_then_keeps_its_paths_end() {
+    let (title, dim) = (Style::new(), Style::new());
+    let head = |room| {
+        let line = file_head("docs/drafts/archive/meeting-notes.md", "atlas", room, (title, dim), GlyphSet::Unicode);
+        line.spans.iter().map(|span| span.content.as_ref()).collect::<String>()
+    };
+    assert_eq!(head(60), "docs/drafts/archive/meeting-notes.md  atlas");
+    assert_eq!(head(40), "docs/drafts/archive/meeting-notes.md  a…", "the root is cut first");
+    assert_eq!(head(30), "…/archive/meeting-notes.md");
+    assert_eq!(head(20), "…/meeting-notes.md");
+}

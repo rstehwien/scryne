@@ -706,6 +706,58 @@ fn a_long_status_line_ends_in_an_ellipsis_a_cell_before_the_indicators() {
     assert!(status.starts_with(" Theme: dusk"), "a notice before the target: {status:?}");
 }
 
+/// 017 Phase 18 (spec Scrollbars 7): a notice's path keeps its end in the
+/// status line, a daemon's reason holding a path too.
+#[test]
+fn a_notice_holding_a_path_keeps_the_paths_end_in_the_status_line() {
+    let mut app = app();
+    let path = "/s/atlas/documents/drafts/archive/2026/december/meeting-notes.md";
+    app.notify(format!("Moved meeting-notes.md to {path}"));
+    let status = screen(&mut app, 80, 24).last().unwrap().clone();
+    assert!(status.contains("Moved meeting-notes.md to …/") && status.contains("/meeting-notes.md ·"), "{status:?}");
+    app.notify(format!("Not saved: cannot write {path}: permission denied"));
+    let status = screen(&mut app, 80, 24).last().unwrap().clone();
+    assert!(status.contains("Not saved: cannot write …/") && status.contains("/meeting-notes.md: perm"), "{status:?}");
+}
+
+/// 017 Phase 18: a file under two roots; Copy relative path offers a path
+/// relative to each.
+fn copy_relative_path_picker() -> App {
+    let mut app = app();
+    let roots = vec![
+        put(root("r2", "/s/atlas/documents/drafts/archive/2026", None)),
+        put(project("p1", "atlas", &["r1", "r2"])),
+    ];
+    app.apply(Message { workspace: 0, generation: 0, update: Update::Changes(roots) });
+    let file = Item::File {
+        workspace: "alpha".into(),
+        path: "/s/atlas/documents/drafts/archive/2026/december/meeting-notes.md".into(),
+    };
+    app.invoke(Cmd::CopyRelativePath, Target { item: file, ..Target::none() });
+    let Some(Overlay::Picker(picker, _)) = app.overlay() else { panic!("no picker") };
+    assert_eq!(picker.choices.len(), 2, "{:?}", picker.labels());
+    app
+}
+
+/// 017 Phase 18: a picker's paths keep their end: its rows' labels, its
+/// target, and the status line's target and selected row.
+#[test]
+fn a_pickers_rows_target_and_status_line_keep_their_paths_end() {
+    let mut app = copy_relative_path_picker();
+    let rows = screen(&mut app, 44, 24);
+    let all = rows.join("\n");
+    let row = rows.iter().find(|row| row.contains("› …/")).unwrap_or_else(|| panic!("a cut label: {all}"));
+    assert!(row.trim_end().trim_end_matches('│').trim_end().ends_with("/december/meeting-notes.md"), "{all}");
+    let target = rows.iter().find(|row| row.contains("Target: ")).unwrap_or_else(|| panic!("{all}"));
+    assert!(target.contains("Target: …") && target.trim_end().ends_with("/meeting-notes.md"), "{target:?}");
+    // The target's breadcrumb, then the selected row's name: its label's
+    // path keeps its end, and so does its detail's.
+    let status = screen(&mut app, 100, 24).last().unwrap().clone();
+    assert!(status.contains("target …") && status.contains("-notes.md "), "{status:?}");
+    let status = screen(&mut app, 180, 24).last().unwrap().clone();
+    assert!(status.contains("   …/") && status.contains("/meeting-notes.md  relative to /s/atlas"), "{status:?}");
+}
+
 #[test]
 fn hiding_an_area_is_kept_until_shown_again() {
     let mut app = app();

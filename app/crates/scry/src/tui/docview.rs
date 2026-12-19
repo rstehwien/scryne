@@ -1321,6 +1321,8 @@ impl App {
         let group = self.panels().tab(tab).map(|found| found.group.clone()).unwrap_or_default();
         let end = self.draw_facts(&facts, (Rect { height: 1, ..body }, used), (&group, tab), buf);
         if state < end {
+            // A path in it, as a settings file's, keeps its end.
+            let status = super::chrome::fit_words(&status, usize::from(end - state), self.glyphs().set());
             buf.set_stringn(state, body.y, status, usize::from(end - state), muted(self.styles()));
         }
         let point = self.point();
