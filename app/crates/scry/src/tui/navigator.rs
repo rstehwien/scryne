@@ -2392,6 +2392,36 @@ mod tests {
         assert!(super::super::attention::items(&workspaces).iter().all(|item| item.need != summary::Need::Error));
     }
 
+    /// Spec Attention 2: after a restart, a lost session's attention that
+    /// asked a question is `unknown` and read. Its row reads `○ lost`, its
+    /// project shows no badge, and Attention lists nothing for it.
+    #[test]
+    fn a_lost_sessions_unknown_attention_reads_lost_and_is_listed_nowhere() {
+        let now = Instant::now();
+        let mut alpha = Workspace::new("alpha", id("w1"), true);
+        let mut lost = attention("s1", "unknown", false, true);
+        lost.value.insert("source".into(), json!("exit"));
+        lost.value.insert("message".into(), serde_json::Value::Null);
+        alpha.apply(
+            Update::Snapshot(vec![
+                project("p1", "atlas", &[]),
+                profile("fa", "fixture agent", true),
+                launched(session("s1", Some("p1"), "lost", "asker"), "fa"),
+                lost,
+            ]),
+            now,
+        );
+        alpha.apply(Update::Link(Link::Connected), now);
+        let workspaces = vec![alpha];
+        let mut nav = Navigator::default();
+        nav.activate("alpha", &id("p1"));
+        let glyphs = glyphs();
+        let shown = texts(&nav.entries(&workspaces, look(&glyphs), 40));
+        assert_eq!(shown[1], "▾ ◇ atlas", "no attention badge: {shown:#?}");
+        assert!(shown.iter().any(|line| line.contains("asker") && line.ends_with("○ lost")), "{shown:#?}");
+        assert!(super::super::attention::items(&workspaces).is_empty(), "Attention lists nothing for it");
+    }
+
     #[test]
     fn a_shell_running_an_agent_cli_stays_a_shell() {
         let now = Instant::now();

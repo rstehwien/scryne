@@ -751,13 +751,12 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("settings.toml");
         assert_eq!(leftover(&path), None, "nothing is left over");
-        std::fs::write(dir.join("settings.jsonc"), "{\"profiles\": {}}").unwrap();
+        let old = dir.join("settings.jsonc");
+        std::fs::write(&old, "{\"profiles\": {}}").unwrap();
         let error = leftover(&path).expect("the old file is named");
         assert_eq!((error.line, error.column), (1, 1));
-        assert!(
-            error.message.contains("settings.jsonc is no longer read; move its settings to settings.toml"),
-            "{error}"
-        );
+        let expected = format!("{} is no longer read; move its settings to settings.toml", old.display());
+        assert_eq!(error.message, expected, "the old file named by its full path");
         assert_eq!(Settings::load(&path).unwrap(), Settings::default(), "the defaults, the old file unread");
         std::fs::write(&path, "").unwrap();
         assert_eq!(leftover(&path), None, "settings.toml exists");

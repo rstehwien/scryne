@@ -774,8 +774,8 @@ async fn exit_attention_survives_reconnect_and_restart_and_goes_with_remove() {
 
 /// A session the last daemon ran is lost to the next one, and so is what
 /// it was doing: an agent that asked a question no longer needs input,
-/// working is no longer known, while a completion and an error, which
-/// happened, are kept as they were.
+/// working is no longer known, while a completion, an error and idle,
+/// which happened, are kept as they were. `since` is kept throughout.
 #[tokio::test]
 async fn a_lost_sessions_attention_no_longer_needs_input() {
     let dir = fresh_dir();
@@ -784,6 +784,8 @@ async fn a_lost_sessions_attention_no_longer_needs_input() {
     let asking = client.create(&daemon, json!({})).await;
     let working = client.create(&daemon, json!({})).await;
     let finished = client.create(&daemon, json!({})).await;
+    let failing = client.create(&daemon, json!({})).await;
+    let resting = client.create(&daemon, json!({})).await;
     let blocked = client
         .mutate(
             "session.report",
@@ -796,6 +798,11 @@ async fn a_lost_sessions_attention_no_longer_needs_input() {
     assert_eq!(client.report(&working, "working").await["value"]["status"], "working");
     let done = client.report(&finished, "done").await;
     assert_eq!(done["value"]["status"], "done");
+    let failed = client.report(&failing, "error").await;
+    assert_eq!(failed["value"]["status"], "error");
+    client.report(&resting, "working").await;
+    let idle = client.report(&resting, "idle").await;
+    assert_eq!(idle["value"]["status"], "idle");
     drop(client);
 
     stop_keeping_state(daemon);
@@ -809,8 +816,11 @@ async fn a_lost_sessions_attention_no_longer_needs_input() {
         "{lost}"
     );
     assert_ne!(lost["revision"], blocked["revision"], "a changed row has a new revision");
+    assert_eq!(value["since"], blocked["value"]["since"], "when the process was lost is not known");
     assert_eq!(client.attention(&working).await["value"]["status"], "unknown");
     assert_eq!(client.attention(&finished).await, done, "a completion is kept");
+    assert_eq!(client.attention(&failing).await, failed, "an error is kept");
+    assert_eq!(client.attention(&resting).await, idle, "idle is kept");
     let subscribed = client.result("state.subscribe", json!({"kinds": ["session"]})).await;
     let page = client.result("state.page", json!({"snapshotId": subscribed["snapshotId"]})).await;
     let state =

@@ -404,15 +404,18 @@ async fn saving_a_missing_file_creates_it() {
     assert_eq!(client.profile_ids().await, ["zsh"]);
 }
 
-/// A `settings.jsonc` left with no `settings.toml` is named as the
-/// settings error, never read; a `settings.toml` written later clears it.
+/// A `settings.jsonc` left with no `settings.toml` is named, by its full
+/// path, as the settings error, never read; a `settings.toml` written
+/// later clears it.
 #[tokio::test]
 async fn a_leftover_settings_jsonc_is_reported_until_settings_toml_exists() {
     let daemon = start_beside(None, Some("{\"profiles\": {\"old\": {\"name\": \"Old\", \"kind\": \"shell\"}}}")).await;
     let mut client = connect(&daemon).await;
     let view = client.result("daemon.settings", json!({})).await;
     let message = view["error"]["message"].as_str().unwrap_or_else(|| panic!("{view}"));
-    assert!(message.contains("settings.jsonc is no longer read; move its settings to settings.toml"), "{message}");
+    let old = daemon.paths.settings.with_file_name("settings.jsonc");
+    let expected = format!("{} is no longer read; move its settings to settings.toml", old.display());
+    assert_eq!(message, expected, "the old file named by its full path");
     assert_eq!((view["error"]["line"].clone(), view["error"]["column"].clone()), (json!(1), json!(1)));
     assert_eq!(client.profile_ids().await, Vec::<String>::new(), "the old file's profiles are not read");
 

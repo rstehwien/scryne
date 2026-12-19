@@ -1,7 +1,7 @@
 # Plan 021-protocol-next
 
 Spec: [021-protocol-next-spec.md](021-protocol-next-spec.md).
-Status: Phases 01–15 complete (2026-12-11); Phase 16 deferred by the developer until the daily driver is ready. `021-protocol-next-questions-04.md` folded (2026-12-19), every recommendation accepted.
+Status: Phases 01–15 complete (2026-12-11); Phase 16 deferred by the developer until the daily driver is ready. `021-protocol-next-questions-04.md` folded (2026-12-19), every recommendation accepted. Phase 17 (2026-12-19) checked its decisions against code and tests and added the missing checks.
 Open drafts: [021-protocol-next-questions-04.md](021-protocol-next-questions-04.md).
 
 Findings from earlier specs taken in: Phases 09, 11 and 12 (each marked "Finding").
@@ -2106,3 +2106,83 @@ Goal: the developer records the observations no test can make.
 
 ### Notes
 - Review captures: `SCRYNE_CAPTURES` per `captures/README.md`.
+
+## Phase 17 - Questions 04 decisions
+
+Runs after Phase 15; Phase 16 stays deferred.
+
+Goal: every decision of questions 04 is in the code and checked by a test.
+
+### Tasks
+- [x] Settings file 1 (question 4): the leftover-file tests check the
+      whole message, the `settings.jsonc` file's full path first.
+- [x] Attention 2 (question 6), daemon: the lost-session test checks that
+      a `needsInput` row keeps its `since`, and that `error` and `idle`
+      rows of lost sessions are kept as they were.
+- [x] Attention 2 (question 6), client: a lost session whose attention
+      row is `unknown` and read reads `○ lost` in the navigator, and the
+      Attention panel lists nothing for it.
+
+### Acceptance criteria
+- `scryned` `settings::tests` and `tests/settings.rs` compare the message
+  with the full path.
+- `scryned/tests/attention.rs`
+  `a_lost_sessions_attention_no_longer_needs_input` checks `since`, the
+  kept `error` and the kept `idle`.
+- A `scry` navigator unit test checks the lost row's text and an empty
+  `attention::items`.
+
+### Out of scope
+- Exact version 1–2 (question 1), Settings file 4 (question 2), Folder
+  completion 1–2 (question 3) and Attention 1 (question 5): code and tests
+  already match.
+
+### Risks / blockers
+- None.
+
+### Notes
+- The daemon authenticates before it reads `version`
+  (`server/dispatch.rs:63`), as `docs/scryned-protocol.md:338` and Phase
+  01 require; Exact version 1's "before any other field" is read as before
+  the strict decoding of the rest.
+
+### Evidence
+- **Audit.** Question 1 (Exact version 1–2): `scryned`
+  `server/dispatch.rs:82` and `client_version` (line 115); `scryne-client`
+  `connection.rs` `descriptor_version`, `refused_version` (lines 338, 348);
+  tests `scryned/tests/connection.rs`
+  `a_version_mismatch_names_both_versions_after_authentication`,
+  `connection::tests::{a_mismatch_names_both_versions_and_needs_intervention,
+  a_descriptor_declares_its_version_and_one_listing_versions_is_0_2}`.
+  Question 2 (Settings file 4): `workspace.rs:477` `waiting`; test
+  `tests/settings.rs` `listeners_origins_and_limits_wait_for_the_next_start`.
+  Question 3 (Folder completion 1–2): `files/folders.rs`, `dispatch.rs:193`;
+  tests `tests/files.rs` `host_list_folders_*` (four) and `scryne-protocol`
+  `host_list_folders_takes_a_native_path_and_pages_names`. Question 4
+  (Settings file 1): `settings.rs:501` `leftover`, `daemon.rs:221`; gap:
+  the tests checked the message's tail only. Question 5 (Attention 1):
+  `tui/navigator.rs:1752` `badges`, `tui/summary.rs` `tally`; tests
+  `a_project_rows_input_count_holds_only_the_sessions_that_need_input`,
+  `tests/tui.rs` (`± 3 ◌`). Question 6 (Attention 2): `workspace.rs:330`
+  `lost`; gaps: `since`, `error` and `idle` unchecked, and no client test.
+  Nothing superseded by 022.
+- **Modules changed.** Tests only: `scryned` `settings.rs` (unit test),
+  `tests/settings.rs`, `tests/attention.rs`; `scry` `tui/navigator.rs`.
+- **Tests added.**
+  `tui::navigator::tests::a_lost_sessions_unknown_attention_reads_lost_and_is_listed_nowhere`;
+  `a_leftover_settings_jsonc_is_named_and_never_read`,
+  `a_leftover_settings_jsonc_is_reported_until_settings_toml_exists` and
+  `a_lost_sessions_attention_no_longer_needs_input` extended. Each failed
+  against a mutation (bare file name; `since` reset; `error` and `idle`
+  converted; no `lost` word) and passes on the code as it is.
+- **Test count.** 1303 before, 1304 after, all pass. The first full run
+  failed `tests/navigator.rs` `add_workspace_for_a_podman_container`
+  (`pasta failed with exit code 1: Listen failed for HOST TCP port
+  127.0.0.1/36615: Address already in use`), a port taken on the host; the
+  rerun passed. No expected text changed.
+- **Checks.** All nine pass: fmt, clippy, test, both wasm builds, Windows
+  clippy and build, `cargo audit` (8 allowed warnings), `cargo deny check
+  licenses`.
+- **Docs.** None stale; behaviour is unchanged.
+- **Deviations.** None.
+- **Developer observations.** None added.
