@@ -28,8 +28,8 @@ next-contract document holds nothing implemented.
 1. The endpoint descriptor and `connection.initialize` carry one protocol
    `version`. Client and daemon must match its major and minor exactly; the
    programs' own versions are not compared. The daemon reads `version` from
-   the initialize params, and a client reads it from the descriptor, before
-   any other field.
+   the initialize params once the token is accepted, and a client reads it
+   from the descriptor, before decoding any other field.
 2. A mismatch fails with `-32002 incompatible` carrying `clientVersion` and
    `serverVersion`. A client reads a descriptor with `versions`, or a
    `-32602` answer to initialize, as protocol 0.2. `scry` prints both and
