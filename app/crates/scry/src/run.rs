@@ -806,8 +806,6 @@ pub fn use_profile(context: &Context, name: &str) -> Result<()> {
     Ok(())
 }
 
-/// `scry version`: this program, then the daemon when one answers, and
-/// the Git program it runs. It never starts a daemon.
 /// `scry version`: this program's version and protocol, then the
 /// daemon's, its Git, and `note` lines. Through the local route, or with
 /// no profile yet, a note names `scry daemon retire --rev REV` when the
@@ -815,7 +813,7 @@ pub fn use_profile(context: &Context, name: &str) -> Result<()> {
 /// speaks its protocol, and names `retire` and `scry daemon stop` when the
 /// running daemon speaks another protocol, each as it runs, after the
 /// `scry daemon inspect` that shows the revision. A remote route compares
-/// nothing.
+/// nothing. It never starts a daemon.
 pub async fn version(context: &Context) -> Result<()> {
     println!("scry\t{}\tprotocol {VERSION}", env!("CARGO_PKG_VERSION"));
     let mut notes = Vec::new();
