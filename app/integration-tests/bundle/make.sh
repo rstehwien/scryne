@@ -19,7 +19,7 @@
 #                   app/node, scripts/scryned-container.sh,
 #                   scripts/tui-sandbox.{sh,ps1}, scripts/install.{sh,ps1},
 #                   README.md and docs/getting-started.md, whose command
-#                   lines tests/docs.rs parses, and the specs 017-020, whose
+#                   lines tests/docs.rs parses, and the specs 017-020 and 023, whose
 #                   Values tables tests/captures.rs reads
 #   run-suite.sh    (macOS, Linux) or run-suite.ps1 (Windows): the runner
 #
@@ -83,6 +83,7 @@ cp "$repo/scripts/scryned-container.sh" "$repo/scripts/tui-sandbox.sh" "$repo/sc
 cp "$repo/README.md" "$out/repo/"
 cp "$repo/docs/getting-started.md" "$out/repo/docs/"
 cp "$repo/specs/017-visual-design-spec.md" "$repo/specs/018-navigator-spec.md" \
-    "$repo/specs/019-arrangement-spec.md" "$repo/specs/020-editing-spec.md" "$out/repo/specs/"
+    "$repo/specs/019-arrangement-spec.md" "$repo/specs/020-editing-spec.md" \
+    "$repo/specs/023-previews-spec.md" "$out/repo/specs/"
 cp "$here/$runner" "$out/"
 echo "bundled $count test executables, scry and scryned from $bin, in $out"
