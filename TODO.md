@@ -331,6 +331,13 @@ neither scheduled nor approved.
 
 ### Agents, attention and recovery
 
+- [ ] Candidate: find agents that only an interactive shell has on its `PATH`.
+  Detection reads a login shell that is not interactive (`$SHELL -l -c`), and
+  Ubuntu's `.bashrc` returns early there, so Codex installed with `npm -g`
+  under nvm and OpenCode in `~/.opencode/bin` are not listed, though a session
+  runs them (found 2026-12-22, first daily setup). Either detection also reads
+  the interactive `PATH`, or the getting-started guide explains it, with a
+  settings profile as the way around it.
 - [ ] Watch rules beyond launch profiles. The daemon already raises attention
   when output matches a session's `WatchRule` (for example a tunnel asking
   for a password or showing a sign-in URL), but rules come only from a
