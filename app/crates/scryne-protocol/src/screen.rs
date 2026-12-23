@@ -246,6 +246,9 @@ impl Screen {
         if u32::try_from(self.scrollback.rows.len()).map_or(true, |n| n > self.scrollback.total) {
             return Err("scrollback holds more rows than its total".into());
         }
+        if self.scrollback.base.0.checked_add(u64::from(self.scrollback.total)).is_none() {
+            return Err("scrollback ends past the last row number".into());
+        }
         if self.title.len() > 4096 {
             return Err("title exceeds 4096 bytes".into());
         }

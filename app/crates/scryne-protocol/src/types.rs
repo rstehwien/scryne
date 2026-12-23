@@ -245,7 +245,15 @@ impl Time {
             && b[19] == b'.'
             && digits(20..23)
             && b[23] == b'Z';
-        shape.then(|| Self(text.to_string()))
+        let field = |range: std::ops::Range<usize>| text[range].parse::<u64>().ok();
+        let within = |range, limit| field(range).is_some_and(|value| value < limit);
+        let real = shape
+            && days_in_month(field(0..4)?, field(5..7)?)
+                .is_some_and(|days| (1..=days).contains(&field(8..10).unwrap_or(0)))
+            && within(11..13, 24)
+            && within(14..16, 60)
+            && within(17..19, 60);
+        real.then(|| Self(text.to_string()))
     }
 
     /// The time `millis` milliseconds after 1970-01-01T00:00:00Z.
@@ -267,6 +275,17 @@ impl Time {
         let days = days_from_civil(year, month, day);
         let seconds = days * 86_400 + field(11..13) * 3600 + field(14..16) * 60 + field(17..19);
         seconds * 1000 + field(20..23)
+    }
+}
+
+/// The days of a proleptic Gregorian month, or `None` for no month.
+fn days_in_month(year: u64, month: u64) -> Option<u64> {
+    let leap = year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
+    match month {
+        2 => Some(if leap { 29 } else { 28 }),
+        4 | 6 | 9 | 11 => Some(30),
+        1..=12 => Some(31),
+        _ => None,
     }
 }
 
@@ -655,6 +674,26 @@ mod tests {
         assert_eq!(Time::from_unix_millis(1_795_341_600_100).as_str(), "2026-11-22T10:00:00.100Z");
         for millis in [0, 951_782_400_000, 1_795_341_600_100, 4_102_444_799_999] {
             assert_eq!(Time::from_unix_millis(millis).unix_millis(), millis);
+        }
+    }
+
+    #[test]
+    fn a_time_names_a_real_day_and_time_of_day() {
+        for good in ["2024-02-29T23:59:59.999Z", "2000-02-29T00:00:00.000Z", "2026-12-31T00:00:00.000Z"] {
+            assert!(Time::parse(good).is_some(), "{good}");
+        }
+        for bad in [
+            "2026-03-00T00:00:00.000Z",
+            "2026-00-10T00:00:00.000Z",
+            "2026-13-10T00:00:00.000Z",
+            "2026-04-31T00:00:00.000Z",
+            "2026-02-29T00:00:00.000Z",
+            "2100-02-29T00:00:00.000Z",
+            "2026-03-10T24:00:00.000Z",
+            "2026-03-10T00:60:00.000Z",
+            "2026-03-10T00:00:60.000Z",
+        ] {
+            assert!(Time::parse(bad).is_none(), "{bad}");
         }
     }
 

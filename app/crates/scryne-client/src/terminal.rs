@@ -85,6 +85,9 @@ impl Replica {
         let size = self.screen.size;
         let cols = u64::from(size.cols);
         let mut total = u64::from(self.screen.scrollback.total);
+        // Dropping rows moves the base up to them, so only new rows move
+        // the end. `Screen::validate` checked the first.
+        let mut end = self.screen.scrollback.base.0 + total;
         for change in changes {
             match change {
                 Change::Row { index, row, .. } => {
@@ -100,13 +103,16 @@ impl Replica {
                     for row in append {
                         validate_row(row, cols)?;
                     }
-                    total += u64::try_from(append.len()).expect("usize fits u64");
+                    let added = u64::try_from(append.len()).expect("usize fits u64");
+                    total += added;
+                    u32::try_from(total).map_err(|_| "history total exceeds a Count")?;
+                    end = end.checked_add(added).ok_or("history ends past the last row number")?;
                 }
                 Change::State(state) => check_state(state, size.rows, size.cols)?,
                 Change::Bell => {}
             }
         }
-        u32::try_from(total).map(|_| ()).map_err(|_| "history total exceeds a Count".into())
+        Ok(())
     }
 
     fn change(&mut self, change: &Change) {
@@ -302,6 +308,27 @@ mod tests {
             .apply(&Update { sequence: U64(2), changes: vec![Change::Scrollback { drop: 2, append: vec![] }] })
             .unwrap();
         assert_eq!(replica.screen.scrollback.rows, [text("r2__")]);
+    }
+
+    #[test]
+    fn row_numbers_and_counts_past_their_types_are_refused() {
+        let mut past = screen();
+        past.scrollback = Scrollback { base: U64(u64::MAX), total: 1, rows: Vec::new() };
+        assert!(Replica::new(past, 0).is_err(), "the history's end is past a U64");
+        // Within a Count again by the last change, but not after the first.
+        let mut full = screen();
+        full.scrollback.total = u32::MAX;
+        let mut replica = Replica::new(full, 0).unwrap();
+        let changes = vec![
+            Change::Scrollback { drop: 0, append: vec![text("more")] },
+            Change::Scrollback { drop: 1, append: vec![] },
+        ];
+        assert!(replica.apply(&Update { sequence: U64(1), changes }).is_err());
+        let mut last = screen();
+        last.scrollback.base = U64(u64::MAX);
+        let mut replica = Replica::new(last, 0).unwrap();
+        let changes = vec![Change::Scrollback { drop: 0, append: vec![text("more")] }];
+        assert!(replica.apply(&Update { sequence: U64(1), changes }).is_err(), "no row number is left");
     }
 
     #[test]
