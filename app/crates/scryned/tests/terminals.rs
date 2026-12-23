@@ -49,9 +49,18 @@ struct Fake {
     /// Writes take half of what they are given.
     short: bool,
     launch: Launch,
+    /// Resizes fail, as a console that is going away refuses them.
+    stiff: AtomicBool,
 }
 
 impl Fake {
+    /// The program ends while something else still holds its terminal open.
+    fn exit_alone(&self, code: i32) {
+        if let Some(exit) = self.exit.lock().unwrap().take() {
+            let _ = exit.send(ExitStatus { code: Some(code), signal: None });
+        }
+    }
+
     fn print(&self, bytes: &[u8]) {
         if let Some(output) = &*self.output.lock().unwrap() {
             let _ = output.send(bytes.to_vec());
@@ -111,6 +120,9 @@ struct FakeTerminal(Arc<Fake>);
 
 impl Terminal for FakeTerminal {
     fn resize(&self, size: Size) -> io::Result<()> {
+        if self.0.stiff.load(Ordering::SeqCst) {
+            return Err(io::Error::other("injected resize failure"));
+        }
         self.0.sizes.lock().unwrap().push(size);
         Ok(())
     }
@@ -170,6 +182,7 @@ impl Terminals for FakeTerminals {
             echo: !self.quiet.load(Ordering::SeqCst),
             short: self.short.load(Ordering::SeqCst),
             launch: launch.clone(),
+            stiff: AtomicBool::new(false),
         });
         fake.print(b"$ ");
         self.made.lock().unwrap().push(Arc::clone(&fake));
@@ -759,6 +772,46 @@ async fn refusal_then_takeover_then_new_input() {
     assert_eq!(released["control"]["holder"], Value::Null);
     a.type_bytes(&mut at_a, b"a3").await;
     assert_eq!(a.event("event.inputDelivered").await["params"]["length"], 2, "a free terminal is acquired by input");
+}
+
+#[tokio::test]
+async fn a_takeover_that_cannot_be_done_leaves_control_as_it_was() {
+    let daemon = daemon();
+    let mut a = connect(&daemon).await;
+    let mut b = connect(&daemon).await;
+    let cwd = a.location(&daemon).await;
+    let session = a.create(&cwd, &["fake-shell"]).await;
+    let mut at_a = a.attach(&session).await;
+    let at_b = b.attach(&session).await;
+    a.type_bytes(&mut at_a, b"a1").await;
+    a.event("event.inputDelivered").await;
+    let held = control_of(&mut b, &session).await;
+    let take = json!({"attachmentId": at_b.id, "expectedGeneration": held["generation"],
+        "size": {"cols": 60, "rows": 10}});
+
+    let fake = daemon.fakes.last();
+    fake.stiff.store(true, Ordering::SeqCst);
+    let refused = b.refused("terminal.takeControl", take.clone()).await;
+    assert_eq!(refused["data"]["kind"], "io", "{refused}");
+    let after = control_of(&mut b, &session).await;
+    assert_eq!((&after["holder"], &after["generation"]), (&held["holder"], &held["generation"]));
+
+    // The program is gone, though its output is still open.
+    fake.stiff.store(false, Ordering::SeqCst);
+    fake.exit_alone(0);
+    let mut kind = Value::Null;
+    for _ in 0..200 {
+        // A generation nobody has: a conflict until the exit is seen.
+        let probe = resize(&mut b, &at_b.id, json!("99"), (60, 10), None).await;
+        kind = probe["error"]["data"]["kind"].clone();
+        if kind == "invalidState" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(kind, "invalidState", "the exit was seen");
+    let refused = b.refused("terminal.takeControl", take).await;
+    assert_eq!(refused["data"]["kind"], "invalidState", "{refused}");
 }
 
 #[tokio::test]

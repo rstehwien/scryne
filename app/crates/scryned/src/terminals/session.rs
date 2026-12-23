@@ -1104,23 +1104,27 @@ impl Session {
 
     // ----- control -----------------------------------------------------
 
+    /// An explicit takeover. Its resize goes first, so that a refusal
+    /// leaves control as it was.
     fn take_control(&mut self, connection: &Id, params: &TakeControl) -> Result<Control, RpcError> {
         self.mine(connection, &params.attachment_id)?;
         let now = Instant::now();
-        self.lease.expire(now);
+        if self.lease.expire(now) {
+            self.publish_control();
+        }
         if self.lease.generation != params.expected_generation.0 {
             return Err(conflict(&self.lease.control(now)));
         }
-        if self.live.is_none() {
+        if self.live.as_ref().is_none_or(|live| live.exit.is_some()) {
             return Err(invalid_state("The session has exited"));
+        }
+        if let Some(size) = params.size {
+            self.apply_size(size, None)?;
         }
         self.lease.generation += 1;
         self.lease.holder = Some(connection.clone());
         self.lease.until = now + LEASE;
         self.publish_control();
-        if let Some(size) = params.size {
-            self.apply_size(size, None)?;
-        }
         Ok(self.lease.control(now))
     }
 
