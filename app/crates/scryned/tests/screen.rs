@@ -142,3 +142,42 @@ fn scrollback_pages_by_absolute_index() {
     assert_eq!(emulator.screen(30).scrollback.rows[..10], rows[..]);
     assert!(emulator.scrollback(base - 1, 10).is_none(), "older rows are gone");
 }
+
+#[test]
+fn a_cap_raised_after_a_trim_keeps_that_many_rows() {
+    // A session raises the cap as daemon memory allows, so a trim at a low
+    // cap must not keep later rows from being kept.
+    let mut emulator = Emulator::with_history(Size { cols: 20, rows: 3 }, 100);
+    let mut replica = Replica::new(emulator.screen(0), 0).unwrap();
+    let mut sequence = 0;
+    for (cap, lines) in [(2, 10), (50, 100), (100, 200)] {
+        emulator.set_history_cap(cap);
+        for line in 0..lines {
+            emulator.feed(format!("{cap}:{line}\r\n").as_bytes());
+            let changes = emulator.update().expect("a line at a time needs no replacement checkpoint");
+            sequence += 1;
+            replica.apply(&Update { sequence: U64(sequence), changes }).unwrap();
+        }
+        assert_eq!(emulator.history_rows(), cap);
+        let screen = emulator.screen(200);
+        let newest = row_text(screen.scrollback.rows.last().unwrap());
+        assert_eq!(newest.trim_end(), format!("{cap}:{}", lines - 3));
+        assert_eq!(replica.screen, screen, "a client's copy has the same rows");
+    }
+}
+
+#[test]
+fn titles_and_their_stack_stay_within_bounds() {
+    let mut emulator = Emulator::new(Size { cols: 20, rows: 3 });
+    let long = "é".repeat(100_000);
+    emulator.feed(format!("\x1b]2;{long}\x07").as_bytes());
+    assert_eq!(emulator.title().map(str::len), Some(4096), "cut at a character boundary");
+    for _ in 0..5000 {
+        emulator.feed(b"\x1b[22t");
+    }
+    let stacked = emulator.checkpoint().bytes.len();
+    assert!(stacked < 2 << 20, "{stacked} bytes of titles");
+    // The newest titles are the ones kept.
+    emulator.feed(b"\x1b]2;outer\x07\x1b[22t\x1b]2;inner\x07\x1b[23t");
+    assert_eq!(emulator.title(), Some("outer"));
+}

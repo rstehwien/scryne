@@ -320,7 +320,9 @@ impl Emulator {
         self.model.set_cap(cap);
         let grid = self.term.grid_mut();
         grid.update_history(cap);
-        grid.update_history(history + size.rows + 1);
+        let limit = history + size.rows + 1;
+        grid.update_history(limit);
+        self.model.set_limit(limit);
         self.recapture();
     }
 

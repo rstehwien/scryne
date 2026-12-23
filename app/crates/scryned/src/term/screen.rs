@@ -27,7 +27,7 @@ pub const DEFAULT_FOREGROUND: Rgb = Rgb(0xe5, 0xe5, 0xe5);
 pub const DEFAULT_BACKGROUND: Rgb = Rgb(0x00, 0x00, 0x00);
 
 /// The longest title a checkpoint carries, in bytes.
-const TITLE_BYTES: usize = 4096;
+pub const TITLE_BYTES: usize = 4096;
 /// The longest link a run carries, in bytes.
 const LINK_BYTES: usize = 2048;
 /// The most text one cell carries, in bytes.
@@ -314,16 +314,10 @@ fn palette<T>(term: &Term<T>) -> Vec<Rgb> {
     (0..=u8::MAX).map(|index| palette_color(term, index)).collect()
 }
 
+/// The title as published; [`Tracked`](super::mirror::Tracked) keeps it
+/// within [`TITLE_BYTES`].
 fn title(mirror: &Mirror) -> String {
-    let mut title = mirror.title.clone().unwrap_or_default();
-    if title.len() > TITLE_BYTES {
-        let mut end = TITLE_BYTES;
-        while !title.is_char_boundary(end) {
-            end -= 1;
-        }
-        title.truncate(end);
-    }
-    title
+    mirror.title.clone().unwrap_or_default()
 }
 
 /// The state last published.
@@ -348,6 +342,8 @@ pub struct Published {
 pub struct Model {
     /// History rows the emulator keeps.
     cap: usize,
+    /// The emulator's own history limit, at least the cap plus one screen.
+    limit: usize,
     /// Lines that moved into history since the last sync, counted from the
     /// last clear when there was one.
     pub appended: usize,
@@ -363,6 +359,7 @@ impl Model {
     pub fn new<T: EventListener>(term: &mut Term<T>, mirror: &Mirror, cap: usize) -> Self {
         let mut model = Self {
             cap,
+            limit: cap + Self::slack_of(term.grid()),
             appended: 0,
             broken: false,
             limited: false,
@@ -393,6 +390,11 @@ impl Model {
     /// A new cap, as a resize changes the memory each row takes.
     pub fn set_cap(&mut self, cap: usize) {
         self.cap = cap;
+    }
+
+    /// The emulator's own history limit, as a resize sets it.
+    pub fn set_limit(&mut self, limit: usize) {
+        self.limit = limit;
     }
 
     /// Takes the emulator's whole state as published, as a replacement
@@ -438,15 +440,16 @@ impl Model {
             self.appended += after - before;
         }
         if after > self.cap {
-            let slack = Self::slack_of(grid);
+            // Trimmed, then back to the emulator's own limit: the cap may
+            // be raised later.
             grid.update_history(self.cap);
-            grid.update_history(self.cap + slack);
+            grid.update_history(self.limit);
         }
     }
 
     /// The most lines one handler call can move into history: a scroll of
-    /// the whole screen. The emulator's limit is the cap plus this, so a
-    /// call never reaches it unnoticed.
+    /// the whole screen. The emulator's limit is at least the cap plus this,
+    /// so a call never reaches it unnoticed.
     pub fn slack_of(grid: &Grid<Cell>) -> usize {
         grid.screen_lines() + 1
     }

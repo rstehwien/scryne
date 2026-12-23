@@ -7,7 +7,7 @@
 use alacritty_terminal::event::EventListener;
 use alacritty_terminal::grid::Dimensions;
 
-use super::screen::Model;
+use super::screen::{Model, TITLE_BYTES};
 use alacritty_terminal::term::{Term, TermMode};
 use alacritty_terminal::vte::ansi::{
     Attr, CharsetIndex, ClearMode, CursorShape, CursorStyle, Handler, Hyperlink, KeyboardModes,
@@ -17,8 +17,9 @@ use alacritty_terminal::vte::ansi::{
 
 /// `Term`'s default tab interval.
 const TAB_INTERVAL: usize = 8;
-/// `Term`'s deepest title stack.
-const TITLE_STACK_MAX: usize = 4096;
+/// The deepest title stack. `Term` allows 4096, which a program could fill
+/// with long titles; none nests nearly this deep.
+const TITLE_STACK_MAX: usize = 256;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Mirror {
@@ -94,7 +95,10 @@ impl<T: EventListener> Tracked<'_, T> {
 }
 
 impl<T: EventListener> Handler for Tracked<'_, T> {
-    fn set_title(&mut self, title: Option<String>) {
+    fn set_title(&mut self, mut title: Option<String>) {
+        if let Some(title) = &mut title {
+            title.truncate(title.floor_char_boundary(TITLE_BYTES));
+        }
         self.mirror.title.clone_from(&title);
         self.term.set_title(title);
     }
@@ -368,15 +372,14 @@ impl<T: EventListener> Handler for Tracked<'_, T> {
         if self.mirror.title_stack.len() >= TITLE_STACK_MAX {
             self.mirror.title_stack.remove(0);
         }
+        // Kept here alone: `Term`'s own stack is private and deeper.
         self.mirror.title_stack.push(self.mirror.title.clone());
-        self.term.push_title();
     }
 
     fn pop_title(&mut self) {
         if let Some(title) = self.mirror.title_stack.pop() {
-            self.mirror.title = title;
+            self.set_title(title);
         }
-        self.term.pop_title();
     }
 
     fn text_area_size_pixels(&mut self) {
