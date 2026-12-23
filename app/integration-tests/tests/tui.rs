@@ -505,17 +505,22 @@ mod terminals {
             assert!(resized(&fitted), "{fitted:?}");
             let (fitted_size, fitted_control) = row_of(&app);
             assert_ne!(fitted_size, daemon_row.0);
+            let generation =
+                |control: &serde_json::Value| -> u64 { control["generation"].as_str().unwrap().parse().unwrap() };
+            // The screen and the session row arrive apart, the row's size and
+            // control apart too: wait for all three.
             watched.extend(
                 drive(&mut watcher, &mut watcher_updates, &watcher_commands, (100, 30), "the new size", |app| {
+                    let (row_size, row_control) = row_of(app);
                     term(app, &session).and_then(scry::tui::terminal::Term::size) == Some(size)
+                        && row_size != daemon_row.0
+                        && generation(&row_control) >= generation(&fitted_control)
                 })
                 .await,
             );
             assert!(!resized(&watched), "{watched:?}");
             let (watched_size, watched_control) = row_of(&watcher);
             assert_eq!(watched_size, fitted_size, "the watcher left the first client's size");
-            let generation =
-                |control: &serde_json::Value| -> u64 { control["generation"].as_str().unwrap().parse().unwrap() };
             let kept = watched_control["holder"] == fitted_control["holder"]
                 && generation(&watched_control) == generation(&fitted_control);
             let lapsed =
