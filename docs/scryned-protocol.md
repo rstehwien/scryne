@@ -535,7 +535,9 @@ Operation|null}` and is idempotent. Cancel requests cooperative stopping, not
 rollback; races return the final operation. A file commit past publication
 completes rather than becoming cancelled. `operation.ack {operationId}` returns
 `{acknowledged: boolean}` and explicitly releases retained recovery blobs, not
-the deduplication record. Only acknowledge after client recovery is safe.
+the deduplication record. An operation that is unknown or has not finished
+releases nothing and returns `false`. Only acknowledge after client recovery is
+safe.
 `operation.recovery {operationId, part: "preimage"|"submitted", credit?: U64}`
 returns `{stream: Stream}` for retained save bytes, or notFound; access is
 authenticated.

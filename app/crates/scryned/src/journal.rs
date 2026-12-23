@@ -232,9 +232,12 @@ impl Journal {
         Ok(operation)
     }
 
-    /// Releases retained recovery data; the record itself stays.
+    /// Releases a finished operation's retained recovery data; the record
+    /// itself stays. A running one still uses what it keeps.
     pub fn ack(&mut self, id: &Id) -> io::Result<bool> {
-        let Some(record) = self.records.get(id) else { return Ok(false) };
+        let Some(record) = self.records.get(id).filter(|record| record.completed_ms.is_some()) else {
+            return Ok(false);
+        };
         if !record.acked {
             let mut record = record.clone();
             record.acked = true;

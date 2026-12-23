@@ -1215,6 +1215,49 @@ async fn a30_recovery_capacity_is_reserved_before_admission() {
     assert_eq!(operation["state"], "succeeded", "{operation}");
 }
 
+#[tokio::test]
+async fn an_acknowledgement_of_a_running_save_releases_nothing() {
+    let daemon = daemon();
+    let (mut client, mut other) = (connect(&daemon).await, connect(&daemon).await);
+    let root = client.root(&daemon.work).await;
+    std::fs::write(daemon.work.join("a.txt"), b"original").unwrap();
+    let file = at(&root, &["a.txt"]);
+    let seen = client.stat(&file).await;
+    let upload = client.upload(b"replacement").await;
+    let (reached_tx, reached) = std::sync::mpsc::channel();
+    let (go, wait) = std::sync::mpsc::channel::<()>();
+    *daemon.hooks.before_stage.lock().unwrap() = Some(Box::new(move || {
+        let _ = reached_tx.send(());
+        let _ = wait.recv_timeout(Duration::from_secs(10));
+    }));
+    let op = new_id();
+    let revision = seen["revision"].clone();
+    let saving = client.save_upload(op.as_str(), &file, Some(&revision), &upload, b"replacement");
+    let acking = async {
+        tokio::task::spawn_blocking(move || reached.recv_timeout(Duration::from_secs(10))).await.unwrap().unwrap();
+        let answer = other.result("operation.ack", json!({"operationId": op})).await;
+        go.send(()).unwrap();
+        answer
+    };
+    let (saved, early) = tokio::join!(saving, acking);
+    assert_eq!(early["acknowledged"], false, "it is not finished");
+    assert_eq!(saved["state"], "succeeded", "{saved}");
+    assert_eq!(daemon.shared.files.recovery.used(), 8 + 11, "the preimage and the submitted bytes");
+    assert_eq!(client.result("operation.ack", json!({"operationId": op})).await["acknowledged"], true);
+    assert_eq!(daemon.shared.files.recovery.used(), 0);
+}
+
+#[tokio::test]
+async fn a_range_past_every_offset_is_refused() {
+    let daemon = daemon();
+    let mut client = connect(&daemon).await;
+    let root = client.root(&daemon.work).await;
+    std::fs::write(daemon.work.join("a.txt"), b"abc").unwrap();
+    // A revision this daemon did not mint is checked by reading the file.
+    let read = client.read(&at(&root, &["a.txt"]), &json!("unminted"), u64::MAX, 1).await;
+    assert_eq!(kind(&read.unwrap_err()), "conflict");
+}
+
 // ----- watches ---------------------------------------------------------------
 
 #[tokio::test]

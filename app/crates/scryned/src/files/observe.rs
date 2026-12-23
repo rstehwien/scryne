@@ -222,7 +222,9 @@ impl Files {
                 }
                 if let Some(range) = range {
                     let start = range.offset.max(total);
-                    let end = (range.offset + u64::try_from(range.length).expect("usize fits u64"))
+                    let end = range
+                        .offset
+                        .saturating_add(u64::try_from(range.length).expect("usize fits u64"))
                         .min(total + u64::try_from(n).expect("usize fits u64"));
                     if start < end {
                         let from = usize::try_from(start - total).expect("within a chunk");

@@ -463,22 +463,21 @@ pub async fn save(
         .run(operation, |control| {
             let shared = Arc::clone(shared);
             async move {
+                let (worker, saving) = (Arc::clone(&shared), operation_id.clone());
                 let work = tokio::task::spawn_blocking(move || {
-                    shared.files.save(&shared, &control, &operation_id, &params, &upload)
+                    worker.files.save(&worker, &control, &saving, &params, &upload)
                 });
-                work.await.unwrap_or_else(|_| {
+                let result = work.await.unwrap_or_else(|_| {
                     Err(Failure::Unknown(RpcError::app(ErrorKind::UnknownOutcome, "The save stopped unexpectedly")))
-                })
+                });
+                // Counted before the operation is finished: from then on an
+                // acknowledgement may release what was kept.
+                reservation.stored(shared.files.recovery.kept(&operation_id));
+                drop(reservation);
+                result
             }
         })
         .await;
-    let kept: u64 =
-        [scryne_protocol::methods::RecoveryPart::Preimage, scryne_protocol::methods::RecoveryPart::Submitted]
-            .into_iter()
-            .filter_map(|part| std::fs::metadata(shared.files.recovery.path(&done.operation_id, part)).ok())
-            .map(|meta| meta.len())
-            .sum();
-    reservation.stored(kept);
     if done.state == scryne_protocol::types::OperationState::Succeeded
         && let Ok(place) = shared.files.place(shared, &target)
     {

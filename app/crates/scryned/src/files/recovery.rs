@@ -35,9 +35,13 @@ impl Drop for Reservation<'_> {
 }
 
 impl Reservation<'_> {
-    /// Moves `bytes` of the reservation into stored recovery.
+    /// Moves `bytes` of the reservation into stored recovery. A file that
+    /// grew after its length was reserved can keep more than that: what is
+    /// stored is counted all the same, since its release subtracts it.
     pub fn stored(&mut self, bytes: u64) {
-        self.bytes -= bytes.min(self.bytes);
+        let reserved = bytes.min(self.bytes);
+        self.bytes -= reserved;
+        self.recovery.used.fetch_add(bytes - reserved, Ordering::SeqCst);
     }
 }
 
@@ -112,6 +116,15 @@ impl Recovery {
         let _ = std::fs::remove_file(self.path(operation, part));
     }
 
+    /// The bytes stored for an operation.
+    pub fn kept(&self, operation: &Id) -> u64 {
+        PARTS
+            .into_iter()
+            .filter_map(|part| std::fs::metadata(self.path(operation, part)).ok())
+            .map(|meta| meta.len())
+            .sum()
+    }
+
     /// Drops one stored part.
     fn release_part(&self, operation: &Id, part: RecoveryPart) {
         let path = self.path(operation, part);
@@ -131,5 +144,23 @@ impl Recovery {
 
     pub fn used(&self) -> u64 {
         self.used.load(Ordering::SeqCst)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_a_save_kept_is_counted_even_past_its_reservation() {
+        let recovery = Recovery { dir: PathBuf::new(), used: AtomicU64::new(0), limit: 100 };
+        let mut reservation = recovery.reserve(10).unwrap();
+        reservation.stored(25);
+        drop(reservation);
+        assert_eq!(recovery.used(), 25, "the file grew after its length was reserved");
+        let mut reservation = recovery.reserve(10).unwrap();
+        reservation.stored(4);
+        drop(reservation);
+        assert_eq!(recovery.used(), 29);
     }
 }
