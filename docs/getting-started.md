@@ -295,9 +295,14 @@ Agents and shells run in the daemon, not in Scry, so:
   (Ctrl+K p r) retries now.
 - **The daemon restarts.** A daemon that is stopped or crashes ends its
   processes (retiring it waits for them to end), and its agents and shells
-  show `○ lost`. Agents › Resume agent or shell (Ctrl+K a u) starts one
-  again by its profile's resume rule, which continues an agent's
-  conversation where its CLI supports that; Remove agent or shell clears
-  it. Projects and settings are kept. On Linux and macOS, the service that
+  show `○ lost`. A machine that crashes or reboots does the same. Nothing
+  starts again by itself: the tab of a lost one offers Resume (Enter) and
+  Remove, as Agents › Resume agent or shell (Ctrl+K a u) and Remove agent or
+  shell do. Resume starts it again by its profile's resume rule, which
+  continues an agent's conversation where its CLI supports that, and the new
+  one replaces the lost one. Agents › Resume all lost agents and shells
+  (Ctrl+K a l, or the tab's Resume all button) does so for every one in the
+  connected workspaces, except an agent whose conversation another already
+  continues. Projects and settings are kept. On Linux and macOS, the service that
   `scryned service install` sets up restarts a daemon that fails; otherwise
   the next `scry`, or Reconnect, starts it.

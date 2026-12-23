@@ -1408,7 +1408,7 @@ fn the_first_screen_shows_both_workspaces_and_their_projects() {
     let selected = shot.run_at(col, row).and_then(|run| run.flags).unwrap_or_default();
     assert_ne!(selected & flags::INVERSE, 0, "the selected row is reversed: {selected}");
     for shown in
-        ["▸ ◇ notes", "▣ beta", "wss ●", " Projects ", "Focus mode ◉", "Nothing needs you.", "Documents is empty."]
+        ["▸ ◇ notes", "▣ beta", "wss ●", " Projects ", "Focus mode ◉", "You’re all caught up.", "Documents is empty."]
     {
         assert!(shot.contains(shown), "{shown:?} is shown:\n{}", shot.text());
     }

@@ -276,6 +276,17 @@ impl Panels {
         id
     }
 
+    /// Shows `new` where `old` is shown: each tab keeps its place, home and
+    /// selection, and `old`'s remembered placement passes to `new`.
+    pub fn replace(&mut self, old: &Resource, new: &Resource) {
+        for tab in self.tabs.iter_mut().filter(|tab| tab.view == *old) {
+            tab.view = new.clone();
+        }
+        if let Some(group) = self.placement.remove(&old.key()) {
+            self.placement.insert(new.key(), group);
+        }
+    }
+
     /// The workspace `from` is called `to` now: its tabs, their home
     /// projects, and what is remembered under its resources' and projects'
     /// keys follow.

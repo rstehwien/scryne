@@ -316,6 +316,122 @@ fn resume_opens_the_new_session_where_its_kind_opens_and_remove_closes_its_views
     assert!(screen(&mut app).contains("Removed old shell and its kept screen"));
 }
 
+/// A lost session's view asks for no attachment: it says what happened,
+/// and Enter or its button resumes it once, its new view taking its place.
+/// Its Remove button clears it.
+#[test]
+fn a_lost_sessions_view_offers_resume_and_remove() {
+    let mut app = app();
+    app.activate_project("alpha", &id("p1"));
+    let lost = Resource::Session { workspace: "alpha".into(), session: "s4".into() };
+    assert!(app.open_item(&target("alpha", "s4").item));
+    let effects = app.reconcile();
+    assert!(
+        !effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Link(_, Command::Attach(session)) if session.as_str() == "s4")),
+        "nothing to attach to: {effects:?}"
+    );
+    let shot = screen(&mut app);
+    assert!(shot.contains("[ Resume ]") && shot.contains("[ Remove ]"), "{shot}");
+    assert!(shot.contains("lost · Enter resumes it"), "{shot}");
+    assert!(!shot.contains("would not attach") && !shot.contains("leaves it running"), "{shot}");
+
+    let enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+    let effects = app.key(enter);
+    let resuming = work(&effects);
+    assert_eq!(resuming.call(), ("terminal.resume", json!({"sessionId": "s4", "mode": "auto"})));
+    assert!(no_change(&app.key(enter)), "one resume at a time");
+    assert!(screen(&mut app).contains("Resuming…"));
+    let failed = Update::Session {
+        request: request(&effects),
+        work: Box::new(resuming.clone()),
+        outcome: Err("The session's profile has no resume command".into()),
+    };
+    app.apply(Message { workspace: 0, generation: 0, update: failed });
+    assert!(app.panels().find(&lost).is_some(), "it stays when the resume fails");
+
+    let effects = app.key(enter);
+    let update = Update::Session { request: request(&effects), work: Box::new(resuming), outcome: Ok(Some(id("s7"))) };
+    app.apply(Message { workspace: 0, generation: 0, update });
+    let resumed = Resource::Session { workspace: "alpha".into(), session: "s7".into() };
+    assert!(app.panels().find(&resumed).is_some());
+    assert!(app.panels().find(&lost).is_none(), "the new view takes its place");
+
+    // The lost one's row goes too, so nothing resumes it again.
+    let clearing = work(&app.reconcile());
+    assert_eq!(clearing.call(), ("terminal.remove", json!({"sessionId": "s4", "expectedRevision": "r1"})));
+    assert!(screen(&mut app).contains("Resumed lost agent"));
+
+    assert!(app.open_item(&target("alpha", "s4").item));
+    app.reconcile();
+    screen(&mut app);
+    let effects = app.gone_view_command(Cmd::RemoveSession).expect("a lost session's view");
+    assert_eq!(work(&effects).call().0, "terminal.remove");
+}
+
+/// Resume all lost agents and shells: every lost one once, but of the
+/// agents that would continue one conversation only the latest, and none
+/// whose conversation runs already. Tabs keep their places and the focus,
+/// and the status line sums up.
+#[test]
+fn resume_all_starts_each_lost_conversation_once_and_says_how_it_went() {
+    let mut app = app();
+    assert_eq!(app.check(Cmd::ResumeLost, &Target::none()), Ok(()), "s4 is lost");
+    let mut rule = profile("latest", "Latest", true);
+    rule.value.insert("restore".into(), json!("resume"));
+    let lost = |id: &str, profile: &str, started: &str, conversation: Value| {
+        let mut row = launched(session(id, Some("p1"), "lost", id), profile);
+        row.value.insert("startedAt".into(), json!(started));
+        row.value.insert("cwd".into(), json!({"rootId": "r1", "segments": []}));
+        row.value.insert("agentConversationId".into(), conversation);
+        row
+    };
+    let mut running = launched(session("s14", Some("p1"), "running", "resumed before"), "latest");
+    running.value.insert("agentConversationId".into(), json!("c-1"));
+    let rows = [
+        rule,
+        lost("s10", "latest", "2026-12-01T01:00:00.000Z", Value::Null),
+        lost("s11", "latest", "2026-12-01T02:00:00.000Z", Value::Null),
+        lost("s12", "latest", "2026-12-01T03:00:00.000Z", json!("c-2")),
+        lost("s13", "latest", "2026-12-01T04:00:00.000Z", json!("c-1")),
+        running,
+    ];
+    let changes = rows
+        .into_iter()
+        .map(|row| RowChange { action: Action::Put, kind: row.kind.clone(), id: row.id.clone(), row: Some(row) })
+        .collect();
+    app.apply(Message { workspace: 0, generation: 0, update: Update::Changes(changes) });
+    app.activate_project("alpha", &id("p1"));
+    assert!(app.open_item(&target("alpha", "s4").item));
+    app.reconcile();
+    let shot = screen(&mut app);
+    assert!(shot.contains("[ Resume all 3 lost ]"), "{shot}");
+    let old = Resource::Session { workspace: "alpha".into(), session: "s4".into() };
+    let tab = app.panels().find(&old).unwrap();
+
+    let effects = app.gone_view_command(Cmd::ResumeLost).unwrap();
+    let calls: Vec<Call> = effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Link(0, Command::Session(call)) => Some(call.clone()),
+            _ => None,
+        })
+        .collect();
+    let asked: Vec<&str> = calls.iter().map(|call| call.work.session().as_str()).collect();
+    assert_eq!(asked, ["s12", "s11", "s4"], "not s10, as s11 has its conversation, nor s13, as s14 has");
+    assert!(app.check(Cmd::ResumeLost, &Target::none()).unwrap_err().contains("already"));
+    for (call, outcome) in calls.into_iter().zip([Ok(Some(id("n12"))), Err("no room".into()), Ok(Some(id("n4")))]) {
+        let update = Update::Session { request: call.request, work: Box::new(call.work), outcome };
+        app.apply(Message { workspace: 0, generation: 0, update });
+    }
+    let new = |session: &str| Resource::Session { workspace: "alpha".into(), session: session.into() };
+    assert_eq!(app.panels().find(&new("n4")), Some(tab), "the same tab shows the new session");
+    assert_eq!(app.panels().find(&new("n12")), None, "one with no tab gets none");
+    let said = app.notice().unwrap().to_string();
+    assert!(said.starts_with("Resumed 2 agents and shells; 1 not resumed: s11: no room; 2 left lost"), "{said}");
+}
+
 #[test]
 fn the_rows_context_menu_and_a_focused_terminal_offer_the_session_commands() {
     let mut app = app();

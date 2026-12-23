@@ -613,8 +613,8 @@ fn a_closed_scratch_stays_hidden_across_a_crash_reopens_from_its_group_and_disca
     tty.wait_for("FILES");
     tty.key(Key::Ctrl('n'));
     tty.wait_for("Scratch-1 in atlas: no file");
-    tty.type_text("Kept in a scratch.");
-    sandbox.wait_for_draft("Kept in a scratch.");
+    tty.type_text("Kept in scratch.");
+    sandbox.wait_for_draft("Kept in scratch.");
     tty.key(Key::Ctrl('n'));
     tty.wait_for("Scratch-2 in atlas: no file");
     tty.type_text("Thrown away.");
@@ -623,7 +623,7 @@ fn a_closed_scratch_stays_hidden_across_a_crash_reopens_from_its_group_and_disca
     tty.click(tty.shot().locate("Scratch-1 ×"));
     tty.key(Key::Ctrl('w'));
     let shot = tty.wait_until("Scratch-1 hidden", |shot| {
-        !shot.contains("Scratch-1 ×") && shot.contains("Scratch-1  Kept in a scratch.")
+        !shot.contains("Scratch-1 ×") && shot.contains("Scratch-1  Kept in scratch.")
     });
     assert!(!shot.contains("Close an unsaved draft?"), "{}", shot.text());
     assert!(shot.contains("SCRATCH") && shot.contains("Scratch-2  Thrown away."), "{}", shot.text());
@@ -632,12 +632,12 @@ fn a_closed_scratch_stays_hidden_across_a_crash_reopens_from_its_group_and_disca
     sandbox.crash(&tty);
     drop(tty);
     let again = sandbox.started(140, 32);
-    let shot = again.wait_for("Scratch-1  Kept in a scratch.");
+    let shot = again.wait_for("Scratch-1  Kept in scratch.");
     assert!(!shot.contains("Scratch-1 ×") && shot.contains("Scratch-2 ×"), "still hidden:\n{}", shot.text());
     again.click(shot.locate("Scratch-1  Kept"));
     again.key(Key::Enter);
     again.wait_until("Scratch-1 open again", |shot| {
-        shot.contains("Scratch-1 ×") && shot.lines().iter().any(|line| line.contains("1 Kept in a scratch."))
+        shot.contains("Scratch-1 ×") && shot.lines().iter().any(|line| line.contains("1 Kept in scratch."))
     });
     wait_for_records(&sandbox, 2, false);
 

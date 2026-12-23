@@ -29,22 +29,28 @@
 //!
 //! [`Update::Session`]: super::model::Update::Session
 
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::text::Line;
+use ratatui::widgets::{Paragraph, Widget, Wrap};
 use scryne_protocol::rows::NAME_BYTES;
 use scryne_protocol::types::{Id, Revision, Row};
 use serde_json::{Value, json};
 
 use super::app::{App, Creation, Effect, Hit, Overlay, Pick};
 use super::attachments::{Ended, mutate};
+use super::chrome;
 use super::commands::{Cmd, Item, Target};
 use super::editing::{Answer, Ask, choice_dialog};
+use super::glyphs::Glyph;
 use super::host::Action;
 use super::layout::Role as Routed;
 use super::link::Command;
-use super::model::field;
+use super::model::{Workspace, field};
 use super::palette::Choice;
 use super::panels::{ProjectRef, Resource};
 use super::places::Place;
@@ -111,6 +117,12 @@ pub enum Work {
         name: String,
         revision: Revision,
     },
+    /// Clears a session with nothing to attach to once its resume started
+    /// another, so it is not resumed twice. Says nothing.
+    Replaced {
+        session: Id,
+        revision: Revision,
+    },
 }
 
 impl Work {
@@ -121,7 +133,7 @@ impl Work {
             Self::Move { .. } => Cmd::MoveSession,
             Self::End { .. } => Cmd::EndSession,
             Self::Resume { .. } => Cmd::ResumeSession,
-            Self::Remove { .. } => Cmd::RemoveSession,
+            Self::Remove { .. } | Self::Replaced { .. } => Cmd::RemoveSession,
         }
     }
 
@@ -131,7 +143,8 @@ impl Work {
             | Self::Move { session, .. }
             | Self::End { session, .. }
             | Self::Resume { session, .. }
-            | Self::Remove { session, .. } => session,
+            | Self::Remove { session, .. }
+            | Self::Replaced { session, .. } => session,
         }
     }
 
@@ -148,7 +161,7 @@ impl Work {
                 ("terminal.end", json!({"sessionId": session, "expectedRevision": revision, "force": false}))
             }
             Self::Resume { session, .. } => ("terminal.resume", json!({"sessionId": session, "mode": "auto"})),
-            Self::Remove { session, revision, .. } => {
+            Self::Remove { session, revision, .. } | Self::Replaced { session, revision } => {
                 ("terminal.remove", json!({"sessionId": session, "expectedRevision": revision}))
             }
         }
@@ -160,6 +173,56 @@ impl Work {
 pub struct Call {
     pub request: u64,
     pub work: Work,
+}
+
+/// The resumes asked for and not answered yet.
+#[derive(Debug, Default)]
+pub struct Resumes {
+    /// The workspace and session of each, by request number.
+    asked: BTreeMap<u64, (String, Id)>,
+    /// Resume all lost agents and shells, while it runs.
+    all: Option<All>,
+}
+
+/// How Resume all lost agents and shells is going.
+#[derive(Debug, Default)]
+struct All {
+    waiting: BTreeSet<u64>,
+    resumed: usize,
+    failed: Vec<String>,
+    /// Lost agents left alone (see [`App::lost_sessions`]).
+    left: usize,
+}
+
+impl All {
+    /// What the status line says at the end.
+    fn text(&self) -> String {
+        let mut text = format!("Resumed {}", counted(self.resumed));
+        if let Some(first) = self.failed.first() {
+            let _ = write!(text, "; {} not resumed: {first}", self.failed.len());
+        }
+        if self.left > 0 {
+            let _ = write!(text, "; {} left lost: the conversation it would continue is open already", self.left);
+        }
+        text
+    }
+}
+
+fn counted(count: usize) -> String {
+    if count == 1 { "1 agent or shell".into() } else { format!("{count} agents and shells") }
+}
+
+/// The conversation resuming an agent would continue, as far as its row
+/// tells: the one it recorded, else the latest of its profile in its folder.
+/// None for a shell, or an agent whose profile continues none.
+fn conversation(space: &Workspace, row: &Row) -> Option<String> {
+    if let Some(id) = field(row, "agentConversationId") {
+        return Some(id.to_string());
+    }
+    let profile = Id::new(field(row, "profileId")?).ok()?;
+    let rule = space.row("profile", &profile).and_then(|profile| field(profile, "restore"));
+    (space.is_agent(row) && rule == Some("resume"))
+        .then(|| format!("{} {}", profile.as_str(), row.value.get("cwd").unwrap_or(&Value::Null)))
 }
 
 /// Carries out a session change on the worker's session: the session a
@@ -183,6 +246,16 @@ pub async fn carry(session: &mut Session, work: &Work) -> Result<Result<Option<I
 /// Whether a session's state has ended: exited or lost.
 fn ended(state: &str) -> bool {
     matches!(state, "exited" | "lost")
+}
+
+/// Whether the daemon has nothing to attach to for a session: it is lost,
+/// or it exited and its last screen was not kept.
+pub fn gone(row: &Row) -> bool {
+    match field(row, "state") {
+        Some("lost") => true,
+        Some("exited") => field(row, "history") == Some("unavailable"),
+        _ => false,
+    }
 }
 
 impl App {
@@ -214,6 +287,7 @@ impl App {
             Cmd::ResumeSession | Cmd::RemoveSession if !ended(&state) => {
                 Err(format!("it is still running; {} first", Cmd::EndSession.meta().label))
             }
+            Cmd::ResumeSession if self.resuming(&workspace, &session) => Err("it is resuming already".into()),
             Cmd::MoveSession => {
                 let from = space.project_of(&session);
                 if space.projects().iter().any(|project| Some(&project.id) != from.as_ref()) {
@@ -340,9 +414,224 @@ impl App {
         let effects = self.send_session(workspace, Work::Resume { session: session.clone(), name: name.to_string() });
         if let Some(Effect::Link(_, Command::Session(call))) = effects.first() {
             self.expect_session(call.request, workspace.to_string(), role, home);
+            self.resumes_mut().asked.insert(call.request, (workspace.to_string(), session.clone()));
             self.notify(format!("Resuming {name}…"));
         }
         effects
+    }
+
+    /// Whether a workspace's session has nothing to attach to.
+    fn gone_session(&self, workspace: &str, session: &Id) -> bool {
+        self.workspace(workspace).and_then(|space| space.row("session", session)).is_some_and(gone)
+    }
+
+    fn close_session_views(&mut self, workspace: &str, session: &Id) {
+        let resource = Resource::Session { workspace: workspace.to_string(), session: session.as_str().to_string() };
+        while let Some(tab) = self.panels().find(&resource) {
+            self.close_tab(tab);
+        }
+        self.mark_dirty();
+    }
+
+    /// Resume or Remove from the view of a session with nothing to attach
+    /// to, by its button or, for Resume, Enter. A resume still in flight is
+    /// not asked for again.
+    pub(in crate::tui) fn gone_view_command(&mut self, cmd: Cmd) -> Option<Vec<Effect>> {
+        let target = self.capture();
+        let Item::Session { workspace, session, .. } = &target.item else { return None };
+        if !self.gone_session(workspace, session) {
+            return None;
+        }
+        if self.resuming(workspace, session) {
+            return Some(Vec::new());
+        }
+        Some(self.invoke(cmd, target))
+    }
+
+    fn resuming(&self, workspace: &str, session: &Id) -> bool {
+        self.resumes().asked.values().any(|(name, asked)| name == workspace && asked == session)
+    }
+
+    /// The lost sessions of the connected workspaces that Resume all
+    /// starts, and how many it leaves: an agent that would continue a
+    /// conversation a running session, or a later lost one, has.
+    fn lost_sessions(&self) -> (Vec<(String, Id, String)>, usize) {
+        let (mut lost, mut left) = (Vec::new(), 0);
+        for space in self.workspaces().iter().filter(|space| !space.hidden && space.live()) {
+            let mut rows: Vec<&Row> = space.rows_of("session").collect();
+            rows.sort_by_key(|row| std::cmp::Reverse(field(row, "startedAt")));
+            let mut open: BTreeSet<String> = rows
+                .iter()
+                .filter(|row| !field(row, "state").is_some_and(ended) || self.resuming(&space.name, &row.id))
+                .filter_map(|row| conversation(space, row))
+                .collect();
+            for row in rows {
+                if field(row, "state") != Some("lost") || self.resuming(&space.name, &row.id) {
+                    continue;
+                }
+                if conversation(space, row).is_none_or(|conversation| open.insert(conversation)) {
+                    lost.push((space.name.clone(), row.id.clone(), space.session_name(row)));
+                } else {
+                    left += 1;
+                }
+            }
+        }
+        (lost, left)
+    }
+
+    /// Why Resume all lost agents and shells cannot run now.
+    pub(in crate::tui) fn check_resume_lost(&self) -> Result<(), String> {
+        if self.resumes().all.is_some() {
+            return Err("they are resuming already".into());
+        }
+        match self.lost_sessions() {
+            (lost, 0) if lost.is_empty() => Err("no agent or shell is lost in a connected workspace".into()),
+            (lost, _) if lost.is_empty() => {
+                Err("the conversation each lost agent would continue is open already; resume one by itself".into())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Resume all lost agents and shells: each one's tab shows its new
+    /// session in place; one with no tab gets none. The focus stays.
+    pub(in crate::tui) fn resume_lost(&mut self) -> Vec<Effect> {
+        let (lost, left) = self.lost_sessions();
+        let mut all = All { left, ..All::default() };
+        let mut effects = Vec::new();
+        self.notify(format!("Resuming {}…", counted(lost.len())));
+        for (workspace, session, name) in lost {
+            let sent = self.send_session(&workspace, Work::Resume { session: session.clone(), name });
+            if let Some(Effect::Link(_, Command::Session(call))) = sent.first() {
+                all.waiting.insert(call.request);
+                self.resumes_mut().asked.insert(call.request, (workspace, session));
+            }
+            effects.extend(sent);
+        }
+        if !all.waiting.is_empty() {
+            self.resumes_mut().all = Some(all);
+        }
+        effects
+    }
+
+    /// A resume was answered: whether it was one of Resume all's, which
+    /// says how all of them went after the last.
+    fn resume_answered(&mut self, request: u64, failed: Option<String>) -> bool {
+        self.resumes_mut().asked.remove(&request);
+        let Some(all) = self.resumes_mut().all.as_mut() else { return false };
+        if !all.waiting.remove(&request) {
+            return false;
+        }
+        match failed {
+            Some(why) => all.failed.push(why),
+            None => all.resumed += 1,
+        }
+        if all.waiting.is_empty() {
+            let text = all.text();
+            self.resumes_mut().all = None;
+            self.notify(text);
+        }
+        true
+    }
+
+    /// A workspace's connection went, and the answers to its resumes.
+    pub(in crate::tui) fn resumes_lost(&mut self, workspace: &str) {
+        let gone: Vec<u64> = self
+            .resumes()
+            .asked
+            .iter()
+            .filter(|(_, (name, _))| name == workspace)
+            .map(|(request, _)| *request)
+            .collect();
+        for request in gone {
+            self.resume_answered(request, Some(format!("{workspace} went away; look in Projects before trying again")));
+        }
+    }
+
+    /// The session a resume started takes the place of one with nothing
+    /// left to attach to, whose row goes.
+    fn replace_session(&mut self, workspace: &str, old: &Id, new: &Id) {
+        if !self.gone_session(workspace, old) {
+            return;
+        }
+        let resource =
+            |id: &Id| Resource::Session { workspace: workspace.to_string(), session: id.as_str().to_string() };
+        self.panels_mut().replace(&resource(old), &resource(new));
+        self.mark_dirty();
+        if let Some(revision) = self.revision_of(workspace, old) {
+            let effects = self.send_session(workspace, Work::Replaced { session: old.clone(), revision });
+            for effect in effects {
+                self.queue(effect);
+            }
+        }
+    }
+
+    /// The view of a session with nothing to attach to and no screen from
+    /// before: what became of it, and Resume and Remove.
+    pub(in crate::tui) fn draw_gone(
+        &mut self,
+        (group, tab): (&str, u64),
+        view: &Resource,
+        area: Rect,
+        buf: &mut Buffer,
+    ) {
+        let Resource::Session { workspace, session } = view else { return };
+        let Ok(session) = Id::new(session) else { return };
+        let Some(space) = self.workspace(workspace) else { return };
+        let Some(row) = space.row("session", &session) else { return };
+        let styles = self.styles().clone();
+        let agent = space.is_agent(row);
+        let glyph = self.glyphs().get(if agent { Glyph::Agent } else { Glyph::Shell });
+        let lost = field(row, "state") == Some("lost");
+        let project = space.project_of(&row.id).map_or_else(|| "no project".into(), |id| space.project_name(&id));
+        let mut lines = vec![
+            Line::styled(format!("{glyph} {}", self.view_label(view)), styles.of(Role::Title)),
+            Line::from(format!("{workspace} › {project} · {}", if lost { "lost" } else { "exited" })),
+        ];
+        lines.truncate(usize::from(area.height));
+        for (line, y) in lines.iter().zip(area.y..) {
+            buf.set_line(area.x, y, line, area.width);
+        }
+        let live = space.live();
+        let resuming = self.resuming(workspace, &session);
+        let (mut x, y) = (area.x, area.y.saturating_add(3));
+        if y < area.bottom() {
+            let mut hits = Vec::new();
+            let mut buttons = vec![("Resume".to_string(), Cmd::ResumeSession), ("Remove".into(), Cmd::RemoveSession)];
+            let lost = self.lost_sessions().0.len();
+            if lost > 1 {
+                buttons.push((format!("Resume all {lost} lost"), Cmd::ResumeLost));
+            }
+            for (label, cmd) in buttons {
+                let at = Rect { x, y, width: chrome::button_width(&label), height: 1 };
+                if at.right() > area.right() {
+                    break;
+                }
+                let state = chrome::Button {
+                    default: cmd == Cmd::ResumeSession,
+                    hovered: self.hovering(at),
+                    disabled: !live || resuming,
+                    ..chrome::Button::default()
+                };
+                let drawn = chrome::button(buf, (x, y), &label, None, state, &styles);
+                hits.push((drawn, Hit::Gone { group: group.to_string(), tab, cmd }));
+                x = at.right().saturating_add(1);
+            }
+            self.record(hits);
+        }
+        let what = match (resuming, lost) {
+            (true, _) => "Resuming…",
+            (false, true) => "Its process ended when the daemon or the machine stopped, and its screen was not kept.",
+            (false, false) => "It exited, and its last screen is no longer kept.",
+        };
+        let how = if agent {
+            "Enter resumes it: a new session in the same folder, by its profile's resume rule, which continues the conversation where the agent's CLI can."
+        } else {
+            "Enter resumes it: a new shell in the same folder."
+        };
+        let below = Rect { y: area.y.saturating_add(5), height: area.height.saturating_sub(5), ..area };
+        let text = vec![Line::from(what), Line::styled(how, styles.of(Role::TextMuted))];
+        Paragraph::new(text).wrap(Wrap { trim: false }).render(below, buf);
     }
 
     /// Rename agent or shell…'s keys.
@@ -397,8 +686,15 @@ impl App {
         let outcome = match outcome {
             Ok(started) => started,
             Err(why) => {
-                if let Work::Resume { .. } = work {
+                if let Work::Resume { name: of, .. } = work {
                     self.created(request, Err(why.clone()));
+                    if self.resume_answered(request, Some(format!("{of}: {why}"))) {
+                        return;
+                    }
+                }
+                // The lost row stays, and Remove agent or shell clears it.
+                if let Work::Replaced { .. } = work {
+                    return;
                 }
                 self.notify(format!("{}: {why}", work.command().meta().label));
                 return;
@@ -412,18 +708,18 @@ impl App {
             }
             Work::Move { name: moved, to, .. } => self.notify(format!("Moved {moved} to {to}")),
             Work::End { name: gone, .. } => self.notify(format!("Ended {gone}; Resume agent or shell starts it again")),
-            Work::Resume { name: resumed, .. } => {
+            Work::Resume { session, name: resumed } => {
                 if let Some(started) = outcome {
+                    self.replace_session(&name, session, &started);
                     self.created(request, Ok(started));
                 }
-                self.notify(format!("Resumed {resumed}"));
-            }
-            Work::Remove { session, name: removed, .. } => {
-                let resource = Resource::Session { workspace: name, session: session.as_str().to_string() };
-                while let Some(tab) = self.panels().find(&resource) {
-                    self.close_tab(tab);
+                if !self.resume_answered(request, None) {
+                    self.notify(format!("Resumed {resumed}"));
                 }
-                self.mark_dirty();
+            }
+            Work::Replaced { session, .. } => self.close_session_views(&name, session),
+            Work::Remove { session, name: removed, .. } => {
+                self.close_session_views(&name, session);
                 self.notify(format!("Removed {removed} and its kept screen"));
             }
         }

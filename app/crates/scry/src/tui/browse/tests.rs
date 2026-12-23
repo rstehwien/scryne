@@ -785,7 +785,7 @@ fn the_name_filter_keeps_name_index_hits_whose_name_holds_the_text() {
     assert_eq!(query, "route");
     update(&mut app, Update::Names { request: *third, outcome: Ok(NameHits { items: Vec::new(), truncated: false }) });
     let shown = navigator_of(&draw(&mut app));
-    assert!(shown.contains("    No file's name contains") && shown.contains("\n    “route”"), "wrapped: {shown}");
+    assert!(shown.contains("     No file's name contains") && shown.contains("\n     “route”"), "wrapped: {shown}");
 
     // With Changed the name narrows the changes, and searches nothing.
     app.select_row(bar.clone());

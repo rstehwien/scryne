@@ -66,7 +66,7 @@ fn agents_and_shells_are_told_apart_by_launch_profile_alone() {
     assert!(order.windows(2).all(|pair| pair[0] < pair[1]), "{order:?}\n{}", shot.text());
     assert_eq!(at("❯ Fixture shell")[1], order[4] + 1, "{}", shot.text());
     for (_, row) in rows_with(&shot, "◆ Fixture agent").into_iter().chain(rows_with(&shot, "❯ Fixture shell")) {
-        assert!(row.starts_with("   ") && !row.starts_with("    "), "one step under the label: {row:?}");
+        assert!(row.starts_with("    ") && !row.starts_with("     "), "under the label's text: {row:?}");
     }
 }
 
@@ -549,18 +549,18 @@ fn the_files_tree_opens_changed_and_unchanged_files_and_keeps_expansion_after_a_
     let (files, _) = rows_with(&shot, "FILES")[0].clone();
     let tree: Vec<String> = shot.lines()[files + 2..files + 9].iter().map(|line| row(line)).collect();
     let starts = [
-        "   ▸ docs",
-        "   ▸ images",
-        "   ▸ src",
-        "   ▸ tools",
-        "     · CHANGELOG.md",
-        "     · README.md",
-        "     · TODO.md",
+        "    ▸ docs",
+        "    ▸ images",
+        "    ▸ src",
+        "    ▸ tools",
+        "      · CHANGELOG.md",
+        "      · README.md",
+        "      · TODO.md",
     ];
     for (row, start) in tree.iter().zip(starts) {
         assert!(row.starts_with(start), "{row:?} is {start:?}…:\n{}", shot.text());
     }
-    assert_eq!(tree[4], "     · CHANGELOG.md", "committed, so no letter");
+    assert_eq!(tree[4], "      · CHANGELOG.md", "committed, so no letter");
 
     // An unchanged file and a changed one open from the tree.
     tty.click(shot.locate("CHANGELOG.md"));
@@ -1014,6 +1014,49 @@ fn end_resume_and_remove_the_fixture_agent() {
     let shot = tty.wait_until("one agent row", |shot| nav_rows(shot, "◆ Fixture agent").len() == 1);
     assert!(shot.contains("Removed Fixture agent"), "{}", shot.text());
     assert_eq!(session_ids(&sandbox), [second], "the daemon cleared it");
+}
+
+/// After a crash or reboot: the TUI comes back to an agent's view whose
+/// daemon went, which says so and offers Resume and Remove rather than a
+/// failed attachment; Enter resumes it, and the new session's view takes
+/// the lost one's place.
+#[test]
+fn an_agents_view_restored_after_its_daemon_went_resumes_with_enter() {
+    let mut sandbox = Sandbox::with_agent();
+    let project = atlas(&sandbox);
+    launch(&sandbox, &project, "fixture-agent");
+    let first = session_ids(&sandbox)[0].clone();
+    let tty = sandbox.started(140, 40);
+    tty.click(tty.shot().locate("atlas"));
+    tty.key(Key::Right);
+    let shot = tty.wait_for("◆ Fixture agent");
+    tty.click(nav_rows(&shot, "◆ Fixture agent")[0]);
+    tty.key(Key::Enter);
+    tty.wait_until("the agent's screen", |shot| shown_right(shot, "control"));
+    let state = sandbox.alpha.client.join("tui-state.toml");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !std::fs::read_to_string(&state).is_ok_and(|text| text.contains(&first)) {
+        assert!(std::time::Instant::now() < deadline, "the open view is not saved");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    sandbox.crash(&tty);
+
+    sandbox.restart_with("alpha", &[]);
+    assert_eq!(sandbox.alpha.state_of(&first), "lost");
+    let tty = sandbox.started(140, 40);
+    let shot = tty.wait_for("[ Resume ]");
+    assert!(shot.contains("[ Remove ]") && shot.contains("lost · Enter resumes it"), "{}", shot.text());
+    assert!(!shot.contains("No such session") && !shot.contains("would not attach"), "{}", shot.text());
+    tty.click(shot.locate("Its process ended"));
+    tty.key(Key::Enter);
+    let shot = tty.wait_until("the resumed agent's answer in its view", |shot| shown_right(shot, "you answered"));
+    assert!(!shot.contains("[ Resume ]"), "the lost one's view closed:\n{}", shot.text());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while session_ids(&sandbox).contains(&first) {
+        assert!(std::time::Instant::now() < deadline, "the lost one's row goes");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert_eq!(session_ids(&sandbox).len(), 1, "one resume");
 }
 
 /// A command line whose output, `one-two`, is not in its own text.

@@ -148,6 +148,7 @@ pub enum Cmd {
     MoveSession,
     EndSession,
     ResumeSession,
+    ResumeLost,
     RemoveSession,
     CopySettingsEntry,
     DetectProfiles,
@@ -283,7 +284,7 @@ pub struct Meta {
 const RETIRED: [(&str, &str); 1] = [("view.close-tab", "view.close")];
 
 impl Cmd {
-    pub const ALL: [Self; 108] = [
+    pub const ALL: [Self; 109] = [
         Self::FindFile,
         Self::ShowAllFiles,
         Self::ShowHiddenFiles,
@@ -352,6 +353,7 @@ impl Cmd {
         Self::MoveSession,
         Self::EndSession,
         Self::ResumeSession,
+        Self::ResumeLost,
         Self::RemoveSession,
         Self::CopySettingsEntry,
         Self::DetectProfiles,
@@ -1093,6 +1095,17 @@ impl Cmd {
                     'u',
                     Needs::Session,
                     "Starts an exited or lost one again by its profile's resume rule, continuing an agent's conversation",
+                )
+            },
+            Self::ResumeLost => Meta {
+                aliases: "resume all every restore restart continue crash reboot agents shells terminals sessions",
+                ..m(
+                    "session.resume-lost",
+                    "Resume all lost agents and shells",
+                    Agents,
+                    'l',
+                    Needs::Nothing,
+                    "Starts again every one that ended with its daemon or machine, in every connected workspace",
                 )
             },
             Self::RemoveSession => Meta {

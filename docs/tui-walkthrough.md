@@ -401,7 +401,7 @@ Spec area: Terminals and file actions 1–4.
   agent`. `atlas`'s row counts it, and the agent's row ends in its input
   mark.
 - Step 4: the request clears, then a completion appears (`done*`).
-- Step 5: Attention returns to `Nothing needs you`.
+- Step 5: Attention displays “You’re all caught up.”
 
 ### 4.2 Shell input, pass-through, history and quitting
 
@@ -1983,7 +1983,8 @@ the status line, and right-click.
 - Step 3: an empty area acts in the active project: the shell's `pwd`
   prints atlas's folder.
 - Step 4: the tabs of the agent and shell from steps 2 and 3 come back
-  `lost`: the sandbox stopped alpha's daemon when the TUI quit.
+  `lost`, each offering `[ Resume ]` and `[ Remove ]`: the sandbox stopped
+  alpha's daemon when the TUI quit.
 - Step 5: with no shell profile, New shell here opens **Add a shell
   profile**: `alpha has no shell launch profile, so New shell here has
   nothing to start.` It names the settings file alpha's daemon reads, here
@@ -3000,8 +3001,8 @@ the sandbox's daemons: alpha as this machine's and beta as a remote one.
   next retry. `local` is untouched.
 - Step 8: `local` reads `no local daemon is running · retry in N s`.
   Reconnect starts alpha (`Started scryned on this machine`; the open
-  tab's `Shell · atlas: No such session` waits for the next key). The
-  shell reads `○ lost`, under a SHELLS group once Resume adds the new one:
+  tab says its process ended and offers `[ Resume ]` and `[ Remove ]`). The
+  shell reads `○ lost` until the resumed one takes its place:
   `Resumed Shell`. The project, its folders and the draft are kept.
 - Step 9: `profiles.json`, `tui.toml`, `tui-state.toml`, `recovery`,
   `secrets.json` and their locks: `SCRYNE_CLIENT_DIR` holds both of Scry's

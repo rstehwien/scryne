@@ -22,6 +22,10 @@ use super::panels::Panels;
 pub struct Disclosure {
     pub focus_mode: Option<bool>,
     pub active: Option<(String, String)>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub focus_collapsed: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub collapsed_groups: Vec<super::navigator::GroupKey>,
     pub collapsed_workspaces: Vec<String>,
     pub expanded_projects: Vec<(String, String)>,
     /// Folders shown expanded: workspace, project, root and the names below
@@ -171,6 +175,8 @@ mod tests {
             navigator: Disclosure {
                 focus_mode: Some(true),
                 active: Some(("alpha".into(), "p1".into())),
+                focus_collapsed: true,
+                collapsed_groups: vec![],
                 collapsed_workspaces: vec!["beta".into()],
                 expanded_projects: Vec::new(),
                 expanded_folders: vec![

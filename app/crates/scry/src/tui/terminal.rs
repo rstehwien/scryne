@@ -13,7 +13,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use scryne_client::terminal::Replica;
-use scryne_protocol::screen::{Modes, RowData, ScreenName};
+use scryne_protocol::screen::{Modes, Mouse, MouseEncoding, RowData, ScreenName};
 use scryne_protocol::types::{Id, Row, Size};
 use serde_json::Value;
 
@@ -182,7 +182,7 @@ fn class(text: &str) -> u8 {
 }
 
 impl Term {
-    fn primary(&self) -> bool {
+    pub fn primary(&self) -> bool {
         self.replica.as_ref().is_some_and(|replica| replica.screen.active == ScreenName::Primary)
     }
 
@@ -817,6 +817,9 @@ pub fn encode_key(key: &KeyEvent, modes: &Modes) -> Option<Vec<u8>> {
             escaped(c.to_uppercase().collect::<String>().into_bytes())
         }
         KeyCode::Char(c) => escaped(c.to_string().into_bytes()),
+        // A line feed, as Ctrl+J sends: agents take it as a new line in
+        // their prompt, and shells as Enter.
+        KeyCode::Enter if key.modifiers == KeyModifiers::SHIFT => Some(b"\n".to_vec()),
         KeyCode::Enter => escaped(b"\r".to_vec()),
         KeyCode::Tab => escaped(b"\t".to_vec()),
         KeyCode::BackTab => Some(b"\x1b[Z".to_vec()),
@@ -840,6 +843,33 @@ pub fn encode_key(key: &KeyEvent, modes: &Modes) -> Option<Vec<u8>> {
         KeyCode::F(n @ 5..=12) => Some(tilde_key([15, 17, 18, 19, 20, 21, 23, 24][usize::from(n - 5)], m)),
         KeyCode::Null => Some(vec![0]),
         _ => None,
+    }
+}
+
+/// A turn of the wheel at a screen cell (from 0) as a program on the
+/// alternate screen receives it: a wheel report when it asked for the
+/// mouse, else three arrow keys, as terminals send there.
+pub fn encode_wheel(up: bool, (column, row): (u16, u16), modes: &Modes) -> Vec<u8> {
+    let button: u8 = if up { 64 } else { 65 };
+    let (x, y) = (u32::from(column) + 1, u32::from(row) + 1);
+    match (modes.mouse, modes.mouse_encoding) {
+        (Mouse::Off | Mouse::X10, _) => cursor_key(if up { 'A' } else { 'B' }, 1, modes.application_cursor).repeat(3),
+        (_, MouseEncoding::Sgr) => format!("\x1b[<{button};{x};{y}M").into_bytes(),
+        (_, MouseEncoding::Urxvt) => format!("\x1b[{};{x};{y}M", button + 32).into_bytes(),
+        (_, encoding) => {
+            // One byte a coordinate, or one character in UTF-8.
+            let mut bytes = b"\x1b[M".to_vec();
+            bytes.push(button + 32);
+            for at in [x + 32, y + 32] {
+                if encoding == MouseEncoding::Utf8 {
+                    let c = char::from_u32(at).unwrap_or(' ');
+                    bytes.extend(c.encode_utf8(&mut [0; 4]).as_bytes());
+                } else {
+                    bytes.push(u8::try_from(at).unwrap_or(u8::MAX));
+                }
+            }
+            bytes
+        }
     }
 }
 
@@ -963,6 +993,19 @@ pub(crate) mod tests {
         assert_eq!(encode_key(&key(KeyCode::CapsLock, none), &normal), None);
     }
 
+    #[test]
+    fn the_wheel_is_reported_as_the_program_asked_or_sent_as_arrows() {
+        let with = |mouse, mouse_encoding| Modes { mouse, mouse_encoding, ..modes(false, false) };
+        let wheel = |up, at, modes: &Modes| encode_wheel(up, at, modes);
+        assert_eq!(wheel(true, (4, 2), &with(Mouse::Any, MouseEncoding::Sgr)), b"\x1b[<64;5;3M");
+        assert_eq!(wheel(false, (4, 2), &with(Mouse::Button, MouseEncoding::Sgr)), b"\x1b[<65;5;3M");
+        assert_eq!(wheel(true, (4, 2), &with(Mouse::Drag, MouseEncoding::Urxvt)), b"\x1b[96;5;3M");
+        assert_eq!(wheel(true, (0, 0), &with(Mouse::Any, MouseEncoding::Legacy)), b"\x1b[M`!!");
+        assert_eq!(wheel(true, (99, 0), &with(Mouse::Any, MouseEncoding::Utf8)), "\x1b[M`\u{84}!".as_bytes());
+        assert_eq!(wheel(true, (4, 2), &modes(false, false)), b"\x1b[A\x1b[A\x1b[A");
+        assert_eq!(wheel(false, (4, 2), &modes(true, false)), b"\x1bOB\x1bOB\x1bOB");
+    }
+
     /// With the kitty keyboard protocol's disambiguation pushed, keys that
     /// used to share a byte arrive apart; the program still gets the
     /// legacy bytes.
@@ -985,7 +1028,7 @@ pub(crate) mod tests {
         assert_eq!(encode(key(KeyCode::Char('a'), shift)), b"A");
         assert_eq!(encode(key(KeyCode::Esc, shift)), [0x1b]);
         assert_eq!(encode(key(KeyCode::Esc, alt)), [0x1b, 0x1b]);
-        assert_eq!(encode(key(KeyCode::Enter, shift)), b"\r");
+        assert_eq!(encode(key(KeyCode::Enter, shift)), b"\n", "a new line in an agent's prompt");
         assert_eq!(encode(key(KeyCode::Enter, ctrl)), b"\r");
         assert_eq!(encode(key(KeyCode::Tab, ctrl)), b"\t");
         assert_eq!(encode(key(KeyCode::BackTab, shift)), b"\x1b[Z");

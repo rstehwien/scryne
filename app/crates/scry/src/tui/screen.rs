@@ -553,9 +553,18 @@ impl App {
             self.draw_document(&(workspace.clone(), path.clone()), tab.id, inner, buf);
         } else if let Resource::Results { workspace, project } = view {
             self.draw_results((group, tab.id), (workspace, project), inner, focused, buf);
+        } else if self.view_gone(view) {
+            self.draw_gone((group, tab.id), view, inner, buf);
         } else {
             Paragraph::new(self.view_lines(view, tab)).wrap(Wrap { trim: false }).render(inner, buf);
         }
+    }
+
+    /// Whether a view is of a session with nothing to attach to.
+    fn view_gone(&self, view: &Resource) -> bool {
+        let Resource::Session { workspace, session } = view else { return false };
+        let row = Id::new(session).ok().and_then(|id| self.workspace(workspace)?.row("session", &id));
+        row.is_some_and(super::sessions::gone)
     }
 
     /// A terminal view's status: attachment, control, size, history.
@@ -564,6 +573,9 @@ impl App {
         let term = self.terms().get(&(workspace.clone(), session.clone()))?;
         let space = self.workspace(workspace)?;
         let row = Id::new(session).ok().and_then(|id| space.row("session", &id));
+        if let Some(row) = row.filter(|row| super::sessions::gone(row)) {
+            return Some(format!("{} · Enter resumes it", field(row, "state").unwrap_or("exited")));
+        }
         let connection = space.daemon.as_ref().map(|daemon| &daemon.connection_id);
         let control = terminal::control(row, connection);
         let size = scryne_protocol::types::Size::new(u32::from(body.width.max(1)), u32::from(body.height.max(1)))?;

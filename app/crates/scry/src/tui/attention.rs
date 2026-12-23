@@ -132,7 +132,13 @@ impl Panel {
             return rows;
         }
         if lines.is_empty() {
-            buf.set_string(area.x + 1, area.y, "Nothing needs you.", styles.of(Role::TextMuted));
+            buf.set_stringn(
+                area.x + 1,
+                area.y,
+                "You’re all caught up.",
+                usize::from(area.width.saturating_sub(1)),
+                styles.of(Role::TextMuted),
+            );
             return rows;
         }
         let height = usize::from(area.height);

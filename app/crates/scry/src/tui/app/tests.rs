@@ -1024,7 +1024,7 @@ fn the_first_start_glyph_check_is_recorded_even_when_kept_and_help_lists_command
     // blank line), the Files commands, Export draft among them, and the
     // Agents commands, Copy settings entry and Detect profiles among them.
     let terminal = crate::tui::keyboard::help(app.keyboard(), cfg!(windows)).len() + 2;
-    for _ in 0..59 + terminal {
+    for _ in 0..61 + terminal {
         press(&mut app, KeyCode::Down);
     }
     let all = screen(&mut app, 160, 60).join("\n");
@@ -1434,6 +1434,26 @@ fn wheel_up_puts_only_that_view_in_its_history_view_and_another_keeps_following(
         mouse(&mut app, MouseEventKind::ScrollDown, body.x + 1, body.y + 1);
     }
     assert!(!term_of(&app, "s2").history && term_of(&app, "s2").top.is_none());
+}
+
+/// A program on the alternate screen has no history here, so the wheel is
+/// its own, unless another client has control.
+#[test]
+fn the_wheel_scrolls_a_program_on_the_alternate_screen() {
+    let mut app = app();
+    attached(&mut app, "s1", 20, 5);
+    let mut replica = crate::tui::terminal::tests::term(20, 5, 30).replica.unwrap();
+    replica.screen.active = scryne_protocol::screen::ScreenName::Alternate;
+    replica.screen.modes.mouse = scryne_protocol::screen::Mouse::Any;
+    replica.screen.modes.mouse_encoding = scryne_protocol::screen::MouseEncoding::Sgr;
+    terminal_event(&mut app, "s1", TermEvent::Checkpoint(Box::new(replica)));
+    screen(&mut app, 160, 40);
+    let body = app.pane(&session_resource("s1")).unwrap();
+    let up = mouse(&mut app, MouseEventKind::ScrollUp, body.x + 1, body.y + 2);
+    assert_eq!(input(&up), [b"\x1b[<64;2;3M".to_vec()]);
+    let down = mouse(&mut app, MouseEventKind::ScrollDown, body.x, body.y);
+    assert_eq!(input(&down), [b"\x1b[<65;1;1M".to_vec()]);
+    assert!(!term_of(&app, "s1").history);
 }
 
 /// Focuses a session's view, wherever it is.
@@ -3441,6 +3461,45 @@ fn reviews_columns_scroll_sideways_together_when_a_line_is_wider() {
     assert_eq!(*left, across[2].extent.most());
     let screen = screen(&mut app, 160, 40).join("\n");
     assert_eq!(screen.matches("zEND").count(), 2, "the draft and the base; the server's text is still read: {screen}");
+}
+
+fn double_click_heading(app: &mut App, key: &Key) -> String {
+    redraw(app);
+    let row = nav_row(app, key);
+    for _ in 0..2 {
+        mouse(app, MouseEventKind::Down(MouseButton::Left), row.x + 3, row.y);
+        mouse(app, MouseEventKind::Up(MouseButton::Left), row.x + 3, row.y);
+    }
+    assert!(app.overlay.is_none());
+    shown(app)
+}
+
+#[test]
+fn double_click_folds_groups_and_the_active_project_without_losing_its_single_folder() {
+    use crate::tui::navigator::Group;
+    let mut app = app();
+    let second = launched(session("s4", Some("p1"), "running", "second agent"), "fa");
+    app.workspaces[0].apply(Update::Changes(vec![put(second)]), Instant::now());
+    let project = Key::Project("alpha".into(), id("p1"));
+    let agents = Key::Group("alpha".into(), Some(id("p1")), Group::Agents);
+    let files = Key::Group("alpha".into(), Some(id("p1")), Group::Files);
+    assert!(double_click_heading(&mut app, &project).contains("second agent"));
+    let folded = double_click_heading(&mut app, &agents);
+    assert!(folded.contains("▸ AGENTS") && !folded.contains("second agent") && folded.contains("▾ FILES"));
+    assert!(double_click_heading(&mut app, &agents).contains("second agent"));
+    let folded = double_click_heading(&mut app, &files);
+    assert!(folded.contains("▸ FILES") && !folded.contains("Add folder") && folded.contains("second agent"));
+    assert_eq!(app.nav.shown_folders(&app.workspaces), []);
+    assert!(!double_click_heading(&mut app, &project).contains("FILES"));
+    assert!(app.nav.is_active("alpha", &id("p1")));
+
+    let saved = crate::tui::persist::to_text(&app.state()).unwrap();
+    let mut again = App::new(workspaces(), GlyphSet::Unicode, BTreeMap::new(), false, true);
+    again.configure(Layouts::built_in(), Some(toml::from_str(&saved).unwrap()));
+    assert!(shown(&mut again).contains("▸ ◇ atlas"));
+    assert!(double_click_heading(&mut again, &project).contains("▸ FILES"));
+    assert!(double_click_heading(&mut again, &files).contains("Add folder"));
+    assert_eq!(again.nav.shown_folders(&again.workspaces).len(), 1);
 }
 
 #[test]

@@ -158,6 +158,8 @@ pub struct App {
     terms: BTreeMap<(String, String), Term>,
     /// Sessions asked for and not started yet, by request number.
     creating: BTreeMap<u64, (String, Role, Option<ProjectRef>)>,
+    /// Resumes asked for and not answered yet.
+    resumes: super::sessions::Resumes,
     next_request: u64,
     /// Where the focused terminal's cursor is, from the last draw.
     cursor: Option<(u16, u16)>,
@@ -260,6 +262,7 @@ impl App {
             dirty: false,
             terms: BTreeMap::new(),
             creating: BTreeMap::new(),
+            resumes: super::sessions::Resumes::default(),
             next_request: 0,
             cursor: None,
             graphics: ratatui_image::picker::Picker::halfblocks(),
@@ -490,6 +493,14 @@ impl App {
     /// The active layout as it is now, with its splits and hidden areas.
     pub(in crate::tui) fn live(&self) -> &Live {
         &self.live
+    }
+
+    pub(in crate::tui) fn resumes(&self) -> &super::sessions::Resumes {
+        &self.resumes
+    }
+
+    pub(in crate::tui) fn resumes_mut(&mut self) -> &mut super::sessions::Resumes {
+        &mut self.resumes
     }
 
     /// The open tabs, changed through their own methods.

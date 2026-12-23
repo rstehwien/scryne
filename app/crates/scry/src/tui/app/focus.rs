@@ -192,6 +192,8 @@ impl App {
         self.nav.focus_mode = disclosure.focus_mode.unwrap_or(self.layouts.focus_mode);
         self.nav.active =
             disclosure.active.as_ref().and_then(|(workspace, project)| Some((workspace.clone(), id(project)?)));
+        self.nav.focus_collapsed = disclosure.focus_collapsed;
+        self.nav.collapsed_groups = disclosure.collapsed_groups.iter().cloned().collect();
         self.nav.collapsed_workspaces = disclosure.collapsed_workspaces.iter().cloned().collect();
         self.nav.expanded_projects = disclosure
             .expanded_projects
@@ -243,6 +245,8 @@ impl App {
                     .active
                     .as_ref()
                     .map(|(workspace, project)| (workspace.clone(), project.as_str().to_string())),
+                focus_collapsed: nav.focus_collapsed,
+                collapsed_groups: nav.collapsed_groups.iter().cloned().collect(),
                 collapsed_workspaces: nav.collapsed_workspaces.iter().cloned().collect(),
                 expanded_projects: nav
                     .expanded_projects

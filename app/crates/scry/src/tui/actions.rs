@@ -395,6 +395,7 @@ impl App {
             Cmd::RenameSession | Cmd::MoveSession | Cmd::EndSession | Cmd::ResumeSession | Cmd::RemoveSession => {
                 self.check_session(cmd, target)
             }
+            Cmd::ResumeLost => self.check_resume_lost(),
             Cmd::OpenToSide if matches!(target.item, Item::Session { .. }) => {
                 Err("Open to the side opens a file; Open opens an agent or shell".into())
             }
@@ -529,6 +530,7 @@ impl App {
                     if cmd != Cmd::ActivateProject {
                         // Files holds the changes: its filter bar shows Changed, or All.
                         let part = if cmd == Cmd::ShowChanges { FilterPart::Changed } else { FilterPart::All };
+                        self.nav_mut().expand_files(&workspace, &project);
                         self.nav_mut().choose_filter(&workspace, &project, part);
                         self.nav_mut().select(Key::Filter(workspace, project));
                         self.reveal(&Resource::Projects);
@@ -577,6 +579,7 @@ impl App {
                 return vec![Effect::Reconnect(index)];
             }
             Cmd::ReconnectAll => return vec![Effect::Reconnect(None)],
+            Cmd::ResumeLost => return self.resume_lost(),
             Cmd::AddWorkspace => self.add_workspace_dialog(),
             Cmd::RenameWorkspace | Cmd::RemoveWorkspace | Cmd::ForgetWorkspace => {
                 if let Some(workspace) = target.item.workspace() {

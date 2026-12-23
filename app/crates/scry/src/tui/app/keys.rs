@@ -23,7 +23,7 @@ use crate::tui::layout::{Definition, Role};
 use crate::tui::link::Command;
 use crate::tui::menus::{ContextMenu, Entry, Menu, Outcome};
 use crate::tui::model::field;
-use crate::tui::navigator::{FilterPart, Key};
+use crate::tui::navigator::{FilterPart, Group, Key};
 use crate::tui::palette::Picker;
 use crate::tui::panels::Resource;
 use crate::tui::scripted::Script;
@@ -313,6 +313,12 @@ impl App {
             Some(Resource::Projects) => return self.navigator_key(key.code),
             Some(Resource::Attention) => self.attention_key(key.code),
             Some(Resource::File { workspace, path }) => return self.document_key(&(workspace, path), key),
+            Some(Resource::Session { .. }) if key.code == KeyCode::Enter && key.modifiers.is_empty() => {
+                if let Some(effects) = self.gone_view_command(Cmd::ResumeSession) {
+                    return effects;
+                }
+                self.notice = Some("It is not running here, so keys are not sent to it".into());
+            }
             Some(Resource::Session { .. }) if key.modifiers.difference(KeyModifiers::SHIFT).is_empty() => {
                 self.notice = Some("It is not running here, so keys are not sent to it".into());
             }
@@ -912,9 +918,10 @@ impl App {
     /// The selected root, folder or project was just expanded, or not:
     /// expanded, it is listed again, so expanding shows what is there now.
     /// A project of one folder shows that folder's entries.
-    fn folder_opened(&mut self) {
-        if let Some(Key::Project(workspace, project)) = &self.nav.selected
-            && self.nav.is_expanded(workspace, project)
+    pub(super) fn folder_opened(&mut self) {
+        if let Some(Key::Project(workspace, project) | Key::Group(workspace, Some(project), Group::Files)) =
+            &self.nav.selected
+            && self.nav.files_visible(workspace, project)
         {
             let roots = self.workspace(workspace).map(|space| space.roots_of(project)).unwrap_or_default();
             if let [root] = roots.as_slice() {

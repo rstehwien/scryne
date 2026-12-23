@@ -22,10 +22,13 @@ use crate::tui::attention;
 use crate::tui::commands::{Cmd, Item, Target};
 use crate::tui::document::Presentation;
 use crate::tui::layout::Divider;
+use crate::tui::link::Command;
 use crate::tui::menus::{self, Menu, Row};
+use crate::tui::model::field;
 use crate::tui::navigator::{FilterPart, Key};
 use crate::tui::panels::Resource;
 use crate::tui::scrollbar::{Axis, Bar};
+use crate::tui::terminal::{self, Attach};
 
 /// What a scrollbar scrolls.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -144,6 +147,12 @@ pub enum Hit {
         row: usize,
         source: Option<(u16, usize)>,
     },
+    /// A button in the view of a session with nothing to attach to.
+    Gone {
+        group: String,
+        tab: u64,
+        cmd: Cmd,
+    },
     /// The language chip or the position on a document's presentation row.
     Chip {
         group: String,
@@ -188,6 +197,7 @@ impl Hit {
                 | Self::Divider(_)
                 | Self::Presentation { .. }
                 | Self::Chip { .. }
+                | Self::Gone { .. }
                 | Self::Commands
                 | Self::Palette
                 | Self::Layout
@@ -312,6 +322,9 @@ impl Hit {
                     }
                     Ok(()) => "Click: Go to line…".into(),
                 })
+            }
+            Self::Gone { tab, group, cmd } => {
+                Some(format!("Click: {}", app.command_said(*cmd, &app.tab_target(*tab, group.clone()))))
             }
             Self::Presentation { tab, presentation, .. } => Some(match app.switch_unavailable(*tab, *presentation) {
                 Some(reason) => format!("{}: {reason}", presentation.label()),
@@ -794,6 +807,9 @@ impl App {
             }
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
                 let delta = if event.kind == MouseEventKind::ScrollUp { -3 } else { 3 };
+                if let Some(effects) = self.wheel_to_program(hit.as_ref(), (event.column, event.row), delta < 0) {
+                    return effects;
+                }
                 self.scroll(hit, delta);
                 Vec::new()
             }
@@ -908,6 +924,12 @@ impl App {
                 }
                 self.select_row(key);
                 if double {
+                    if matches!(self.nav.selected, Some(Key::Project(..) | Key::Group(..))) {
+                        self.pointing.click = None;
+                        self.nav.toggle_heading();
+                        self.folder_opened();
+                        return Vec::new();
+                    }
                     let effects = self.navigator_enter();
                     // A double-click opens a file to keep.
                     if let Some(tab) =
@@ -944,6 +966,10 @@ impl App {
                     Some(reason) => self.notice = Some(format!("{}: {reason}", presentation.label())),
                     None => self.present(tab, presentation),
                 }
+            }
+            Some(Hit::Gone { group, tab, cmd }) => {
+                self.set_focus(Point { group, tab: Some(tab) });
+                return self.gone_view_command(cmd).unwrap_or_default();
             }
             Some(Hit::Find { tab, part }) => return self.find_click(tab, part),
             Some(Hit::Fallback { tab, part }) => return self.fallback_click(tab, part),
@@ -1054,7 +1080,7 @@ impl App {
                 self.set_focus(Point { group: group.clone(), tab: Some(tab) });
                 (self.tab_target(tab, group), Some(crate::tui::commands::Kind::Tab))
             }
-            Some(Hit::View { group, tab }) => {
+            Some(Hit::View { group, tab } | Hit::Gone { group, tab, .. }) => {
                 self.set_focus(Point { group: group.clone(), tab: Some(tab) });
                 (self.tab_target(tab, group), None)
             }
@@ -1089,6 +1115,28 @@ impl App {
             _ => Item::None,
         };
         Target { item, tab: Some(tab), group: Some(group) }
+    }
+
+    /// The wheel over a running program on the alternate screen, which
+    /// keeps no history here: the program scrolls. None while its history
+    /// view is open or another client has control.
+    fn wheel_to_program(&mut self, hit: Option<&Hit>, (x, y): (u16, u16), up: bool) -> Option<Vec<Effect>> {
+        if self.overlay.is_some() || self.menu.is_some() {
+            return None;
+        }
+        let (key, rect) = self.terminal_at(hit.cloned())?;
+        let term = self.terms.get(&key).filter(|term| term.attach == Attach::Ready && !term.history)?;
+        let modes = &term.replica.as_ref().filter(|_| !term.primary())?.screen.modes;
+        let index = self.workspaces.iter().position(|space| space.name == key.0)?;
+        let space = &self.workspaces[index];
+        let session = Id::new(&key.1).ok()?;
+        let row = space.row("session", &session).filter(|row| field(row, "state") == Some("running"))?;
+        let connection = space.daemon.as_ref().map(|daemon| &daemon.connection_id);
+        if !space.live() || terminal::control(Some(row), connection) == terminal::Control::Other {
+            return None;
+        }
+        let bytes = terminal::encode_wheel(up, (x.saturating_sub(rect.x), y.saturating_sub(rect.y)), modes);
+        Some(vec![Effect::Link(index, Command::Input { session, bytes })])
     }
 
     fn scroll(&mut self, hit: Option<Hit>, delta: isize) {

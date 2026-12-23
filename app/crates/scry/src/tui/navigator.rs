@@ -44,12 +44,25 @@ use super::summary::{self, need};
 use crate::native::incompatible;
 
 /// A labelled group under a project.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 pub enum Group {
     Agents,
     Shells,
     Scratch,
     Files,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+pub struct GroupKey {
+    workspace: String,
+    project: Option<Id>,
+    group: Group,
+}
+
+impl GroupKey {
+    fn new(workspace: &str, project: Option<&Id>, group: Group) -> Self {
+        Self { workspace: workspace.into(), project: project.cloned(), group }
+    }
 }
 
 impl Group {
@@ -331,6 +344,9 @@ pub struct Navigator {
     pub focus_mode: bool,
     /// The active project: workspace name and project ID.
     pub active: Option<(String, Id)>,
+    /// Folding the active project in Focus mode keeps its tabs visible.
+    pub focus_collapsed: bool,
+    pub collapsed_groups: BTreeSet<GroupKey>,
     pub collapsed_workspaces: BTreeSet<String>,
     /// Projects expanded while Focus mode is off.
     pub expanded_projects: BTreeSet<(String, Id)>,
@@ -360,6 +376,8 @@ impl Default for Navigator {
         Self {
             focus_mode: true,
             active: None,
+            focus_collapsed: false,
+            collapsed_groups: BTreeSet::new(),
             collapsed_workspaces: BTreeSet::new(),
             expanded_projects: BTreeSet::new(),
             expanded_folders: BTreeSet::new(),
@@ -499,7 +517,11 @@ impl Navigator {
     /// Whether a project shows its groups.
     pub fn is_expanded(&self, workspace: &str, project: &Id) -> bool {
         let key = (workspace.to_string(), project.clone());
-        if self.focus_mode { self.active.as_ref() == Some(&key) } else { self.expanded_projects.contains(&key) }
+        if self.focus_mode {
+            !self.focus_collapsed && self.active.as_ref() == Some(&key)
+        } else {
+            self.expanded_projects.contains(&key)
+        }
     }
 
     pub fn is_active(&self, workspace: &str, project: &Id) -> bool {
@@ -544,6 +566,15 @@ impl Navigator {
         self.filters.get(&(workspace.to_string(), project.clone())).is_some_and(FilesFilter::narrowed)
     }
 
+    pub fn files_visible(&self, workspace: &str, project: &Id) -> bool {
+        self.is_expanded(workspace, project)
+            && !self.collapsed_groups.contains(&GroupKey::new(workspace, Some(project), Group::Files))
+    }
+
+    pub fn expand_files(&mut self, workspace: &str, project: &Id) {
+        self.collapsed_groups.remove(&GroupKey::new(workspace, Some(project), Group::Files));
+    }
+
     /// The projects on the navigator now whose name filter has text and
     /// is not Changed, which asks the daemon's name index: workspace,
     /// project and the text.
@@ -555,7 +586,7 @@ impl Navigator {
                 continue;
             }
             if let Some(text) = filter.name()
-                && self.is_expanded(workspace, project)
+                && self.files_visible(workspace, project)
             {
                 searches.push((workspace.clone(), project.clone(), text.to_string()));
             }
@@ -577,7 +608,7 @@ impl Navigator {
                 continue;
             }
             for project in workspace.projects() {
-                if !self.is_expanded(name, &project.id) {
+                if !self.files_visible(name, &project.id) {
                     continue;
                 }
                 let roots = workspace.roots_of(&project.id);
@@ -636,6 +667,7 @@ impl Navigator {
     /// Makes a project active and expanded; in Focus mode the previous one
     /// collapses.
     pub fn activate(&mut self, workspace: &str, project: &Id) {
+        self.focus_collapsed = false;
         self.active = Some((workspace.to_string(), project.clone()));
         self.collapsed_workspaces.remove(workspace);
         if !self.focus_mode {
@@ -646,6 +678,7 @@ impl Navigator {
     /// Focus mode on: only the active project stays expanded. Off: the
     /// active project stays expanded and others may join it.
     pub fn toggle_focus_mode(&mut self) {
+        self.focus_collapsed = false;
         self.focus_mode = !self.focus_mode;
         self.expanded_projects.clear();
         if !self.focus_mode
@@ -684,6 +717,13 @@ impl Navigator {
         if self.collapsed_workspaces.remove(from) {
             self.collapsed_workspaces.insert(to.to_string());
         }
+        self.collapsed_groups = std::mem::take(&mut self.collapsed_groups)
+            .into_iter()
+            .map(|mut key| {
+                rename(&mut key.workspace);
+                key
+            })
+            .collect();
         self.expanded_projects = std::mem::take(&mut self.expanded_projects)
             .into_iter()
             .map(|(mut workspace, project)| {
@@ -716,6 +756,7 @@ impl Navigator {
         if self.active.as_ref().is_some_and(|(workspace, _)| workspace == name) {
             self.active = None;
         }
+        self.collapsed_groups.retain(|key| key.workspace != name);
         self.expanded_folders.retain(|(workspace, ..)| workspace != name);
         self.filters.retain(|(workspace, _), _| workspace != name);
         for key in [&mut self.selected, &mut self.top] {
@@ -811,7 +852,7 @@ impl Navigator {
                 Entry::row(Key::NoProject(name.clone()), aligned(left, Vec::new(), width, look.glyphs.set()), 1);
             entry.ground = Some(Role::SurfaceRaised);
             entries.push(entry);
-            session_groups(workspace, None, look, width, entries);
+            self.session_groups(workspace, None, look, width, entries);
         }
     }
 
@@ -854,7 +895,7 @@ impl Navigator {
             return;
         }
         let before = entries.len();
-        session_groups(workspace, Some(id), look, width, entries);
+        self.session_groups(workspace, Some(id), look, width, entries);
         // Without sessions, a project with folders offers to start one in
         // its first folder where Agents and Shells would be.
         if entries.len() == before && !roots.is_empty() {
@@ -862,14 +903,14 @@ impl Navigator {
                 entries.push(offer_entry(Key::Action(name.clone(), Some(id.clone()), cmd), 2, look));
             }
         }
-        if let Some(scratches) = self.scratches.get(&(name.clone(), id.clone())).filter(|listed| !listed.is_empty()) {
-            entries.push(label(name, Some(id), Group::Scratch, look, width));
+        if let Some(scratches) = self.scratches.get(&(name.clone(), id.clone())).filter(|listed| !listed.is_empty())
+            && self.push_group_label(name, Some(id), Group::Scratch, look, width, entries)
+        {
             for listed in scratches {
                 entries.push(scratch_entry(name, id, listed, look, width));
             }
         }
-        if !roots.is_empty() {
-            entries.push(label(name, Some(id), Group::Files, look, width));
+        if !roots.is_empty() && self.push_group_label(name, Some(id), Group::Files, look, width, entries) {
             let filter = self.files_filter(name, id);
             entries.push(filter_bar(name, id, &filter, look));
             if filter.narrowed() {
@@ -877,7 +918,7 @@ impl Navigator {
             } else if let [root] = roots.as_slice() {
                 let changes = workspace.changes_under(root);
                 let under = Under { workspace, project: id, root: &root.id, changes: &changes, hidden: filter.hidden };
-                self.folder_entries(under, &[], 3, (look, width), entries);
+                self.folder_entries(under, &[], ROOT_LEAD, (look, width), entries);
             } else {
                 let names: Vec<String> = roots.iter().map(|root| folder_name(root)).collect();
                 for (root, own) in roots.iter().zip(&names) {
@@ -1074,11 +1115,32 @@ impl Navigator {
         self.selected = Some(key);
     }
 
+    /// Double-click changes disclosure without invoking a label's plus
+    /// or switching to an already expanded project.
+    pub fn toggle_heading(&mut self) {
+        match self.selected.clone() {
+            Some(Key::Project(name, project)) if self.focus_mode && self.is_expanded(&name, &project) => {
+                self.focus_collapsed = true;
+            }
+            Some(Key::Project(name, project)) if self.is_expanded(&name, &project) => self.collapse(),
+            Some(Key::Group(name, project, group)) => {
+                let key = GroupKey::new(&name, project.as_ref(), group);
+                if !self.collapsed_groups.remove(&key) {
+                    self.collapsed_groups.insert(key);
+                }
+            }
+            _ => self.expand(),
+        }
+    }
+
     /// Right: expand, or activate a project.
     pub fn expand(&mut self) {
         match self.selected.clone() {
             Some(Key::Workspace(name)) => {
                 self.collapsed_workspaces.remove(&name);
+            }
+            Some(Key::Group(name, project, group)) => {
+                self.collapsed_groups.remove(&GroupKey::new(&name, project.as_ref(), group));
             }
             Some(Key::Project(name, project)) => self.activate(&name, &project),
             Some(Key::Root(..) | Key::Folder(..)) => {
@@ -1097,6 +1159,11 @@ impl Navigator {
             }
             Some(Key::Project(name, project)) if !self.focus_mode && self.is_expanded(&name, &project) => {
                 self.expanded_projects.remove(&(name, project));
+            }
+            Some(Key::Group(name, project, group)) => {
+                if !self.collapsed_groups.insert(GroupKey::new(&name, project.as_ref(), group)) {
+                    self.selected = self.selected.as_ref().and_then(Key::parent);
+                }
             }
             Some(key @ (Key::Root(..) | Key::Folder(..)))
                 if key
@@ -1143,6 +1210,7 @@ impl Navigator {
     /// listed if it is not yet.
     pub fn reveal_entry(&mut self, workspace: &str, project: &Id, root: &Id, segments: &[String], folder: bool) {
         self.activate(workspace, project);
+        self.expand_files(workspace, project);
         if self.narrowed(workspace, project) {
             self.choose_filter(workspace, project, FilterPart::All);
         }
@@ -1355,8 +1423,13 @@ fn offer_entry(key: Key, lead: usize, look: Look<'_>) -> Entry {
     Entry::new(key, vec![line])
 }
 
-/// The cells before a project folder's row under Files.
-const ROOT_LEAD: usize = 3;
+/// The cells before a group's marker, or the row standing in its label's
+/// place: under the project's icon.
+const GROUP_LEAD: usize = 2;
+
+/// The cells before a row in a group, such as a session or a project
+/// folder: under the group's label, itself under the project's name.
+const ROOT_LEAD: usize = 4;
 
 /// A project folder's row: marker, icon and the folder's name, its
 /// parent's too when another folder of the project has the name
@@ -1775,45 +1848,68 @@ fn badges(workspace: &Workspace, project: &Id, glyphs: &Glyphs, styles: &Styles)
     spans
 }
 
-/// A group's label at two cells, in `text.muted`, and at the right its `+`
-/// under a project.
-fn label(workspace: &str, project: Option<&Id>, group: Group, look: Look<'_>, width: usize) -> Entry {
-    let muted = look.styles.of(Role::TextMuted);
-    let left = vec![Span::raw("  "), Span::styled(group.label(), muted.add_modifier(Modifier::BOLD))];
-    let right = if project.is_some() {
-        vec![Span::styled(look.glyphs.get(Glyph::Plus).to_string(), muted)]
-    } else {
-        Vec::new()
-    };
-    Entry::row(
-        Key::Group(workspace.to_string(), project.cloned(), group),
-        aligned(left, right, width, look.glyphs.set()),
-        1,
-    )
-}
+impl Navigator {
+    /// Adds the heading and its project-specific plus. Returns whether to draw the children.
+    fn push_group_label(
+        &self,
+        workspace: &str,
+        project: Option<&Id>,
+        group: Group,
+        look: Look<'_>,
+        width: usize,
+        entries: &mut Vec<Entry>,
+    ) -> bool {
+        let expanded = !self.collapsed_groups.contains(&GroupKey::new(workspace, project, group));
+        let muted = look.styles.of(Role::TextMuted);
+        let left = vec![
+            Span::styled(format!("{}{} ", spaces(GROUP_LEAD), marker(look.glyphs, expanded)), muted),
+            Span::styled(group.label(), muted.add_modifier(Modifier::BOLD)),
+        ];
+        let right = if project.is_some() {
+            vec![Span::styled(look.glyphs.get(Glyph::Plus).to_string(), muted)]
+        } else {
+            Vec::new()
+        };
+        entries.push(Entry::row(
+            Key::Group(workspace.to_string(), project.cloned(), group),
+            aligned(left, right, width, look.glyphs.set()),
+            1,
+        ));
+        expanded
+    }
 
-/// The Agents and Shells of a project, or of `No project`: each group
-/// labelled with its rows under it, its one row in the label's place, or
-/// nothing.
-fn session_groups(workspace: &Workspace, project: Option<&Id>, look: Look<'_>, width: usize, entries: &mut Vec<Entry>) {
-    let (agents, shells): (Vec<&Row>, Vec<&Row>) =
-        workspace.sessions_of(project).into_iter().partition(|session| workspace.is_agent(session));
-    for (group, sessions) in [(Group::Agents, agents), (Group::Shells, shells)] {
-        if let [session] = sessions.as_slice() {
-            entries.push(session_entry(workspace, project, session, (2, false), look, width));
-            continue;
-        }
-        if sessions.is_empty() {
-            continue;
-        }
-        entries.push(label(&workspace.name, project, group, look, width));
-        let mut names: BTreeMap<String, usize> = BTreeMap::new();
-        for session in &sessions {
-            *names.entry(workspace.session_name(session)).or_default() += 1;
-        }
-        for session in sessions {
-            let shared = names.get(&workspace.session_name(session)).is_some_and(|count| *count > 1);
-            entries.push(session_entry(workspace, project, session, (3, shared), look, width));
+    /// The Agents and Shells of a project, or of `No project`: each group
+    /// labelled with its rows under it, its one row in the label's place, or
+    /// nothing.
+    fn session_groups(
+        &self,
+        workspace: &Workspace,
+        project: Option<&Id>,
+        look: Look<'_>,
+        width: usize,
+        entries: &mut Vec<Entry>,
+    ) {
+        let (agents, shells): (Vec<&Row>, Vec<&Row>) =
+            workspace.sessions_of(project).into_iter().partition(|session| workspace.is_agent(session));
+        for (group, sessions) in [(Group::Agents, agents), (Group::Shells, shells)] {
+            if let [session] = sessions.as_slice() {
+                entries.push(session_entry(workspace, project, session, (GROUP_LEAD, false), look, width));
+                continue;
+            }
+            if sessions.is_empty() {
+                continue;
+            }
+            if !self.push_group_label(&workspace.name, project, group, look, width, entries) {
+                continue;
+            }
+            let mut names: BTreeMap<String, usize> = BTreeMap::new();
+            for session in &sessions {
+                *names.entry(workspace.session_name(session)).or_default() += 1;
+            }
+            for session in sessions {
+                let shared = names.get(&workspace.session_name(session)).is_some_and(|count| *count > 1);
+                entries.push(session_entry(workspace, project, session, (ROOT_LEAD, shared), look, width));
+            }
         }
     }
 }
@@ -1885,7 +1981,7 @@ fn session_entry(
 /// then its first line on `text.muted`, cut to fit.
 fn scratch_entry(workspace: &str, project: &Id, listed: &Listed, look: Look<'_>, width: usize) -> Entry {
     let styles = look.styles;
-    let mut left = vec![Span::raw(spaces(3)), Span::styled(listed.name.clone(), styles.of(Role::Text))];
+    let mut left = vec![Span::raw(spaces(ROOT_LEAD)), Span::styled(listed.name.clone(), styles.of(Role::Text))];
     if !listed.first.is_empty() {
         left.push(Span::styled(format!("  {}", listed.first), styles.of(Role::TextMuted)));
     }
@@ -2023,10 +2119,10 @@ mod tests {
                 "▣ alpha                         local ●",
                 "▾ ◇ atlas  main ↑1                  ? 1",
                 "  ◆ fixture agent               ? input",
-                "  FILES                               +",
+                "  ▾ FILES                             +",
                 "    All │ Changed   ⌕ filter",
-                "     Listing…",
-                "   + Add folder…",
+                "      Listing…",
+                "    + Add folder…",
                 "▸ ◇ notes",
                 "",
                 "▣ beta                            wss ●",
@@ -2083,6 +2179,32 @@ mod tests {
         vec![archology, host, devbox]
     }
 
+    #[test]
+    fn folding_files_preserves_root_expansion_and_pauses_filtered_searches_until_reopened() {
+        let workspaces = mockup();
+        let mut nav = Navigator::default();
+        let project = id("p1");
+        nav.activate("archology", &project);
+        nav.select(Key::Root("archology".into(), project.clone(), id("r1")));
+        nav.expand();
+        let folders = nav.shown_folders(&workspaces);
+        assert_eq!(folders.len(), 1);
+        nav.select(Key::Group("archology".into(), Some(project.clone()), Group::Files));
+        nav.collapse();
+        assert_eq!(nav.shown_folders(&workspaces), []);
+        nav.expand();
+        assert_eq!(nav.shown_folders(&workspaces), folders);
+        nav.change_filter("archology", &project, |filter| filter.text.push('a'));
+        nav.toggle_heading();
+        assert_eq!(nav.name_searches(&workspaces), []);
+        nav.toggle_heading();
+        assert_eq!(nav.name_searches(&workspaces).len(), 1);
+        nav.collapse();
+        nav.reveal_entry("archology", &project, &id("r1"), &["a.rs".into()], false);
+        assert!(nav.files_visible("archology", &project));
+        assert_eq!(nav.shown_folders(&workspaces), folders);
+    }
+
     /// The nerd set draws Nerd Font icons where the v3.1 mockup's nerd
     /// screens do: `nf-md-plus` for a label's `+` and Add folder…,
     /// `nf-md-filter` in the filter bar, and `nf-dev-git_branch` before a
@@ -2096,15 +2218,15 @@ mod tests {
         let shown = texts(&nav.entries(&workspaces, look(&nerd), 34));
         let row =
             |start: &str| shown.iter().find(|row| row.trim_start().starts_with(start)).cloned().unwrap_or_default();
-        assert_eq!(row("AGENTS"), "  AGENTS                        \u{f0415}");
-        assert_eq!(row("FILES"), "  FILES                         \u{f0415}");
+        assert_eq!(row("▾ AGENTS"), "  ▾ AGENTS                      \u{f0415}");
+        assert_eq!(row("▾ FILES"), "  ▾ FILES                       \u{f0415}");
         assert_eq!(row("All"), "    All │ Changed   \u{f0232} filter");
-        assert_eq!(row("\u{f0415} Add folder…"), "   \u{f0415} Add folder…");
+        assert_eq!(row("\u{f0415} Add folder…"), "    \u{f0415} Add folder…");
         assert!(row("▸ \u{f024b} scryne").ends_with("\u{e725} main \u{f005d}1"), "{shown:#?}");
         let unicode = texts(&nav.entries(&workspaces, look(&glyphs()), 34));
-        assert!(unicode.contains(&"   ▸ scryne               main ↑1".to_string()), "{unicode:#?}");
+        assert!(unicode.contains(&"    ▸ scryne              main ↑1".to_string()), "{unicode:#?}");
         assert!(unicode.contains(&"    All │ Changed   ⌕ filter".to_string()), "{unicode:#?}");
-        assert!(unicode.contains(&"   + Add folder…".to_string()), "{unicode:#?}");
+        assert!(unicode.contains(&"    + Add folder…".to_string()), "{unicode:#?}");
     }
 
     /// The `ascii` set, for terminals that draw East Asian ambiguous-width
@@ -2134,8 +2256,8 @@ mod tests {
         assert!(!all.contains(['▸', '▾', '›']), "{all}");
         assert!(shown.iter().any(|row| row.starts_with(" v * tab-strip")), "{all}");
         assert!(shown.iter().any(|row| row.starts_with(">> * theme-roles")), "the selection:\n{all}");
-        assert!(shown.iter().any(|row| row.starts_with("    v scryne")), "an expanded folder:\n{all}");
-        assert!(shown.iter().any(|row| row.starts_with("    > fresh")), "a collapsed one:\n{all}");
+        assert!(shown.iter().any(|row| row.starts_with("     v scryne")), "an expanded folder:\n{all}");
+        assert!(shown.iter().any(|row| row.starts_with("     > fresh")), "a collapsed one:\n{all}");
         let unicode = draw(&mut nav, &glyphs()).join("\n");
         assert!(unicode.contains("›▸ ◇ theme-roles") && unicode.contains("▾ scryne"), "{unicode}");
     }
@@ -2154,17 +2276,17 @@ mod tests {
             [
                 " ▣ archology             local ●",
                 " ▾ ◇ tab-strip           ? 1 ± 3",
-                "   AGENTS                      +",
-                "    ◆ Claude Code              ↻",
-                "    ◆ Fixture agent      ? input",
-                "   SHELLS                      +",
-                "    ❯ zsh                      ↻",
-                "›   ❯ cargo watch              ↻",
-                "   FILES                       +",
+                "   ▾ AGENTS                    +",
+                "     ◆ Claude Code             ↻",
+                "     ◆ Fixture agent     ? input",
+                "   ▾ SHELLS                    +",
+                "     ❯ zsh                     ↻",
+                "›    ❯ cargo watch             ↻",
+                "   ▾ FILES                     +",
                 "     All │ Changed   ⌕ filter",
-                "    ▸ scryne             main ↑1",
-                "    ▸ fresh",
-                "    + Add folder…",
+                "     ▸ scryne            main ↑1",
+                "     ▸ fresh",
+                "     + Add folder…",
                 " ▸ ◇ theme-roles             ● 1",
                 "",
                 " ▣ build-host              ssh ●",
@@ -2200,10 +2322,10 @@ mod tests {
         assert_eq!(at(27, 4).fg, tokyo.of(Role::AttentionInput).fg);
         assert_eq!(at(31, 3).fg, tokyo.of(Role::AttentionRunning).fg);
         // The selected row on surface.selected, its name in text.accent.
-        assert_eq!(at(6, 7).bg, bg(Role::SurfaceSelected));
-        assert_eq!(at(6, 7).fg, tokyo.of(Role::TextAccent).fg);
+        assert_eq!(at(7, 7).bg, bg(Role::SurfaceSelected));
+        assert_eq!(at(7, 7).fg, tokyo.of(Role::TextAccent).fg);
         assert_eq!(at(0, 7).fg, tokyo.of(Role::TextAccent).fg, "the caret");
-        assert_eq!(at(6, 6).fg, tokyo.of(Role::Text).fg, "a row not selected");
+        assert_eq!(at(7, 6).fg, tokyo.of(Role::Text).fg, "a row not selected");
         // The filter bar: All chosen, filled with text.soft while Projects
         // is not focused; Changed on surface.selected; the field's word muted.
         let soft = tokyo.filled(Role::TextSoft);
@@ -2238,12 +2360,12 @@ mod tests {
             [
                 "▾ ◇ tab-strip           ? 1 ± 3",
                 "  ◆ Fixture agent       ? input",
-                "  SHELLS                      +",
-                "   ❯ zsh                      ↻",
-                "   ❯ cargo watch              ↻",
-                "  FILES                       +",
+                "  ▾ SHELLS                    +",
+                "    ❯ zsh                     ↻",
+                "    ❯ cargo watch             ↻",
+                "  ▾ FILES                     +",
                 "    All │ Changed   ⌕ filter",
-                "   ▸ scryne             main ↑1",
+                "    ▸ scryne            main ↑1",
             ]
         );
         // One shell too: neither group has a label.
@@ -2260,9 +2382,9 @@ mod tests {
                 "▾ ◇ tab-strip               ± 3",
                 "  + New agent here",
                 "  + New shell here",
-                "  FILES                       +",
+                "  ▾ FILES                     +",
                 "    All │ Changed   ⌕ filter",
-                "   ▸ scryne             main ↑1"
+                "    ▸ scryne            main ↑1"
             ]
         );
     }
@@ -2298,9 +2420,9 @@ mod tests {
                 "▸ ◇ notes",
                 "  No project",
                 "  ◆ loose agent                ○ exited",
-                "  SHELLS",
-                "   ❯ loose shell                      ↻",
-                "   ❯ other shell                      ↻",
+                "  ▾ SHELLS",
+                "    ❯ loose shell                     ↻",
+                "    ❯ other shell                     ↻",
             ],
             "No project's labels have no `+`"
         );
@@ -2338,22 +2460,22 @@ mod tests {
         let mut nav = Navigator::default();
         nav.activate("alpha", &id("p1"));
         let glyphs = glyphs();
-        let entries = nav.entries(&workspaces, look(&glyphs), 32);
+        let entries = nav.entries(&workspaces, look(&glyphs), 33);
         assert_eq!(
             &texts(&entries)[2..7],
             [
-                "  SHELLS                      +",
-                "   ❯ zsh  app                 ↻",
-                "   ❯ zsh  docs                ↻",
-                "   ❯ a shell with a long name ↻",
-                "   ❯ cargo  atlas             ↻",
+                "  ▾ SHELLS                     +",
+                "    ❯ zsh  app                 ↻",
+                "    ❯ zsh  docs                ↻",
+                "    ❯ a shell with a long name ↻",
+                "    ❯ cargo  atlas             ↻",
             ]
         );
         // Too narrow for the folder: a shared name keeps it and is cut.
-        let entries = nav.entries(&workspaces, look(&glyphs), 15);
+        let entries = nav.entries(&workspaces, look(&glyphs), 16);
         let rows = texts(&entries);
-        assert_eq!(&rows[3..5], ["   ❯ zsh  a… ↻", "   ❯ zsh  d… ↻"]);
-        assert_eq!(rows[6], "   ❯ cargo   ↻", "a name of its own drops the folder");
+        assert_eq!(&rows[3..5], ["    ❯ zsh  a… ↻", "    ❯ zsh  d… ↻"]);
+        assert_eq!(rows[6], "    ❯ cargo   ↻", "a name of its own drops the folder");
         assert_eq!(entries[3].whole.as_deref(), Some("❯ zsh  app"));
         // The full path is where the status line finds it.
         let row = workspaces[0].row("session", &id("s22")).unwrap();
@@ -2387,8 +2509,8 @@ mod tests {
         let glyphs = glyphs();
         let shown = texts(&nav.entries(&workspaces, look(&glyphs), 40));
         assert_eq!(shown[1], "▾ ◇ atlas", "no attention badge: {shown:#?}");
-        assert!(shown.contains(&"   ❯ reviewer                   ○ ended".to_string()), "{shown:#?}");
-        assert!(shown.contains(&"   ❯ quit                        ○ done".to_string()), "{shown:#?}");
+        assert!(shown.contains(&"    ❯ reviewer                  ○ ended".to_string()), "{shown:#?}");
+        assert!(shown.contains(&"    ❯ quit                       ○ done".to_string()), "{shown:#?}");
         assert!(super::super::attention::items(&workspaces).iter().all(|item| item.need != summary::Need::Error));
     }
 
@@ -2701,10 +2823,10 @@ mod tests {
                 "▾ ◇ atlas  main ↑1",
                 "  + New agent here",
                 "  + New shell here",
-                "  FILES                               +",
+                "  ▾ FILES                             +",
                 "    All │ Changed   ⌕ filter",
-                "   ▸ docs",
-                "     · README.md"
+                "    ▸ docs",
+                "      · README.md"
             ]
         );
         assert_eq!(nav.shown_folders(&workspaces), [("alpha".into(), id("p1"), id("r1"), Vec::new())]);
@@ -2719,12 +2841,12 @@ mod tests {
                 "▾ ◇ notes",
                 "  + New agent here",
                 "  + New shell here",
-                "  FILES                               +",
+                "  ▾ FILES                             +",
                 "    All │ Changed   ⌕ filter",
-                "   ▸ notes  one                 main ↓2",
-                "   ▸ notes  two                 0123456",
-                "   ▸ plain",
-                "   + Add folder…",
+                "    ▸ notes  one                main ↓2",
+                "    ▸ notes  two                0123456",
+                "    ▸ plain",
+                "    + Add folder…",
             ]
         );
         assert!(nav.shown_folders(&workspaces).is_empty(), "nothing listed while collapsed");
@@ -2733,7 +2855,7 @@ mod tests {
         assert_eq!(nav.shown_folders(&workspaces), [("alpha".into(), id("p2"), id("r4"), Vec::new())]);
         list(&mut workspaces[0], "r4", &[], &[("todo.md", false, false, false)]);
         let shown = texts(&nav.entries(&workspaces, look(&glyphs), 40));
-        assert_eq!(&shown[9..], ["   ▾ plain", "       · todo.md", "   + Add folder…"]);
+        assert_eq!(&shown[9..], ["    ▾ plain", "        · todo.md", "    + Add folder…"]);
 
         // Ahead and behind in ASCII are words.
         let ascii = Glyphs::new(GlyphSet::Ascii, &BTreeMap::new()).0;
@@ -2794,18 +2916,18 @@ mod tests {
         assert_eq!(
             &text(&buffer)[4..16],
             [
-                "   FILES                       +",
+                "   ▾ FILES                     +",
                 "     All │ Changed   ⌕ filter",
-                "    ▸ .github",
-                "    ▸ src                      ±",
-                "    ▸ target",
-                "      · .env",
-                "      · added.rs               A",
-                "      · c.md                   U",
-                "      · debug.log              !",
-                "      · README.md              M",
-                "      · renamed.md             R",
-                "      · Zed.md",
+                "     ▸ .github",
+                "     ▸ src                     ±",
+                "     ▸ target",
+                "       · .env",
+                "       · added.rs              A",
+                "       · c.md                  U",
+                "       · debug.log             !",
+                "       · README.md             M",
+                "       · renamed.md            R",
+                "       · Zed.md",
             ]
         );
         let at = |x: u16, y: u16| buffer.cell((x, y)).unwrap().style().fg;
@@ -2815,11 +2937,11 @@ mod tests {
         assert_eq!(at(31, 12), tokyo.of(Role::GitIgnored).fg);
         assert_eq!(at(31, 13), tokyo.of(Role::GitModified).fg);
         assert_eq!(at(31, 14), tokyo.of(Role::GitRenamed).fg);
-        assert_eq!(at(8, 12), tokyo.of(Role::GitIgnored).fg, "an ignored file's name");
-        assert_eq!(at(6, 8), tokyo.of(Role::GitIgnored).fg, "an ignored folder's name");
-        assert_eq!(at(6, 6), tokyo.of(Role::TextMuted).fg, "a hidden folder's name");
-        assert_eq!(at(8, 9), tokyo.of(Role::TextMuted).fg, "a hidden file's name");
-        assert_eq!(at(8, 15), tokyo.of(Role::Text).fg, "an unchanged file's name");
+        assert_eq!(at(9, 12), tokyo.of(Role::GitIgnored).fg, "an ignored file's name");
+        assert_eq!(at(7, 8), tokyo.of(Role::GitIgnored).fg, "an ignored folder's name");
+        assert_eq!(at(7, 6), tokyo.of(Role::TextMuted).fg, "a hidden folder's name");
+        assert_eq!(at(9, 9), tokyo.of(Role::TextMuted).fg, "a hidden file's name");
+        assert_eq!(at(9, 15), tokyo.of(Role::Text).fg, "an unchanged file's name");
         // Untracked deep below: each folder above it marked, the file `?`.
         let mut workspaces = workspaces;
         list(&mut workspaces[0], "r1", &["src"], &[("deep", true, false, false)]);
@@ -2830,8 +2952,8 @@ mod tests {
         let glyphs = glyphs();
         let shown = texts(&nav.entries(&workspaces, look(&glyphs), 32));
         let at = |name: &str| shown.iter().find(|row| row.contains(name)).unwrap().clone();
-        assert_eq!(at("deep"), "     ▾ deep                   ±");
-        assert_eq!(at("new.rs"), "         · new.rs             ?");
+        assert_eq!(at("deep"), "      ▾ deep                  ±");
+        assert_eq!(at("new.rs"), "          · new.rs            ?");
     }
 
     /// Git names an untracked folder (`bulk/`), not the files in it: All
@@ -2865,10 +2987,10 @@ mod tests {
         assert_eq!(
             &shown[files + 1..files + 5],
             [
-                "   ▾ bulk                     ±",
-                "     ▸ deep                   ±",
-                "       · f1.bin               ?",
-                "     · README.md              M",
+                "    ▾ bulk                    ±",
+                "      ▸ deep                  ±",
+                "        · f1.bin              ?",
+                "      · README.md             M",
             ]
         );
 
@@ -2884,11 +3006,11 @@ mod tests {
         assert_eq!(
             &shown[files + 1..files + 6],
             [
-                "   ▾ bulk                     ±",
-                "     ▾ deep                   ±",
-                "         Listing…",
-                "       · f1.bin               ?",
-                "     · README.md              M",
+                "    ▾ bulk                    ±",
+                "      ▾ deep                  ±",
+                "          Listing…",
+                "        · f1.bin              ?",
+                "      · README.md             M",
             ]
         );
         list(
@@ -2901,15 +3023,15 @@ mod tests {
         assert_eq!(
             &shown[files + 1..files + 6],
             [
-                "   ▾ bulk                     ±",
-                "     ▾ deep                   ±",
-                "         · y.md               ?",
-                "       · f1.bin               ?",
-                "     · README.md              M",
+                "    ▾ bulk                    ±",
+                "      ▾ deep                  ±",
+                "          · y.md              ?",
+                "        · f1.bin              ?",
+                "      · README.md             M",
             ],
             "an ignored file is no change"
         );
-        assert_eq!(shown.get(files + 6).map(String::as_str), Some("   + Add folder…"));
+        assert_eq!(shown.get(files + 6).map(String::as_str), Some("    + Add folder…"));
     }
 
     /// The filter bar's chosen segment is filled with `border.focused`
@@ -2928,15 +3050,15 @@ mod tests {
         let look = Look { glyphs: &glyphs, styles: &tokyo, now: Instant::now(), focused: true };
         let entries = nav.entries(&workspaces, look, 32);
         let shown = texts(&entries);
-        let files = shown.iter().position(|row| row.starts_with("  FILES")).unwrap();
+        let files = shown.iter().position(|row| row.starts_with("  ▾ FILES")).unwrap();
         assert_eq!(
             &shown[files + 1..files + 6],
             [
                 "    All │ Changed   ⌕ filter",
-                "   ▾ scryne             main ↑1",
-                "       · a.rs                 M",
-                "       · b.rs                 M",
-                "       · c.md                 M",
+                "    ▾ scryne            main ↑1",
+                "        · a.rs                M",
+                "        · b.rs                M",
+                "        · c.md                M",
             ]
         );
         assert!(!shown.iter().any(|row| row.contains("fresh")), "{shown:?}");
@@ -2986,10 +3108,10 @@ mod tests {
         let glyphs = glyphs();
         let shown = texts(&nav.entries(&workspaces, look(&glyphs), 40));
         assert_eq!(&shown[2..4], ["  + New agent here", "  + New shell here"]);
-        assert_eq!(&shown[6..], ["   ▸ .github", "     · .env", "     · README.md", "   + Add folder…"]);
+        assert_eq!(&shown[6..], ["    ▸ .github", "      · .env", "      · README.md", "    + Add folder…"]);
         nav.change_filter("alpha", &id("p1"), |filter| filter.hidden = false);
         let shown = texts(&nav.entries(&workspaces, look(&glyphs), 40));
-        assert_eq!(&shown[6..], ["     · README.md", "   + Add folder…"]);
+        assert_eq!(&shown[6..], ["      · README.md", "    + Add folder…"]);
     }
 
     /// A folder lists its first 2000 entries, then says how many more the
@@ -3025,8 +3147,8 @@ mod tests {
         nav.activate("alpha", &id("p1"));
         let glyphs = glyphs();
         let shown = texts(&nav.entries(&[alpha], look(&glyphs), 60));
-        assert_eq!(shown[shown.len() - 2], "     5 more entries; Find file reaches them");
-        assert_eq!(shown.last().map(String::as_str), Some("   + Add folder…"));
+        assert_eq!(shown[shown.len() - 2], "      5 more entries; Find file reaches them");
+        assert_eq!(shown.last().map(String::as_str), Some("    + Add folder…"));
         assert_eq!(shown.len(), 2 + 2 + 2 + 2000 + 2);
     }
 

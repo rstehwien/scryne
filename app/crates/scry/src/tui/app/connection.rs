@@ -12,6 +12,7 @@ use crate::tui::layout::Role;
 use crate::tui::link::Command;
 use crate::tui::model::{Link, Message, Term as TermEvent, Update, Workspace};
 use crate::tui::panels::{ProjectRef, Resource};
+use crate::tui::sessions;
 use crate::tui::terminal::Attach;
 
 /// What a resize another client's control refused says. It is not
@@ -143,6 +144,7 @@ impl App {
             self.syncing.reported_focus = None;
         }
         self.documents_lost(name);
+        self.resumes_lost(name);
         self.saves_lost(name);
         self.folders_lost(name);
         let lost: Vec<u64> = self
@@ -310,10 +312,15 @@ impl App {
             let Some(index) = index_of(&self.workspaces, &key.0) else { continue };
             let Ok(id) = Id::new(&key.1) else { continue };
             let space = &self.workspaces[index];
-            if !space.live() || space.row("session", &id).is_none() {
+            let Some(row) = space.row("session", &id).filter(|_| space.live()) else { continue };
+            let gone = sessions::gone(row);
+            let term = self.terms.entry(key).or_default();
+            if gone {
+                // Nothing to attach to; a screen shown before stays.
+                term.attach = Attach::Ended;
+                term.stale = None;
                 continue;
             }
-            let term = self.terms.entry(key).or_default();
             if term.attach == Attach::None {
                 term.attach = Attach::Requested;
                 effects.push(Effect::Link(index, Command::Attach(id)));
