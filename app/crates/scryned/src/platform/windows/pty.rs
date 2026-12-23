@@ -24,7 +24,7 @@ use windows_sys::Win32::System::Threading::{
     CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DeleteProcThreadAttributeList,
     EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess, INFINITE, InitializeProcThreadAttributeList,
     LPPROC_THREAD_ATTRIBUTE_LIST, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, PROCESS_INFORMATION, ResumeThread,
-    STARTF_USESTDHANDLES, STARTUPINFOEXW, UpdateProcThreadAttribute, WaitForSingleObject,
+    STARTF_USESTDHANDLES, STARTUPINFOEXW, TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject,
 };
 
 use super::{check, wide};
@@ -79,13 +79,18 @@ impl Console {
         Ok(Self(Mutex::new(Some(console))))
     }
 
-    fn handle(&self) -> io::Result<HPCON> {
-        self.0.lock().expect("the console lock is not poisoned").ok_or_else(closed)
+    /// Calls `work` with the open console, which cannot close meanwhile.
+    fn with<T>(&self, work: impl FnOnce(HPCON) -> io::Result<T>) -> io::Result<T> {
+        let console = self.0.lock().expect("the console lock is not poisoned");
+        work(console.ok_or_else(closed)?)
     }
 
     /// Closes the console: its programs get `CTRL_CLOSE_EVENT`.
     fn close(&self) {
-        if let Some(console) = self.0.lock().expect("the console lock is not poisoned").take() {
+        // The lock is let go first: closing can wait for the output to be
+        // read, and a resize meanwhile is refused rather than kept waiting.
+        let console = self.0.lock().expect("the console lock is not poisoned").take();
+        if let Some(console) = console {
             // SAFETY: the console is open and is closed exactly once.
             unsafe { ClosePseudoConsole(console) };
         }
@@ -104,9 +109,11 @@ impl Drop for Console {
 
 impl Terminal for Arc<Console> {
     fn resize(&self, size: Size) -> io::Result<()> {
-        // SAFETY: the console is open while the lock's value is Some.
-        let result = unsafe { ResizePseudoConsole(self.handle()?, coord(size)) };
-        if result < 0 { Err(io::Error::from_raw_os_error(result)) } else { Ok(()) }
+        self.with(|console| {
+            // SAFETY: the console stays open while `with` holds the lock.
+            let result = unsafe { ResizePseudoConsole(console, coord(size)) };
+            if result < 0 { Err(io::Error::from_raw_os_error(result)) } else { Ok(()) }
+        })
     }
 }
 
@@ -215,7 +222,7 @@ fn plain_name(name: &str) -> bool {
 }
 
 fn start(launch: &Launch, console: &Console, job: &OwnedHandle) -> io::Result<WindowsProcess> {
-    let mut attributes = Attributes::new(console.handle()?)?;
+    let mut attributes = console.with(Attributes::new)?;
     // SAFETY: the structure is plain data; zero is its empty value.
     let mut startup: STARTUPINFOEXW = unsafe { std::mem::zeroed() };
     startup.StartupInfo.cb = u32::try_from(size_of::<STARTUPINFOEXW>()).expect("the structure is small");
@@ -249,17 +256,22 @@ fn start(launch: &Launch, console: &Console, job: &OwnedHandle) -> io::Result<Wi
     // SAFETY: CreateProcessW returned two open handles this function owns.
     let (process, thread) =
         unsafe { (OwnedHandle::from_raw_handle(info.hProcess), OwnedHandle::from_raw_handle(info.hThread)) };
-    // SAFETY: both handles are open.
-    if let Err(error) = check(unsafe { AssignProcessToJobObject(job.as_raw_handle(), process.as_raw_handle()) }) {
-        // SAFETY: the job is open; ending it ends the suspended process.
-        unsafe { TerminateJobObject(job.as_raw_handle(), 1) };
-        return Err(error);
-    }
+    contain(job, &process)?;
     // SAFETY: the thread is open and suspended once.
     if unsafe { ResumeThread(thread.as_raw_handle()) } == u32::MAX {
         return Err(io::Error::last_os_error());
     }
     Ok(WindowsProcess { process, id: info.dwProcessId })
+}
+
+/// Puts `process` in `job`, or ends it: outside the job nothing else would
+/// end a process that is still suspended.
+fn contain(job: &OwnedHandle, process: &OwnedHandle) -> io::Result<()> {
+    // SAFETY: both handles are open.
+    check(unsafe { AssignProcessToJobObject(job.as_raw_handle(), process.as_raw_handle()) }).inspect_err(|_| {
+        // SAFETY: the process handle is open.
+        unsafe { TerminateProcess(process.as_raw_handle(), 1) };
+    })
 }
 
 /// `argv` as one command line, quoted the way the C runtime splits it.
@@ -357,6 +369,7 @@ impl Ender for Job {
 mod tests {
     use std::collections::BTreeMap;
     use std::io::Read;
+    use std::os::windows::io::AsHandle;
 
     use super::*;
 
@@ -445,5 +458,38 @@ mod tests {
         let plain = format!("cwd=[{}]", verbatim.trim_start_matches(r"\\?\").trim_end_matches('\\'));
         let (shown, output) = shows(&cmd("echo cwd=[%CD%]", Some(dir.clone()), &[]), &plain);
         assert!(shown, "wanted {plain} in {output:?}");
+    }
+
+    #[test]
+    fn a_process_its_job_refuses_is_ended() {
+        let system_root = std::env::var("SystemRoot").unwrap();
+        let mut child = std::process::Command::new(format!(r"{system_root}\System32\ping.exe"))
+            .args(["-n", "60", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let process = child.as_handle().try_clone_to_owned().unwrap();
+        // A pipe is not a job, so the assignment fails.
+        let (not_a_job, _write) = pipe().unwrap();
+        assert!(contain(&not_a_job, &process).is_err());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let mut ended = child.try_wait().unwrap();
+        while ended.is_none() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            ended = child.try_wait().unwrap();
+        }
+        let _ = child.kill();
+        assert_eq!(ended.and_then(|status| status.code()), Some(1));
+    }
+
+    #[test]
+    fn a_closed_console_refuses_a_resize() {
+        let (input, _input_write) = pipe().unwrap();
+        let (output_read, output) = pipe().unwrap();
+        let console = Arc::new(Console::new(Size { cols: 80, rows: 24 }, &input, &output).unwrap());
+        drop((input, output, output_read));
+        console.resize(Size { cols: 90, rows: 30 }).unwrap();
+        console.close();
+        assert_eq!(console.resize(Size { cols: 80, rows: 24 }).unwrap_err().kind(), io::ErrorKind::BrokenPipe);
     }
 }

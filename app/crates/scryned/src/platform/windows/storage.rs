@@ -250,6 +250,10 @@ pub fn private_dir(dir: &Path) -> io::Result<()> {
     }
     let handle = open_dir(dir)?;
     not_a_link(dir, &handle)?;
+    // Opening for backup semantics opens files as well.
+    if !handle.metadata()?.is_dir() {
+        return Err(unsafe_storage(dir, "it is not a directory"));
+    }
     if !created {
         // An existing directory must already be this user's; its DACL is
         // then tightened, like a Unix mode.
@@ -351,6 +355,18 @@ mod tests {
             check_private(&made, handle.as_raw_handle(), &user).unwrap();
         }
         private_dir(&dir.join("state")).unwrap();
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_file_is_not_a_private_directory() {
+        let dir = std::env::temp_dir().join(format!("scryned-private-file-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        private_dir(&dir).unwrap();
+        let file = dir.join("state");
+        fs::write(&file, b"kept").unwrap();
+        assert!(private_dir(&file).is_err());
+        assert_eq!(fs::read(&file).unwrap(), b"kept");
         fs::remove_dir_all(&dir).unwrap();
     }
 }
