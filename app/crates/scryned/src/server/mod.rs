@@ -21,9 +21,10 @@ use scryne_protocol::rpc::{Close, CloseCode};
 use scryne_protocol::types::{Id, Time, VERSION, Version};
 use scryne_protocol::{PATH, SUBPROTOCOL};
 use tokio::net::TcpListener;
-use tokio::sync::mpsc;
+use tokio::sync::{Semaphore, mpsc};
 use tokio::time::Instant;
 use tokio_rustls::TlsAcceptor;
+use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::handshake::server::{Callback, ErrorResponse, Request, Response};
 use tokio_tungstenite::tungstenite::http::{HeaderValue, StatusCode};
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
@@ -40,6 +41,9 @@ use bucket::Bucket;
 
 /// How long TLS and the upgrade may take.
 pub const HANDSHAKE: Duration = Duration::from_secs(10);
+
+/// The wait after a socket could not be accepted.
+const ACCEPT_RETRY: Duration = Duration::from_millis(100);
 
 /// The platform adapters a daemon runs with.
 pub struct Adapters {
@@ -452,16 +456,32 @@ impl Shared {
 }
 
 /// Serves one TCP listener until the task is dropped, each connection with
-/// the acceptor current when it arrives.
+/// the acceptor current when it arrives. At most `limits.connections` are
+/// between arriving and upgraded, which the connection limits do not count
+/// yet; more wait to be accepted until one is through or times out.
 pub async fn accept(shared: Arc<Shared>, listener: TcpListener, tls: reload::Acceptor) {
+    let most = usize::try_from(shared.limits.connections).unwrap_or(Semaphore::MAX_PERMITS);
+    let handshakes = Arc::new(Semaphore::new(most.clamp(1, Semaphore::MAX_PERMITS)));
     loop {
-        let Ok((tcp, address)) = listener.accept().await else { continue };
+        let permit = Arc::clone(&handshakes).acquire_owned().await.expect("the semaphore is never closed");
+        let (tcp, address) = match listener.accept().await {
+            Ok(accepted) => accepted,
+            Err(error) => {
+                // Out of file descriptors, say: the next try would fail too.
+                crate::log!("accepting a connection: {error}");
+                tokio::time::sleep(ACCEPT_RETRY).await;
+                continue;
+            }
+        };
         let _ = tcp.set_nodelay(true);
         let tls: TlsAcceptor = tls.lock().expect("acceptor lock").clone();
         let shared = Arc::clone(&shared);
         tokio::spawn(async move {
             let Ok(Ok(stream)) = tokio::time::timeout(HANDSHAKE, tls.accept(tcp)).await else { return };
-            upgrade(shared, stream, Some(address)).await;
+            let peer = Some(address.ip());
+            let Some(ws) = handshake(&shared, stream, peer).await else { return };
+            drop(permit);
+            connection::run(shared, ws, peer).await;
         });
     }
 }
@@ -494,27 +514,37 @@ impl Callback for Upgrade {
     }
 }
 
-/// Upgrades an accepted stream and runs the connection.
-pub async fn upgrade<S>(shared: Arc<Shared>, stream: S, address: Option<SocketAddr>)
+/// Upgrades an accepted stream; the connection then holds its slots.
+async fn handshake<S>(shared: &Arc<Shared>, stream: S, peer: Option<IpAddr>) -> Option<WebSocketStream<S>>
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
 {
-    let peer = address.map(|address| address.ip());
     let admitted = Arc::new(AtomicBool::new(false));
-    let callback = Upgrade { shared: Arc::clone(&shared), peer, admitted: Arc::clone(&admitted) };
+    let callback = Upgrade { shared: Arc::clone(shared), peer, admitted: Arc::clone(&admitted) };
     let config = shared.websocket_config();
     let upgraded = tokio::time::timeout(
         HANDSHAKE,
         tokio_tungstenite::accept_hdr_async_with_config(stream, callback, Some(config)),
     )
     .await;
-    match upgraded {
-        Ok(Ok(ws)) => connection::run(shared, ws, peer).await,
-        _ if admitted.load(Ordering::SeqCst) => {
-            shared.release_unauthenticated();
-            shared.release_connection();
-        }
-        _ => {}
+    if let Ok(Ok(ws)) = upgraded {
+        return Some(ws);
+    }
+    if admitted.load(Ordering::SeqCst) {
+        shared.release_unauthenticated();
+        shared.release_connection();
+    }
+    None
+}
+
+/// Upgrades an accepted stream and runs the connection.
+pub async fn upgrade<S>(shared: Arc<Shared>, stream: S, address: Option<SocketAddr>)
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
+    let peer = address.map(|address| address.ip());
+    if let Some(ws) = handshake(&shared, stream, peer).await {
+        connection::run(shared, ws, peer).await;
     }
 }
 

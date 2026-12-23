@@ -458,6 +458,7 @@ impl Connection {
         if request.method.starts_with("stream.")
             && let Some(response) = self.stream_call(&request)
         {
+            self.ids.complete(&id);
             return Ok(Reply::Now(response));
         }
         let per_connection = usize::try_from(self.shared.limits.requests_per_connection).unwrap_or(usize::MAX);

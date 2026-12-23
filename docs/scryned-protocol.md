@@ -1636,7 +1636,7 @@ on a message counts decompressed bytes.
 | `textMessageBytes` | 1048576 | Reassembled text/batch; close 1009 before dispatch |
 | `binaryPayloadBytes` | 65536 | Excludes 16-byte header; close 1009 |
 | `jsonDepth`, `batchItems` | 32, 16 | Reject before expensive decoding/dispatch |
-| `connections`, `unauthenticatedConnections` | 32, 8 | Per daemon; refuse upgrade; not reserved for an IP |
+| `connections`, `unauthenticatedConnections` | 32, 8 | Per daemon; refuse upgrade; not reserved for an IP. Each listener also has at most `connections` sockets in TLS or the upgrade; more wait to be accepted |
 | `authAttemptsPerMinute` | 60 | Per daemon and peer, burst 10; HTTP 429 with `Retry-After` seconds, then backoff; no secret-bearing diagnostics |
 | `requestsPerConnection`, `requestsGlobal` | 32, 256 | In-flight request members; limit before dispatch |
 | `requestsPerSecond` | 100 | Per connection token bucket, burst 200; `connection.ping`, `stream.credit`, `stream.finish` and `terminal.focus` are exempt and counted by `controlPerSecond` instead; repeated abuse closes 1008 |

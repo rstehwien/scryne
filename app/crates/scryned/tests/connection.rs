@@ -18,7 +18,7 @@ use scryned::server::{self, Shared};
 use scryned::settings::Settings;
 use scryned::workspace::Workspace;
 use serde_json::{Value, json};
-use tokio::io::DuplexStream;
+use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
 use tokio::time::Instant;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -356,6 +356,49 @@ async fn connection_and_authentication_limits() {
     // Two attempts a minute from this peer: the third upgrade is refused 429.
     let refused = upgrade(&daemon, "/rpc", &[("sec-websocket-protocol", "scryne.rpc")]).await;
     assert!(matches!(refused, Err(tungstenite::Error::Http(r)) if r.status() == 429));
+}
+
+/// A stream call's request ID is forgotten with the rest of the history,
+/// not held for as long as the connection is open.
+#[tokio::test]
+async fn a_stream_calls_request_id_leaves_the_history() {
+    let daemon = daemon_with(Limits { request_id_history: 4, ..Limits::default() }, &[]);
+    let mut ws = ready(&daemon, &daemon.secret).await;
+    let cancelled = call(&mut ws, "s1", "stream.cancel", json!({"stream": 7})).await;
+    assert_eq!(cancelled["result"], json!({"cancelled": false}), "{cancelled}");
+    for i in 0..5 {
+        call(&mut ws, &format!("p{i}"), "connection.ping", json!({"nonce": "n"})).await;
+    }
+    send(&mut ws, &json!({"jsonrpc":"2.0","id":"s1","method":"connection.ping","params":{"nonce":"n"}})).await;
+    let reply = next(&mut ws).await.expect("the ID may be used again");
+    assert_eq!(reply["result"]["nonce"], "n");
+}
+
+/// Sockets that never finish TLS count: past the connection limit the next
+/// waits until one ends, so they cannot pile up.
+#[tokio::test]
+async fn stalled_handshakes_are_bounded() {
+    let daemon = daemon_with(Limits { connections: 1, unauthenticated_connections: 1, ..Limits::default() }, &[]);
+    let now = Time::from_unix_millis(T0);
+    let identity = scryned::tls::generate(&["localhost".to_string()], &now).unwrap();
+    let tls = tokio_rustls::TlsAcceptor::from(identity.server_config().unwrap());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let acceptor = Arc::new(std::sync::Mutex::new(tls));
+    let serving = tokio::spawn(server::accept(Arc::clone(&daemon.shared), listener, acceptor));
+
+    let stalled = tokio::net::TcpStream::connect(address).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    // Not TLS: the daemon answers with an alert, or closes, once it reads it.
+    let mut next = tokio::net::TcpStream::connect(address).await.unwrap();
+    next.write_all(b"this is no TLS client hello\r\n").await.unwrap();
+    let mut answer = [0; 16];
+    let early = tokio::time::timeout(Duration::from_millis(500), next.read(&mut answer)).await;
+    assert!(early.is_err(), "served beside a stalled handshake: {early:?}");
+    drop(stalled);
+    let served = tokio::time::timeout(Duration::from_secs(5), next.read(&mut answer)).await;
+    assert!(served.is_ok(), "served once the stalled one ended");
+    serving.abort();
 }
 
 #[tokio::test]
