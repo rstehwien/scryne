@@ -1362,7 +1362,8 @@ with `expectedRevision` it is checked as `file.read` checks a revision, and
 a different file conflicts with the current revision in `details`. Pages
 bind the listing to the archive's revision, so a cursor from before the
 archive changed returns `historyLost`. A listing holds at most 100,000
-entries; past that it stops, and every page says `truncated: true`.
+entries, and a compressed tar is decompressed to at most 4 GiB; past either
+it stops, and every page says `truncated: true`.
 `total` counts the entries listed. A file of no known format is
 `unsupported`; one whose format is known but whose bytes do not read is
 `io` with `details.reason` `"corrupt"`; a compressed stream needing a window
@@ -1683,6 +1684,8 @@ An archive listing (`file.archive`, 0.4) holds at most 100,000 entries, a
 fixed bound that is not a `limits` key: past it the listing stops and every
 page says `truncated: true`. Decompressing an archive's stream to list it
 needs at most a 128 MiB window; a stream that needs more is `unsupported`.
+It reads at most 4 GiB of decompressed bytes, also a fixed bound; past them
+the listing is `truncated` the same way.
 The daemon keeps the last four listings by revision, so paging one reads
 the archive once.
 

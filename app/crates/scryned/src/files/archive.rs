@@ -2,9 +2,10 @@
 //! plain or compressed with gzip, xz or zstd. The format comes from the
 //! file's name, else from its first bytes. A zip's listing is its central
 //! directory; a tar's is read as a stream, each entry's data skipped and
-//! nothing extracted. A listing stops at [`ENTRIES`] entries, and the last
-//! few listings are kept by revision, so paging one reads the archive once.
+//! nothing extracted. A listing stops at [`ENTRIES`] entries or
+//! [`DECOMPRESSED`] bytes, and the last few listings are kept by revision, so paging one reads the archive once.
 
+use std::cell::Cell;
 use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
@@ -27,6 +28,11 @@ pub const ENTRIES: usize = 100_000;
 /// at most 64 MiB.
 const WINDOW: u64 = 128 * 1024 * 1024;
 
+/// The most bytes a compressed stream is decompressed to for its listing;
+/// past them the listing is `truncated`. A tar holds its entries' headers
+/// between their data, so reaching an entry decompresses all before it.
+const DECOMPRESSED: u64 = 4 * 1024 * 1024 * 1024;
+
 /// Listings kept for paging.
 const KEPT: usize = 4;
 
@@ -38,7 +44,8 @@ const LAST_SECOND: u64 = 253_402_300_800;
 #[derive(Debug, Default)]
 pub struct Listing {
     pub entries: Vec<ArchiveEntry>,
-    /// The archive holds more than [`ENTRIES`] entries.
+    /// The archive holds more than [`ENTRIES`] entries, or decompresses to
+    /// more than [`DECOMPRESSED`] bytes.
     pub truncated: bool,
 }
 
@@ -194,19 +201,52 @@ fn zip_listing<R: Read + Seek>(file: R, bound: usize) -> Result<Listing, RpcErro
     Ok(listing)
 }
 
-/// Up to `bound` entries of a tar's `entries`. A first header that does
+/// A decompressed stream that fails once `left` bytes were read from it.
+struct Budget<'a, R> {
+    stream: R,
+    left: &'a Cell<u64>,
+}
+
+impl<R: Read> Read for Budget<'_, R> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let left = self.left.get();
+        if left == 0 {
+            return Err(io::Error::other("the archive decompresses to more than is read"));
+        }
+        let room = usize::try_from(left).unwrap_or(usize::MAX).min(buffer.len());
+        let read = self.stream.read(&mut buffer[..room])?;
+        self.left.set(left - u64::try_from(read).expect("usize fits u64"));
+        Ok(read)
+    }
+}
+
+/// [`tar_listing`] of a compressed tar, `truncated` after `most`
+/// decompressed bytes.
+fn compressed_listing<R: Read>(stream: R, bound: usize, guessed: bool, most: u64) -> Result<Listing, RpcError> {
+    let left = Cell::new(most);
+    let mut archive = tar::Archive::new(Budget { stream, left: &left });
+    tar_listing(archive.entries(), bound, guessed, &|| left.get() == 0)
+}
+
+/// Up to `bound` entries of a tar's `entries`, fewer when an entry does not
+/// read because the stream is `spent`. A first header that does
 /// not read means the stream holds no tar: `unsupported` when only its
 /// first bytes said it would, else `corrupt`.
 fn tar_listing<R: Read>(
     entries: io::Result<tar::Entries<'_, R>>,
     bound: usize,
     guessed: bool,
+    spent: &dyn Fn() -> bool,
 ) -> Result<Listing, RpcError> {
     let mut listing = Listing::default();
     let entries = entries.map_err(|error| fs_error(&error, "Reading the archive"))?;
     for entry in entries {
         let entry = match entry {
             Ok(entry) => entry,
+            Err(_) if spent() => {
+                listing.truncated = true;
+                break;
+            }
             Err(error) if error.kind() == io::ErrorKind::OutOfMemory => return Err(too_large()),
             Err(_) if guessed && listing.entries.is_empty() => return Err(unsupported("Not an archive")),
             Err(error) => return Err(corrupt(&error)),
@@ -240,7 +280,12 @@ fn tar_listing<R: Read>(
 
 /// Lists the archive in `file`, named `name`, up to `bound` entries:
 /// `unsupported` when neither its name nor its first bytes give a format.
-pub fn list<R: Read + Seek>(name: &str, mut file: R, bound: usize) -> Result<Listing, RpcError> {
+pub fn list<R: Read + Seek>(name: &str, file: R, bound: usize) -> Result<Listing, RpcError> {
+    list_within(name, file, bound, DECOMPRESSED)
+}
+
+/// [`list`], decompressing at most `most` bytes.
+fn list_within<R: Read + Seek>(name: &str, mut file: R, bound: usize, most: u64) -> Result<Listing, RpcError> {
     let read = |error: io::Error| fs_error(&error, "Reading the archive");
     let mut head = Vec::with_capacity(512);
     (&mut file).take(512).read_to_end(&mut head).map_err(read)?;
@@ -251,15 +296,14 @@ pub fn list<R: Read + Seek>(name: &str, mut file: R, bound: usize) -> Result<Lis
     };
     match format {
         Format::Zip => zip_listing(file, bound),
-        Format::Tar => tar_listing(tar::Archive::new(file).entries_with_seek(), bound, guessed),
+        Format::Tar => tar_listing(tar::Archive::new(file).entries_with_seek(), bound, guessed, &|| false),
         Format::TarGz => {
-            let mut archive = tar::Archive::new(flate2::read::MultiGzDecoder::new(io::BufReader::new(file)));
-            tar_listing(archive.entries(), bound, guessed)
+            compressed_listing(flate2::read::MultiGzDecoder::new(io::BufReader::new(file)), bound, guessed, most)
         }
         Format::TarXz => {
             let limit = u32::try_from(WINDOW / 1024).expect("the window bound fits u32 KiB");
             let decoder = lzma_rust2::XzReader::new_mem_limit(io::BufReader::new(file), true, limit);
-            tar_listing(tar::Archive::new(decoder).entries(), bound, guessed)
+            compressed_listing(decoder, bound, guessed, most)
         }
         Format::TarZst => {
             let decoder =
@@ -269,7 +313,7 @@ pub fn list<R: Read + Seek>(name: &str, mut file: R, bound: usize) -> Result<Lis
                         _ if guessed => unsupported("Not an archive"),
                         other => corrupt(&other),
                     })?;
-            tar_listing(tar::Archive::new(decoder).entries(), bound, guessed)
+            compressed_listing(decoder, bound, guessed, most)
         }
     }
 }
@@ -364,6 +408,23 @@ mod tests {
         assert_eq!(time(LAST_SECOND), None);
         let at = zip::DateTime::from_date_and_time(2026, 12, 19, 10, 30, 2).unwrap();
         assert_eq!(zip_time(at).unwrap().as_str(), "2026-12-19T10:30:02.000Z");
+    }
+
+    #[test]
+    fn a_compressed_tar_stops_after_so_many_decompressed_bytes() {
+        let mut builder = tar::Builder::new(flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast()));
+        for (name, size) in [("small", 10), ("huge", 5_000_000), ("after", 10)] {
+            let mut header = tar::Header::new_ustar();
+            header.set_size(size);
+            header.set_cksum();
+            builder.append_data(&mut header, name, io::repeat(0).take(size)).unwrap();
+        }
+        let bytes = builder.into_inner().unwrap().finish().unwrap();
+        let stopped = list_within("a.tgz", io::Cursor::new(&bytes), 9, 1_000_000).unwrap();
+        let names: Vec<&str> = stopped.entries.iter().map(|entry| entry.segments[0].value.as_str()).collect();
+        assert_eq!((names, stopped.truncated), (vec!["small", "huge"], true), "what was read is listed");
+        let all = list_within("a.tgz", io::Cursor::new(&bytes), 9, 10_000_000).unwrap();
+        assert_eq!((all.entries.len(), all.truncated), (3, false));
     }
 
     #[test]

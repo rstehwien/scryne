@@ -165,6 +165,21 @@ async fn bounded(mut from: impl AsyncRead + Unpin, max: usize) -> std::io::Resul
     }
 }
 
+/// The first `max` bytes of `from`, read to its end: a tool whose stderr
+/// closed early would be killed by its next warning.
+async fn drained(mut from: impl AsyncRead + Unpin, max: usize) -> Vec<u8> {
+    let mut kept = Vec::new();
+    let mut buffer = vec![0; 4096];
+    while let Ok(read) = from.read(&mut buffer).await {
+        if read == 0 {
+            break;
+        }
+        let room = max - kept.len();
+        kept.extend_from_slice(&buffer[..read.min(room)]);
+    }
+    kept
+}
+
 /// Runs `program` with `args` until it exits, keeping at most `max` bytes
 /// of its output: past them, or past `timeout`, it is killed. A program
 /// gone since it was found is missing.
@@ -188,10 +203,8 @@ pub async fn run(
     })?;
     let stdout = child.stdout.take().expect("stdout is piped");
     let stderr = child.stderr.take().expect("stderr is piped");
-    let errors = tokio::spawn(async move {
-        let (kept, _) = bounded(stderr, STDERR_BYTES).await.unwrap_or_default();
-        String::from_utf8_lossy(&kept).into_owned()
-    });
+    let errors =
+        tokio::spawn(async move { String::from_utf8_lossy(&drained(stderr, STDERR_BYTES).await).into_owned() });
     let work = async {
         let (stdout, overflowed) = bounded(stdout, max)
             .await
@@ -229,6 +242,17 @@ mod tests {
         assert!(finder.hides(Tool::Ffprobe) && !finder.hides(Tool::Ffmpeg));
         let path: Variables = vec![("PATH".into(), std::env::temp_dir().into_os_string())];
         assert_eq!(finder.find(Tool::Ffprobe, &path), None, "a hidden tool is never found");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_tool_that_warns_at_length_still_finishes() {
+        let script = "i=0; while [ $i -lt 20000 ]; do echo warning $i >&2; i=$((i+1)); done; printf done";
+        let args = [OsString::from("-c"), OsString::from(script)];
+        let ran = run(Tool::Ffmpeg, Path::new("/bin/sh"), &args, TIMEOUT, 64).await.unwrap();
+        assert_eq!((ran.stdout.as_slice(), ran.code), (&b"done"[..], Some(0)));
+        assert_eq!(ran.stderr.len(), STDERR_BYTES, "only its first bytes are kept");
+        assert!(ran.stderr.starts_with("warning 0\n"), "{}", ran.stderr);
     }
 
     #[cfg(unix)]
