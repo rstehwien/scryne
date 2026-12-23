@@ -328,39 +328,46 @@ pub async fn log(shared: &Arc<Shared>, params: GitLog, deadline: Instant) -> Res
             (Some(bound.to_string()), offset.parse::<usize>().map_err(|_| lost())?)
         }
     };
+    // One past the page tells whether another follows. Git counts in an int.
+    let count = offset.checked_add(limit + 1).filter(|count| i32::try_from(*count).is_ok()).ok_or_else(lost)?;
     let mut args: Vec<OsString> = vec!["--literal-pathspecs".into(), "log".into(), LOG_FORMAT.into(), "-z".into()];
-    args.push(format!("--max-count={}", offset + limit + 1).into());
+    args.push(format!("--max-count={count}").into());
     args.extend(revisions);
     args.push("--".into());
     args.extend(path.clone());
-    let mut entries = Vec::new();
+    // Of the commits before the page, only the newest is kept.
+    let (mut newest, mut seen, mut entries) = (None, 0, Vec::new());
+    let mut keep = |record: &[u8]| {
+        if let Some(entry) = parse::log_entry(record) {
+            newest.get_or_insert_with(|| entry.oid.clone());
+            if seen >= offset {
+                entries.push(entry);
+            }
+            seen += 1;
+        }
+        ControlFlow::Continue(())
+    };
     let mut fields = Fields::default();
     let ran = shared
         .git
         .runner
         .run(&program.path, &top, &args, deadline, |chunk| {
-            fields
-                .feed(chunk, &mut |record| {
-                    entries.extend(parse::log_entry(record));
-                    ControlFlow::Continue(())
-                })
-                .map_err(|error| RpcError::app(ErrorKind::Io, error))
+            fields.feed(chunk, &mut keep).map_err(|error| RpcError::app(ErrorKind::Io, error))
         })
         .await?;
     ran.check("git log")?;
-    fields.finish(&mut |record| {
-        entries.extend(parse::log_entry(record));
-        ControlFlow::Continue(())
-    });
-    let newest = entries.first().map(|entry| entry.oid.clone()).unwrap_or_default();
+    fields.finish(&mut keep);
+    let newest = newest.unwrap_or_default();
     let basis = serde_json::json!({"incarnation": shared.incarnation, "repository": params.repository_id,
         "range": params.range, "path": path.map(|path| path.to_string_lossy().into_owned()), "newest": newest});
     let snapshot = Id::new(format!("l{}", &Digest::of(basis.to_string().as_bytes()).hex()[..16])).expect("an Id");
-    if bound.is_some_and(|bound| bound != snapshot.as_str()) || offset > entries.len() {
+    if bound.is_some_and(|bound| bound != snapshot.as_str()) || offset > seen {
         return Err(lost());
     }
-    let end = (offset + limit).min(entries.len());
-    let items: Vec<scryne_protocol::methods::Commit> = entries[offset..end]
+    let more = entries.len() > limit;
+    entries.truncate(limit);
+    let end = offset + entries.len();
+    let items: Vec<scryne_protocol::methods::Commit> = entries
         .iter()
         .map(|entry| scryne_protocol::methods::Commit {
             oid: entry.oid.clone(),
@@ -370,8 +377,7 @@ pub async fn log(shared: &Arc<Shared>, params: GitLog, deadline: Instant) -> Res
             subject: entry.subject.clone(),
         })
         .collect();
-    let next_cursor =
-        (end < entries.len()).then(|| Id::new(format!("{}-{end}", snapshot.as_str())).expect("a cursor is an Id"));
+    let next_cursor = more.then(|| Id::new(format!("{}-{end}", snapshot.as_str())).expect("a cursor is an Id"));
     Ok(to_value(&Page { items, next_cursor, snapshot_id: snapshot, total: None }))
 }
 

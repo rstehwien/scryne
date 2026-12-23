@@ -699,6 +699,14 @@ async fn log_pages_ranges_paths_and_worktrees() {
     let refused = client.error("git.log", json!({"repositoryId": id, "range": "HEAD --output=x"})).await;
     assert_eq!(refused["code"], -32602);
 
+    // A cursor this daemon never gave is refused, however far it points.
+    let snapshot = first["nextCursor"].as_str().unwrap().rsplit_once('-').unwrap().0;
+    for offset in ["5", "3000000000", "18446744073709551615"] {
+        let params = json!({"repositoryId": id, "limit": 3, "cursor": format!("{snapshot}-{offset}")});
+        let lost = client.error("git.log", params).await;
+        assert_eq!(lost["data"]["kind"], "historyLost", "{offset}: {lost}");
+    }
+
     // A new commit between pages makes the cursor stale.
     let page = client.result("git.log", json!({"repositoryId": id, "limit": 1})).await;
     write(&repo.join("a"), "5\n");
