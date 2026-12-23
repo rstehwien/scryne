@@ -191,7 +191,7 @@ pub async fn resume(shared: &Arc<Shared>, operation: Operation, params: Terminal
         };
         let template = profile.as_ref().and_then(|p| match &old.agent_conversation_id {
             Some(_) => p.resume.clone(),
-            None => p.resume_fallback.clone(),
+            None => p.resume_fallback.clone().or_else(|| p.resume_latest.clone()),
         });
         let (profile_id, argv, command) = match mode {
             ResumeMode::Restart => (old.profile_id.clone(), Some(old.argv.clone()), Typed::Profile),

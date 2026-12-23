@@ -1143,6 +1143,45 @@ async fn exits_are_kept_evicted_oldest_first_and_survive_restart() {
     assert_eq!(session_row(&mut client, &second).await, Value::Null);
 }
 
+/// A profile with `resumeLatest` alone, as the guide's example has it,
+/// continues the latest conversation when its session recorded no
+/// conversation ID; `resumeFallback` goes first where there is one.
+#[tokio::test]
+async fn a_lost_agent_resumes_by_its_profiles_latest_rule() {
+    let dir = fresh_dir();
+    let agent = |more: Value| {
+        let mut profile = json!({"name": "Agent", "kind": "agent", "command": "fake", "agent": true,
+            "restore": "resume", "resumeLatest": "fake --latest"});
+        profile.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        profile
+    };
+    let settings = &json!({"profiles": {"latest": agent(json!({})),
+        "fallback": agent(json!({"resumeFallback": "fake --fallback"}))}});
+    let daemon = daemon_at(dir.clone(), settings, false);
+    let mut client = connect(&daemon).await;
+    let cwd = client.location(&daemon).await;
+    let mut lost = Vec::new();
+    for (profile, typed) in [("latest", "fake --latest"), ("fallback", "fake --fallback")] {
+        let params = json!({"projectId": null, "profileId": profile, "cwd": cwd,
+            "size": {"cols": 40, "rows": 6}, "meta": {}});
+        let started = client.mutate("terminal.create", params).await;
+        lost.push((started["sessionId"].as_str().unwrap().to_string(), typed));
+    }
+    drop(client);
+    let shared = Arc::clone(&daemon.shared);
+    shared.terminals.end_all();
+    drop(shared);
+    std::mem::forget(daemon);
+
+    let restarted = daemon_at(dir, settings, false);
+    let mut client = connect(&restarted).await;
+    for (session, typed) in lost {
+        assert_eq!(session_row(&mut client, &session).await["value"]["state"], "lost");
+        let resumed = client.mutate("terminal.resume", json!({"sessionId": session, "mode": "auto"})).await;
+        assert_eq!(resumed["typed"], typed, "{resumed}");
+    }
+}
+
 #[tokio::test]
 async fn end_waits_for_the_process_and_a_lease_lapses_after_five_seconds() {
     let daemon = daemon();

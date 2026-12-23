@@ -6,7 +6,7 @@
 //!
 //! `resume` is typed when the session recorded a conversation ID (the
 //! launch command made one with `{agent_session}`), `resumeFallback` when it
-//! did not; `resumePick` opens the CLI's own list of conversations and
+//! did not (`resumeLatest` when there is no fallback); `resumePick` opens the CLI's own list of conversations and
 //! `resumeLatest` continues the most recent one.
 
 use scryne_protocol::rows::{ProfileKind, Restore};
