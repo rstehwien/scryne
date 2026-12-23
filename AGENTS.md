@@ -27,8 +27,15 @@ cargo deny check licenses
 - Code adapted from another project keeps its copyright notice and names the source repository and commit in a comment where it lands.
 - A `cargo audit` advisory is fixed, or listed with its reason in `app/.cargo/audit.toml`. Warnings (unmaintained, unsound or yanked crates in the dependency tree) do not fail the check.
 
+## Red/green TDD
+
+- Write the test first and run it to see it fail for the reason expected, then write the least code that passes it, then tidy with the tests green. A bug fix starts with a test that reproduces the bug.
+- Where a failing test cannot reasonably come first (a visual judgment, a race with no reliable trigger, documentation), say so and say how the change was checked.
+- An existing test changes only when the behavior it describes is meant to change, never to make a failure go away. A test that fails now and then is a defect to find, not to rerun until it passes.
+
 ## Tests, not manual checklists
 
+- A change to what a user or another program sees (the TUI, the CLI, the protocol) updates or adds its integration tests in `app/integration-tests` in the same change, where reasonable: one end-to-end test of the behavior, with the edge cases left to unit tests. When none is added, say why.
 - Every acceptance criterion a test can check is an automated test that `cargo test --workspace` runs on Linux, macOS and Windows: locally, and on the three CI runners. Tests that drive the TUI run it against temporary daemons.
 - A test that must touch a real OS service the developer's own machine should keep (Trash, opener, clipboard) runs only when an environment variable that CI sets is present, so CI's disposable runners still cover it.
 - A plan lists a developer observation only for what no test can reach: a particular terminal emulator's key delivery or graphics, a remote desktop, a visual judgment. Each says why it cannot be automated. Visual judgments use review captures where they exist.
