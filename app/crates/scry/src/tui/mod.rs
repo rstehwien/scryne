@@ -483,12 +483,19 @@ fn write_ansi(out: &mut impl Write, command: &impl crossterm::Command) -> std::i
     Ok(text.into_bytes())
 }
 
-/// Pops the keyboard flags on a panic, before Ratatui's own hook leaves
-/// the alternate screen.
-fn pop_keyboard_on_panic() {
+/// Ends the input modes the session set: mouse capture, bracketed paste
+/// and the keyboard flags, if pushed.
+fn release_input(keyboard: &KeyboardFlags, out: &mut impl Write) {
+    let _ = crossterm::execute!(out, DisableMouseCapture, DisableBracketedPaste);
+    let _ = keyboard.pop(out);
+}
+
+/// Ends the input modes on a panic, before Ratatui's own hook leaves the
+/// alternate screen: a mouse still captured would write to the shell.
+fn release_input_on_panic() {
     let restore = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        let _ = KEYBOARD.pop(&mut stdout());
+        release_input(&KEYBOARD, &mut stdout());
         restore(info);
     }));
 }
@@ -779,9 +786,9 @@ async fn interactive(
     }
     app.set_keyboard(probed.keyboard);
     app.tell_keyboard(&keyboard::terminal_program(|name| std::env::var(name).ok()));
+    // After Ratatui's hook is installed, so this one runs first.
+    release_input_on_panic();
     if disambiguates(disambiguate, app.keyboard()) {
-        // After Ratatui's hook is installed, so this one runs first.
-        pop_keyboard_on_panic();
         KEYBOARD.push(&mut stdout());
     }
     let _ = crossterm::execute!(stdout(), EnableBracketedPaste, EnableMouseCapture);
@@ -797,8 +804,7 @@ async fn interactive(
         Ok(_) => event_loop(app, terminal, Inputs { input, updates, rendered, news, gate }, loops, paths).await,
         Err(error) => Err(failed(error)),
     };
-    let _ = crossterm::execute!(stdout(), DisableMouseCapture, DisableBracketedPaste);
-    let _ = KEYBOARD.pop(&mut stdout());
+    release_input(&KEYBOARD, &mut stdout());
     ratatui::restore();
     result
 }
@@ -1119,6 +1125,25 @@ mod tests {
         );
         assert_eq!(keys[3].modifiers, KeyModifiers::CONTROL);
         assert!(parse_keys("hyper").is_err() && parse_keys("ctrl+").is_err());
+    }
+
+    /// Windows sets these modes through its console API, not bytes.
+    #[cfg(unix)]
+    #[test]
+    fn a_panic_ends_the_mouse_and_paste_modes_with_or_without_keyboard_flags() {
+        for pushed in [false, true] {
+            let flags = KeyboardFlags::new();
+            if pushed {
+                flags.push(&mut Vec::new());
+            }
+            let mut out = Vec::new();
+            release_input(&flags, &mut out);
+            let text = String::from_utf8(out).unwrap();
+            for mode in ["1000", "1002", "1003", "1006", "2004"] {
+                assert!(text.contains(&format!("\x1b[?{mode}l")), "{mode} off: {text:?}");
+            }
+            assert_eq!(text.contains("\x1b[<1u"), pushed, "{text:?}");
+        }
     }
 
     /// The push, of `DISAMBIGUATE_ESCAPE_CODES` and `REPORT_ALTERNATE_KEYS`

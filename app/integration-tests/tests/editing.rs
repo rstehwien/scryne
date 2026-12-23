@@ -191,6 +191,26 @@ fn open_readme(tty: &scryne_integration_tests::Tty) {
     tty.wait_for("A fixture repository for the Scry TUI");
 }
 
+/// A file deleted on its host and made again there before Save would
+/// restore it: nothing is written, the text shown is kept as a draft, and
+/// Review changes shows it beside the host's.
+#[test]
+fn a_deleted_file_that_is_back_is_reviewed_not_overwritten() {
+    let sandbox = Sandbox::new();
+    let tty = sandbox.started(120, 32);
+    open_readme(&tty);
+    let readme = sandbox.alpha.work.join("atlas").join("README.md");
+    std::fs::remove_file(&readme).unwrap();
+    tty.wait_for("README.md was deleted on its host");
+    std::fs::write(&readme, "# Made again elsewhere\n").unwrap();
+    tty.key(Key::Ctrl('s'));
+    tty.wait_for("README.md is back on its host");
+    tty.keys(&[Key::Ctrl('k'), Key::Char('f'), Key::Char('v')]);
+    let shot = tty.wait_for("# Made again elsewhere");
+    assert!(shot.contains("nothing is merged") && shot.contains("# Atlas"), "{}", shot.text());
+    assert_eq!(std::fs::read_to_string(&readme).unwrap(), "# Made again elsewhere\n", "nothing was written");
+}
+
 /// The rows of `shot` holding each of `entries`, one after another.
 fn consecutive(shot: &Shot, entries: &[&str]) -> bool {
     let lines = shot.lines();

@@ -53,6 +53,20 @@ fn one_job(effects: &[Effect]) -> Job {
     job.clone()
 }
 
+/// Ctrl+S on a file marked Deleted on host: the save it asks for.
+fn restoring(app: &mut App) -> SaveRequest {
+    let saves: Vec<SaveRequest> = app
+        .key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL))
+        .into_iter()
+        .filter_map(|effect| match effect {
+            Effect::Link(0, Command::Save(request)) => Some(request),
+            _ => None,
+        })
+        .collect();
+    let [save] = &saves[..] else { panic!("Save restores it: {:?}", app.notice()) };
+    save.clone()
+}
+
 fn news(app: &mut App, workspace: usize, id: u64, news: News) {
     app.apply(Message { workspace, generation: 0, update: Update::Job { id, news } });
 }
@@ -342,15 +356,7 @@ fn trash_confirms_and_no_trash_asks_twice_before_deleting_permanently() {
     assert!(shown.contains("Deleted on host · Save (Ctrl+S) restores it"), "{shown}");
     let effects = settle(&mut app);
     assert!(reads(&effects).is_empty(), "nothing to read: {effects:?}");
-    let saves: Vec<SaveRequest> = app
-        .key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL))
-        .into_iter()
-        .filter_map(|effect| match effect {
-            Effect::Link(0, Command::Save(request)) => Some(request),
-            _ => None,
-        })
-        .collect();
-    let [save] = &saves[..] else { panic!("Save restores it: {:?}", app.notice()) };
+    let save = restoring(&mut app);
     assert_eq!((save.expected.clone(), save.bytes.as_slice()), (None, &b"# A\n"[..]), "created only if absent");
     assert_eq!(save.folder.as_ref().map(names), Some(vec!["notes".to_string()]), "its folder made again");
     let restored = SaveOutcome::Saved(Box::new(version("# A\n", "rev2")));
@@ -361,6 +367,37 @@ fn trash_confirms_and_no_trash_asks_twice_before_deleting_permanently() {
     });
     assert!(!app.docs()[&key].deleted);
     assert_eq!(app.notice(), Some("Restored a.md"));
+}
+
+/// A file marked Deleted on host that is back when Save would restore it:
+/// nothing is written, the host's text is read for Review, and the text
+/// here, though never edited, is kept as a draft.
+#[test]
+fn restoring_a_file_that_is_back_reads_it_for_review() {
+    let mut app = app();
+    let location = opened(&mut app, NOTE, "# A\n");
+    app.apply(Message {
+        workspace: 0,
+        generation: 0,
+        update: Update::File { file: location, news: FileNews::Deleted },
+    });
+    settle(&mut app);
+    let save = restoring(&mut app);
+    assert_eq!(save.expected, None, "created only if absent");
+    let update = Update::Saved { operation: save.operation.clone(), outcome: SaveOutcome::Conflict(None) };
+    app.apply(Message { workspace: 0, generation: 0, update });
+    assert!(app.notice().unwrap_or_default().contains("is back on its host already"), "{:?}", app.notice());
+    let effects = settle(&mut app);
+    let [(request, ..)] = &reads(&effects)[..] else { panic!("the server's text is read: {effects:?}") };
+    crate::tui::docview::tests::bytes(&mut app, *request, "# B\n", "rev2");
+    settle(&mut app);
+    let doc = &app.docs()[&("alpha".to_string(), NOTE.to_string())];
+    assert!(
+        !doc.deleted && doc.changed && doc.state == crate::tui::document::State::Editing,
+        "on its host, and a draft over it"
+    );
+    assert_eq!(doc.server.as_ref().map(|server| &*server.text), Some("# B\n"));
+    assert_eq!(doc.buffer.as_ref().map(|buffer| &**buffer.text()), Some("# A\n"), "the text is kept");
 }
 
 /// A watch saying the file was renamed elsewhere moves its tab; deleted,

@@ -926,6 +926,12 @@ impl App {
                 }
             }
             SaveOutcome::Conflict(_) if restored => {
+                // On its host again, so it is read and watched. The text
+                // here may be the only copy of what was deleted: it is a
+                // draft, which the read does not replace.
+                doc.deleted = false;
+                doc.state = State::Editing;
+                doc.changed = true;
                 doc.recheck = true;
                 format!(
                     "{file} is back on its host already, so nothing was written; your text is kept · Review changes"
