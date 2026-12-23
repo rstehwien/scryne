@@ -19,7 +19,9 @@ use scryne_protocol::methods::{
     ArchiveEntry, ArchivePage, FileSave, SaveEffect, SaveMode, Saved, UploadOpen, UploadPurpose,
 };
 use scryne_protocol::rpc::{ErrorKind, RpcError};
-use scryne_protocol::types::{Digest, FileVersion, Id, Location, Object, Operation, OperationState, Revision, U64};
+use scryne_protocol::types::{
+    Digest, Disposition, FileVersion, Id, Location, Object, Operation, OperationState, Revision, U64,
+};
 use serde_json::{Value, json};
 
 use crate::pending::{Pending, PendingStore};
@@ -210,6 +212,7 @@ impl LightSave {
 pub fn judge(operation: &Operation) -> Outcome {
     match operation.state {
         OperationState::Accepted | OperationState::Running => Outcome::Running,
+        _ if operation.disposition == Disposition::Unknown => Outcome::Unknown(Box::new(operation.clone())),
         OperationState::Succeeded => match operation.value.clone().map(serde_json::from_value::<Saved>) {
             Some(Ok(saved)) => Outcome::Saved { version: Box::new(saved.version), effect: saved.effect },
             _ => Outcome::Unknown(Box::new(operation.clone())),
@@ -446,6 +449,18 @@ mod tests {
         assert!(notice.starts_with(NOT_DURABLE) && notice.ends_with("(quota exceeded)"), "{notice}");
         let done = operation("succeeded", &json!({"value": {"version": version("rev4", b"abc"), "effect": "written"}}));
         assert!(matches!(save.settle(&mut Refusing, &id("w1"), &done), Outcome::Saved { .. }));
+    }
+
+    #[test]
+    fn a_save_with_an_unknown_effect_is_never_said_to_have_written_nothing() {
+        for state in ["failed", "cancelled"] {
+            let cut = operation(
+                state,
+                &json!({"disposition": "unknown",
+                "error": {"code": -32000, "message": "stopped", "data": {"kind": "io", "retry": "never"}}}),
+            );
+            assert_eq!(judge(&cut), Outcome::Unknown(Box::new(cut.clone())), "{state}");
+        }
     }
 
     #[test]

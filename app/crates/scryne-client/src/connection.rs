@@ -5,7 +5,7 @@
 use std::collections::{HashMap, VecDeque};
 
 use scryne_protocol::events::DaemonEvent;
-use scryne_protocol::methods::{Auth, AuthKind, ClientInfo, DaemonState, InitializeParams, InitializeResult};
+use scryne_protocol::methods::{Auth, AuthKind, ClientInfo, DaemonState, InitializeParams, InitializeResult, Nonce};
 use scryne_protocol::rpc::{
     Close, CloseCode, ErrorKind, INVALID_PARAMS, Outbound, Request, Response, RpcError, WireBounds, decode_outbound,
 };
@@ -94,6 +94,13 @@ pub enum Output {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NotReady(pub State);
 
+/// A ping without its echo yet.
+struct Ping {
+    id: Id,
+    nonce: Id,
+    sent: u64,
+}
+
 pub struct Connection {
     config: Config,
     state: State,
@@ -101,7 +108,7 @@ pub struct Connection {
     next_id: u64,
     awaiting: HashMap<Id, String>,
     initialize_id: Option<Id>,
-    ping: Option<(Id, u64)>,
+    ping: Option<Ping>,
     last_ping: u64,
     result: Option<InitializeResult>,
     outputs: VecDeque<Output>,
@@ -145,7 +152,7 @@ impl Connection {
     pub fn next_wake(&self) -> Option<u64> {
         let ping = match self.state {
             State::Ready | State::Draining | State::Stale => match &self.ping {
-                Some((_, sent)) => Some(sent + PING_MS),
+                Some(Ping { sent, .. }) => Some(sent + PING_MS),
                 None => Some(self.last_ping + PING_MS),
             },
             _ => None,
@@ -242,13 +249,13 @@ impl Connection {
             return;
         }
         match &self.ping {
-            Some((_, sent)) if now >= sent + PING_MS => {
+            Some(Ping { sent, .. }) if now >= sent + PING_MS => {
                 self.close(CloseCode::Normal, Lost::Timeout("Ping unanswered"));
             }
             None if now >= self.last_ping + PING_MS => {
                 let nonce = self.id("n");
                 let id = self.id("p");
-                self.ping = Some((id.clone(), now));
+                self.ping = Some(Ping { id: id.clone(), nonce: nonce.clone(), sent: now });
                 self.last_ping = now;
                 let mut params = Object::new();
                 params.insert("nonce".into(), json!(nonce));
@@ -285,8 +292,14 @@ impl Connection {
             self.initialize_id = None;
             return self.initialized(response.outcome, now);
         }
-        if self.ping.as_ref().is_some_and(|(ping, _)| ping == &id) {
-            self.ping = None;
+        if let Some(Ping { id: ping, nonce, .. }) = &self.ping
+            && *ping == id
+        {
+            // Anything but the nonce's echo leaves the ping unanswered.
+            let echoed = response.outcome.ok().and_then(|value| serde_json::from_value::<Nonce>(value).ok());
+            if echoed.is_some_and(|echoed| echoed.nonce == *nonce) {
+                self.ping = None;
+            }
             return;
         }
         match self.awaiting.remove(&id) {
@@ -439,6 +452,29 @@ mod tests {
         let outputs = drain(&mut connection);
         assert!(matches!(outputs.last(), Some(Output::Lost(Lost::Timeout("Ping unanswered")))));
         assert_eq!(connection.state(), State::Disconnected);
+    }
+
+    #[test]
+    fn only_a_ping_s_own_nonce_answers_it() {
+        let replies = [
+            json!({"result":{"nonce":"another"}}),
+            json!({"result":{}}),
+            json!({"error":{"code":-32000,"message":"no"}}),
+        ];
+        for reply in replies {
+            let mut connection = ready(0);
+            connection.tick(PING_MS);
+            let ping = sent(&drain(&mut connection)).remove(0);
+            let mut message = json!({"jsonrpc":"2.0","id":ping["id"]});
+            message.as_object_mut().unwrap().extend(reply.as_object().unwrap().clone());
+            connection.received(&message.to_string(), 12_000);
+            connection.tick(2 * PING_MS);
+            let outputs = drain(&mut connection);
+            assert!(
+                matches!(outputs.last(), Some(Output::Lost(Lost::Timeout("Ping unanswered")))),
+                "{reply}: {outputs:?}"
+            );
+        }
     }
 
     #[test]

@@ -7,11 +7,12 @@
 
 use std::collections::VecDeque;
 use std::ffi::OsString;
+use std::future::poll_fn;
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
-use futures_util::{SinkExt, StreamExt};
+use futures_util::{Sink, SinkExt, StreamExt};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::{CryptoProvider, verify_tls12_signature, verify_tls13_signature};
 use rustls::{CertificateError, ClientConfig, DigitallySignedStruct, RootCertStore, SignatureScheme};
@@ -286,10 +287,39 @@ impl Helper {
 /// reply to its own last request, it may send one more request.
 pub type Beside<'a> = dyn FnMut(Option<Result<Value, RpcError>>) -> Option<(&'static str, Value)> + Send + 'a;
 
+/// Messages on their way to the socket. Giving up on [`Outgoing::drive`]
+/// part way, as a wait whose time passes does, loses nothing: the next
+/// call goes on from there.
+#[derive(Default)]
+struct Outgoing {
+    unsent: VecDeque<Message>,
+    /// The socket took a message it may still hold.
+    flushing: bool,
+}
+
+impl Outgoing {
+    async fn drive<S: Sink<Message> + Unpin>(&mut self, socket: &mut S) -> Result<(), S::Error> {
+        while !self.unsent.is_empty() {
+            // A message leaves the queue only once the socket can take it.
+            poll_fn(|cx| socket.poll_ready_unpin(cx)).await?;
+            if let Some(message) = self.unsent.pop_front() {
+                self.flushing = true;
+                socket.start_send_unpin(message)?;
+            }
+        }
+        if self.flushing {
+            socket.flush().await?;
+            self.flushing = false;
+        }
+        Ok(())
+    }
+}
+
 /// A ready connection to one daemon. Binary frames and events that
 /// arrive while a reply is awaited are kept, in order, for the caller.
 pub struct Session {
     ws: Ws,
+    outgoing: Outgoing,
     /// The route helper carrying the bytes, if any; it ends with the session.
     helper: Option<Helper>,
     core: Connection,
@@ -397,7 +427,15 @@ impl Session {
                 Err(_) => return Err(OpenError::Lost(Lost::Timeout("Connect timed out"))),
             }
         };
-        let mut session = Self { ws, helper, core, base, frames: VecDeque::new(), events: VecDeque::new() };
+        let mut session = Self {
+            ws,
+            outgoing: Outgoing::default(),
+            helper,
+            core,
+            base,
+            frames: VecDeque::new(),
+            events: VecDeque::new(),
+        };
         let now = session.now();
         session.core.opened(now);
         loop {
@@ -417,17 +455,26 @@ impl Session {
         u64::try_from(self.base.elapsed().as_millis()).unwrap_or(u64::MAX)
     }
 
+    /// Sends what is queued; a socket that fails is a lost connection.
+    async fn transmit(&mut self) {
+        if self.outgoing.drive(&mut self.ws).await.is_err() {
+            self.outgoing = Outgoing::default();
+            self.core.closed(None);
+        }
+    }
+
     /// The next output the core does not need the transport for, a kept
-    /// frame, or (`Err`) what `other` delivered. Only the waits are
-    /// cancellable, so nothing half-sent is lost when `other` wins.
+    /// frame, or (`Err`) what `other` delivered. Nothing half-sent is lost
+    /// when `other` wins or the caller gives up waiting.
     async fn next<T>(&mut self, mut other: Option<&mut mpsc::UnboundedReceiver<T>>) -> Result<Next, Option<T>> {
         loop {
+            // What an earlier call was sending when it was given up on.
+            self.transmit().await;
             while let Some(output) = self.core.poll() {
                 match output {
                     Output::Send(text) => {
-                        if self.ws.send(Message::Text(text.into())).await.is_err() {
-                            self.core.closed(None);
-                        }
+                        self.outgoing.unsent.push_back(Message::Text(text.into()));
+                        self.transmit().await;
                     }
                     Output::Close(close) => {
                         let frame =
@@ -496,7 +543,8 @@ impl Session {
 
     /// Sends one binary frame.
     pub async fn send_frame(&mut self, frame: Vec<u8>) -> Result<(), Lost> {
-        self.ws.send(Message::Binary(frame.into())).await.map_err(|_| Lost::Closed(None))
+        self.outgoing.unsent.push_back(Message::Binary(frame.into()));
+        self.outgoing.drive(&mut self.ws).await.map_err(|_| Lost::Closed(None))
     }
 
     /// Sends one request and waits for its reply. `Err` means the
@@ -568,6 +616,8 @@ impl Session {
 
 #[cfg(test)]
 mod tests {
+    use tokio_tungstenite::tungstenite::protocol::Role;
+
     use super::*;
 
     #[test]
@@ -576,5 +626,27 @@ mod tests {
         assert_eq!(host_port("wss://[::1]:7701/rpc"), Some(("::1".into(), 7701)));
         assert_eq!(host_port("ws://127.0.0.1:7701/rpc"), None);
         assert_eq!(host_port("wss://127.0.0.1:7701/"), None);
+    }
+
+    #[tokio::test]
+    async fn a_send_cut_short_is_finished_by_the_next() {
+        // Each message is larger than the socket and the WebSocket's own
+        // buffer take at once, and the peer reads nothing until both sends
+        // were given up on, as `wait` gives up when its time passes.
+        let (near, far) = tokio::io::duplex(1024);
+        let mut near = WebSocketStream::from_raw_socket(near, Role::Client, None).await;
+        let mut far = WebSocketStream::from_raw_socket(far, Role::Server, None).await;
+        let mut outgoing = Outgoing::default();
+        let messages = ["a", "b"].map(|text| Message::text(text.repeat(300_000)));
+        for message in messages.clone() {
+            outgoing.unsent.push_back(message);
+            let cut = tokio::time::timeout(Duration::from_millis(20), outgoing.drive(&mut near)).await;
+            assert!(cut.is_err(), "the peer is not reading");
+        }
+        let read = async { [far.next().await.unwrap().unwrap(), far.next().await.unwrap().unwrap()] };
+        let both = async { tokio::join!(outgoing.drive(&mut near), read) };
+        let (sent, got) = tokio::time::timeout(Duration::from_secs(5), both).await.expect("both arrive");
+        sent.unwrap();
+        assert!(got == messages, "whole and in order");
     }
 }
