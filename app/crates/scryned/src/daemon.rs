@@ -18,6 +18,7 @@ use crate::credentials::Store;
 use crate::journal::{Bounds, Journal};
 use crate::ops::{Clock, Operations};
 use crate::paths::Paths;
+use crate::server::reload::{Certified, PairStamp};
 use crate::server::{self, Shared, new_id};
 use crate::settings::Settings;
 use crate::{platform, tls};
@@ -246,6 +247,8 @@ pub async fn start(paths: &Paths, settings: Settings, clock: Clock) -> io::Resul
     let mut bound_at = Vec::new();
     for listener in &settings.listeners {
         bound_at.push(None);
+        // Taken before the files are read: a change from here on is a reload.
+        let seen = listener.certificate.as_ref().map(|(certificate, key)| PairStamp::of(certificate, key));
         let identity = match &listener.certificate {
             None => None,
             Some((certificate, key)) => match tls::from_files(certificate, key) {
@@ -279,12 +282,13 @@ pub async fn start(paths: &Paths, settings: Settings, clock: Clock) -> io::Resul
             *last = Some(address);
         }
         let acceptor = Arc::new(Mutex::new(TlsAcceptor::from(identity.server_config()?)));
-        if let Some((certificate, key)) = &listener.certificate {
-            certified.push(server::reload::Certified {
+        if let Some(((certificate, key), seen)) = listener.certificate.as_ref().zip(seen) {
+            certified.push(Certified {
                 address: listener.address.clone(),
                 certificate: certificate.clone(),
                 key: key.clone(),
                 acceptor: Arc::clone(&acceptor),
+                seen: Mutex::new(seen),
             });
         }
         tasks.push(tokio::spawn(server::accept(Arc::clone(&shared), bound, acceptor)));

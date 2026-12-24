@@ -404,6 +404,13 @@ async fn saving_a_missing_file_creates_it() {
     assert_eq!(saved["result"]["operation"]["state"], "succeeded", "{saved}");
     assert_eq!(std::fs::read_to_string(&daemon.paths.settings).unwrap(), quiet(PROFILES));
     assert_eq!(client.profile_ids().await, ["zsh"]);
+    // Its `[env]` may hold secrets.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&daemon.paths.settings).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600, "{mode:o}");
+    }
 }
 
 /// A `settings.jsonc` left with no `settings.toml` is named, by its full
@@ -481,7 +488,6 @@ async fn a_reload_reads_listener_certificates_again() {
 
     // New files, then a settings change: the listener serves the new ones.
     let second = issue(&certificate, &key, "second test CA");
-    assert!(trusted(address, first.clone()).await, "files are read on reload, not before");
     let mut client = connect(&daemon).await;
     put(&daemon.paths.settings, &format!("# renewed\n{listener}"));
     client.until_settings_changed().await;
@@ -489,5 +495,39 @@ async fn a_reload_reads_listener_certificates_again() {
     assert!(!trusted(address, first).await);
     let view = client.result("daemon.settings", json!({})).await;
     assert_eq!(view["pendingRestart"], json!([]));
+    let _ = std::fs::remove_dir_all(&tls);
+}
+
+#[tokio::test]
+async fn renewed_certificate_files_are_served_without_a_settings_change() {
+    let n = DIRS.fetch_add(1, Ordering::SeqCst);
+    let tls = std::env::temp_dir().join(format!("scryned-settings-tls-{}-{n}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tls);
+    platform::private_dir(&tls).unwrap();
+    let (certificate, key) = (tls.join("node.crt"), tls.join("node.key"));
+    let first = issue(&certificate, &key, "first test CA");
+    let listener = format!(
+        "[[listeners]]\naddress = \"127.0.0.1:0\"\ncertificateFile = {}\nkeyFile = {}\n",
+        json!(certificate.display().to_string()),
+        json!(key.display().to_string())
+    );
+    let daemon = start(Some(&listener)).await;
+    let address = daemon.running.addresses[0];
+    assert!(trusted(address, first.clone()).await);
+
+    // The certificate arrives before its key: the pair does not match, so
+    // the old one is served until the key is there too.
+    let (new_certificate, new_key) = (tls.join("new.crt"), tls.join("new.key"));
+    let second = issue(&new_certificate, &new_key, "second test CA");
+    std::fs::write(&certificate, std::fs::read(&new_certificate).unwrap()).unwrap();
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    assert!(trusted(address, first.clone()).await, "half a renewal changes nothing");
+    platform::write_private(&key, &std::fs::read(&new_key).unwrap()).unwrap();
+    let started = std::time::Instant::now();
+    while !trusted(address, second.clone()).await {
+        assert!(started.elapsed() < RELOAD, "the renewed certificate is not served");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(!trusted(address, first).await);
     let _ = std::fs::remove_dir_all(&tls);
 }

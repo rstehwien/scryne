@@ -76,6 +76,37 @@ fn login_tokens_and_operations() {
     assert_eq!(code(&world.scry(&["login", "bad/name"], "")), 2);
 }
 
+/// A settings file that does not parse never keeps a token from being
+/// revoked. It refuses a new one, whose limit the file sets.
+#[test]
+fn tokens_are_listed_and_revoked_whatever_the_settings_file_says() {
+    let world = World::new();
+    world.mint();
+    let second = world.mint();
+    std::fs::write(&world.paths.settings, "broken = = 1\n").unwrap();
+    let token = |args: &[&str]| {
+        let mut command = std::process::Command::new(scryned());
+        command.arg("token").args(args);
+        world.env(&mut command);
+        command.output().unwrap()
+    };
+    let list = token(&["list"]);
+    assert_eq!(code(&list), 0, "{}", err(&list));
+    let listed = out(&list);
+    let ids: Vec<&str> = listed.lines().map(|line| line.split('\t').next().unwrap()).collect();
+    assert_eq!(ids.len(), 2, "{listed}");
+    assert!(!listed.contains(&second));
+    let revoked = token(&["revoke", ids[0]]);
+    assert_eq!((code(&revoked), out(&revoked)), (0, format!("revoked {}\n", ids[0])), "{}", err(&revoked));
+    let all = token(&["revoke", "--all"]);
+    assert_eq!((code(&all), out(&all)), (0, "revoked 1\n".to_string()), "{}", err(&all));
+    let list = token(&["list"]);
+    assert!(out(&list).lines().all(|line| line.ends_with("revoked")), "{}", out(&list));
+    let new = token(&["new", "--label", "x"]);
+    assert_eq!((code(&new), out(&new)), (1, String::new()));
+    assert!(err(&new).contains("settings.toml"), "{}", err(&new));
+}
+
 /// `scry version` names the Git program the daemon runs, here the one its
 /// `git.path` setting gives.
 #[test]

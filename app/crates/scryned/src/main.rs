@@ -117,14 +117,20 @@ fn start() -> io::Result<()> {
     Ok(())
 }
 
-fn store(paths: &Paths) -> io::Result<Store> {
-    let settings = Settings::load(&paths.settings)?;
-    Store::open(&paths.state, usize::try_from(settings.limits.credentials).unwrap_or(usize::MAX))
+/// The credential store. Only a new token needs the settings, for the
+/// limit: a settings file with an error must not keep a token from being
+/// revoked.
+fn store(paths: &Paths, command: &Token) -> io::Result<Store> {
+    let limit = match command {
+        Token::New { .. } => Settings::load(&paths.settings)?.limits.credentials,
+        Token::List | Token::Revoke(_) | Token::RevokeAll => Settings::default().limits.credentials,
+    };
+    Store::open(&paths.state, usize::try_from(limit).unwrap_or(usize::MAX))
 }
 
 fn token(command: Token) -> io::Result<()> {
     let paths = Paths::from_env()?;
-    let mut store = store(&paths)?;
+    let mut store = store(&paths, &command)?;
     match command {
         Token::New { label } => {
             let id = new_id();

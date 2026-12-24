@@ -296,11 +296,30 @@ pub fn entry_id(path: &Path) -> io::Result<String> {
 /// permissions and owner of `like` when given. A permission or owner that
 /// cannot be kept fails rather than changing silently.
 pub fn stage(dir: &Path, source: &mut dyn Read, like: Option<&std::fs::Metadata>) -> io::Result<PathBuf> {
+    stage_as(dir, source, like, like.is_some())
+}
+
+/// [`stage`] for a new file only its owner may read.
+pub fn stage_private(dir: &Path, source: &mut dyn Read) -> io::Result<PathBuf> {
+    stage_as(dir, source, None, true)
+}
+
+/// With `private`, the file is its owner's alone from its creation on, until
+/// it takes the permissions of `like`. Windows files take their folder's.
+fn stage_as(dir: &Path, source: &mut dyn Read, like: Option<&std::fs::Metadata>, private: bool) -> io::Result<PathBuf> {
     let mut random = [0; 8];
     getrandom::fill(&mut random).map_err(|error| io::Error::other(error.to_string()))?;
     let staged = dir.join(format!(".scryne-{:016x}.tmp", u64::from_le_bytes(random)));
     let result = (|| {
-        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&staged)?;
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        if private {
+            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        }
+        #[cfg(not(unix))]
+        let _ = private;
+        let mut file = options.open(&staged)?;
         io::copy(source, &mut file)?;
         if let Some(like) = like {
             native::fs::preserve(&file, like)?;
@@ -490,6 +509,39 @@ mod tests {
         assert_eq!(std::fs::read_dir(dir.join("work")).unwrap().count(), 0);
         let missing = trash.trash(&dir.join("work").join("gone")).unwrap_err();
         assert_eq!(missing.kind(), io::ErrorKind::NotFound);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Content that notes, as it is read, the modes of the files in `dir`.
+    #[cfg(unix)]
+    struct Watching<'a> {
+        dir: &'a Path,
+        modes: Vec<u32>,
+    }
+
+    #[cfg(unix)]
+    impl Read for Watching<'_> {
+        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+            use std::os::unix::fs::PermissionsExt;
+            for entry in std::fs::read_dir(self.dir)? {
+                self.modes.push(entry?.metadata()?.permissions().mode() & 0o777);
+            }
+            Ok(0)
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_replacement_is_private_until_it_has_the_original_s_mode() {
+        let dir = std::env::temp_dir().join(format!("scryned-stage-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        private_dir(&dir).unwrap();
+        let original = dir.join("secret");
+        write_private(&original, b"old").unwrap();
+        let like = std::fs::metadata(&original).unwrap();
+        let mut source = Watching { dir: &dir, modes: Vec::new() };
+        stage(&dir, &mut source, Some(&like)).unwrap();
+        assert_eq!(source.modes, [0o600, 0o600]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -123,7 +123,8 @@ pub enum Effect {
 #[derive(Clone, Debug)]
 enum Call {
     Subscribe,
-    Page,
+    /// A page of this snapshot.
+    Page(Id),
     StateReady(u64),
     Attach(Id),
     /// `stream.credit`, `stream.finish` or `terminal.detach`: only a
@@ -456,6 +457,7 @@ impl LightClient {
     // ----- synchronization -------------------------------------------------
 
     fn subscribe(&mut self) {
+        self.snapshot = None;
         let Some(incarnation) = self.connection.session().map(|session| session.incarnation.clone()) else { return };
         let params = self.view.subscribe_params(&incarnation);
         self.call("state.subscribe", params, Call::Subscribe);
@@ -466,7 +468,7 @@ impl LightClient {
         if let Some(cursor) = cursor {
             params["cursor"] = json!(cursor);
         }
-        self.call("state.page", params, Call::Page);
+        self.call("state.page", params, Call::Page(snapshot.clone()));
     }
 
     fn state_ready(&mut self, sequence: u64) {
@@ -490,18 +492,21 @@ impl LightClient {
     // ----- replies and events ------------------------------------------------
 
     fn reply(&mut self, call: Call, outcome: Result<Value, RpcError>) {
+        // A page of a snapshot a resync gave up says nothing any more.
+        if let Call::Page(snapshot) = &call
+            && self.snapshot.as_ref() != Some(snapshot)
+        {
+            return;
+        }
         let value = match outcome {
             Ok(value) => value,
             Err(error) => return self.refused(call, &error),
         };
         match call {
             Call::Subscribe => self.subscribed(value),
-            Call::Page => match serde_json::from_value::<RowsPage>(value) {
+            Call::Page(snapshot) => match serde_json::from_value::<RowsPage>(value) {
                 Ok(page) => match self.view.page(page) {
-                    Ok(Some(cursor)) => {
-                        let snapshot = self.snapshot.clone().expect("paging a snapshot");
-                        self.page(&snapshot, Some(&cursor));
-                    }
+                    Ok(Some(cursor)) => self.page(&snapshot, Some(&cursor)),
                     Ok(None) => self.failed("state.page", "a page without a cursor"),
                     Err(sequence) => self.state_ready(sequence),
                 },
@@ -1038,7 +1043,7 @@ impl LightClient {
 fn method_of(call: &Call) -> &'static str {
     match call {
         Call::Subscribe => "state.subscribe",
-        Call::Page => "state.page",
+        Call::Page(_) => "state.page",
         Call::StateReady(_) => "state.ready",
         Call::Attach(_) => "terminal.attach",
         Call::Quiet(method) => method,
@@ -1402,5 +1407,66 @@ mod tests {
         let effects: Value = serde_json::from_slice(&out[4..4 + length]).unwrap();
         assert_eq!(effects, json!([{"type": "open"}, {"type": "binary", "at": 0, "length": 3}]));
         assert_eq!(&out[4 + length..], &[7, 8, 9]);
+    }
+
+    /// A client whose snapshot is being paged: its `state.page` is out.
+    fn paging() -> Fake {
+        let mut fake = Fake { client: LightClient::new(config()), sent: Vec::new(), effects: Vec::new() };
+        fake.event(Event::Connect { now: 0 });
+        fake.event(Event::Opened { now: 0 });
+        let result = json!({"version": scryne_protocol::types::VERSION, "workspaceId": "w1",
+            "incarnation": "inc", "connectionId": "c1", "credentialId": "k1", "daemonVersion": "0",
+            "platform": "linux", "state": "running", "limits": Limits::default()});
+        fake.answer("connection.initialize", &result);
+        fake.answer(
+            "state.subscribe",
+            &json!({"subscriptionId": "sub", "mode": "snapshot", "sequence": "4", "snapshotId": "snap"}),
+        );
+        fake
+    }
+
+    fn session_page(id: &str, sequence: &str) -> Value {
+        let row = json!({"kind": "session", "id": id, "revision": "r1", "value": {}});
+        json!({"rows": [row], "nextCursor": null, "sequence": sequence})
+    }
+
+    #[test]
+    fn a_page_of_a_snapshot_given_up_for_a_resync_is_dropped() {
+        let mut fake = paging();
+        fake.notify("event.resyncRequired", &json!({"subscriptionId": "sub", "reason": "overflow"}));
+        fake.answer("state.page", &session_page("old", "4"));
+        fake.answer(
+            "state.subscribe",
+            &json!({"subscriptionId": "sub2", "mode": "snapshot", "sequence": "9", "snapshotId": "snap2"}),
+        );
+        fake.answer("state.page", &session_page("new", "9"));
+        assert_eq!(fake.request("state.ready")["params"], json!({"subscriptionId": "sub2", "sequence": "9"}));
+        fake.answer("state.ready", &json!({"ready": true}));
+        let effects = fake.drain();
+        assert!(
+            effects.iter().any(|e| matches!(e, Effect::Synced { sequence: U64(9), sessions: 1, .. })),
+            "{effects:?}"
+        );
+        assert!(!effects.iter().any(|e| matches!(e, Effect::Failed { .. })), "{effects:?}");
+    }
+
+    #[test]
+    fn a_late_page_never_joins_the_next_snapshot() {
+        let mut fake = paging();
+        let late = fake.request("state.page");
+        fake.notify("event.resyncRequired", &json!({"subscriptionId": "sub", "reason": "overflow"}));
+        fake.answer(
+            "state.subscribe",
+            &json!({"subscriptionId": "sub2", "mode": "snapshot", "sequence": "9", "snapshotId": "snap2"}),
+        );
+        let data = json!({"jsonrpc": "2.0", "id": late["id"], "result": session_page("old", "4")}).to_string();
+        fake.event(Event::Text { data, now: 1 });
+        fake.answer("state.page", &session_page("new", "9"));
+        fake.answer("state.ready", &json!({"ready": true}));
+        let effects = fake.drain();
+        assert!(
+            effects.iter().any(|e| matches!(e, Effect::Synced { sequence: U64(9), sessions: 1, .. })),
+            "{effects:?}"
+        );
     }
 }

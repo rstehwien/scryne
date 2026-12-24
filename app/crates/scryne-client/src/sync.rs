@@ -98,7 +98,8 @@ impl View {
     }
 
     /// One staged page. Returns the next cursor, or the sequence for
-    /// `state.ready` when the snapshot is complete.
+    /// `state.ready` when the snapshot is complete. The caller drops a page
+    /// of a snapshot it gave up.
     pub fn page(&mut self, page: RowsPage) -> Result<Option<Id>, u64> {
         let (sequence, staged) = self.staging.as_mut().expect("paging a snapshot");
         for row in page.rows {

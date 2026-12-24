@@ -31,6 +31,7 @@ pub struct Out {
     /// The final flag goes on the frame that empties the queue.
     last: bool,
     done: bool,
+    /// When the client last gave credit, or used up what it had given.
     progress: Instant,
     /// The queued bytes, charged to daemon memory.
     charge: Charge,
@@ -457,6 +458,11 @@ impl Streams {
             let frame = Frame { stream, offset: out.sent, last, payload: &payload };
             frames.push(frame.encode());
             out.sent += u64::try_from(take).expect("usize fits u64");
+            if out.sent >= out.through {
+                // The client's time to give more starts now, however long
+                // the stream was quiet before.
+                out.progress = Instant::now();
+            }
             out.done = last;
             // An unbounded stream has no finish: its final frame ends it.
             if last && matches!(out.kind, StreamKind::Terminal | StreamKind::Job) {
@@ -775,5 +781,20 @@ mod tests {
         assert!(table.finish(1, &Digest::of(b"abd")).is_err(), "wrong digest");
         table.finish(1, &digest).unwrap();
         assert!(table.is_empty());
+    }
+
+    #[test]
+    fn the_wait_for_credit_starts_when_the_credit_runs_out() {
+        let mut table = streams();
+        let stream = table.reserve(1, 4, 6).unwrap()[0];
+        table.open_out(stream, StreamKind::Terminal, (&id("a"), &id("s")), 0, None);
+        table.credit(stream, 4).unwrap();
+        // Quiet for a while with credit to spare, then a burst past it.
+        let quiet = Instant::now();
+        std::thread::sleep(Duration::from_millis(20));
+        table.push(stream, b"abcdefg", false).unwrap();
+        assert_eq!(table.frames(4).len(), 2, "its four bytes of credit, three to a frame");
+        assert_eq!(table.stalled(quiet + STALLED), [], "the client has only now to give credit");
+        assert_eq!(table.stalled(Instant::now() + STALLED), [(stream, id("a"), id("s"))]);
     }
 }

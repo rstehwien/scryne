@@ -260,16 +260,18 @@ parsing.
 
 A listener that names `certificateFile` and `keyFile` serves that PEM
 certificate chain and private key, as `tailscale cert` writes them, instead of
-the generated certificate; both are needed or neither. They are read at start and
-on settings reload, must be owned by the daemon user, and the key file must pass
-the same protection check as daemon state. A missing or unreadable file fails
-that listener visibly; the other listeners still start. Its state holds workspace
-identity, projects, roots, credential verifiers, the TLS key, operations,
-attention and terminal history. Client settings, connection profiles, layout,
-preview caches and protected drafts remain client-owned under `scryne` or the
-client's own application namespace; client bearer tokens use its credential
-store. Neither component rewrites the other's settings. Sharing daemon discovery
-metadata does not merge the stores.
+the generated certificate; both are needed or neither. They are read at start
+and again within five seconds of a change to either, so a renewal needs no
+restart; a pair that does not match or load keeps the previous one served. They
+must be owned by the daemon user, and the key file must pass the same protection
+check as daemon state. A missing or unreadable file fails that listener visibly;
+the other listeners still start. Its state holds workspace identity, projects,
+roots, credential verifiers, the TLS key, operations, attention and terminal
+history. Client settings, connection profiles, layout, preview caches and
+protected drafts remain client-owned under `scryne` or the client's own
+application namespace; client bearer tokens use its credential store. Neither
+component rewrites the other's settings. Sharing daemon discovery metadata does
+not merge the stores.
 
 Descriptor, credential-store and key reads use opened-handle owner and parent
 protection checks; Unix directories are 0700, files 0600; Windows uses the user's
@@ -406,8 +408,8 @@ The daemon binary mints the first token; no second authentication path exists.
 | Command | Effect |
 | --- | --- |
 | `scryned token new --label <text>` | Creates a credential (`source: "cli"`) in the protected store and prints `credentialId` and the secret once on stdout, nothing else; exit status nonzero and no output on failure |
-| `scryned token list` | Prints the same rows as `credential.list` |
-| `scryned token revoke <credentialId>` / `scryned token revoke --all` | Revokes durably; `--all` is the recovery path when every token is lost |
+| `scryned token list` | Prints the same rows as `credential.list`, whatever the settings file holds |
+| `scryned token revoke <credentialId>` / `scryned token revoke --all` | Revokes durably; `--all` is the recovery path when every token is lost; a settings file with an error does not stop it |
 
 The command runs as the daemon's OS user, takes the credential-store lock, writes
 atomically and exits; it does not need a running daemon. A running daemon watches
@@ -813,7 +815,7 @@ detected rows follow through the journal.
 | `profile.probe` | `{}` | `{available: [string]}`; this daemon answers `unsupported`: detection uses its own lookup on the captured `PATH`, and `profile.detect` asks for it again |
 | `profile.detect` | `{}` | `{added: [Id], removed: [Id]}`; detects again now, waiting for the launch environment's capture; the detected profiles that appeared and went; rows update through the journal first |
 | `terminal.create` (V) | Mutation fields; `projectId: Id\|null, cwd: Location, size: Size, meta: Meta`, exactly one of `profileId: Id` or `argv: [string]`; optional `env: object` (additions), `command: string\|null`, `watch: [WatchRule]`, `monitor: boolean`, `label: string\|null` | `{sessionId: Id}` after successful process launch; accepted/running while launching; failed/unknown if spawn cannot be proved; deduplicates by operation ID |
-| `terminal.resume` | Mutation fields; `sessionId` (exited or lost), `mode: "resume"\|"restart"\|"shell"\|"auto"`, `projectId?: Id` | `{sessionId: Id}` of a new session; `auto` applies the profile's `restore`/`resume*` rules with the recorded `agentConversationId`, or without one `resumeFallback`, then `resumeLatest`; result details say which command line was typed; never reuses the old session ID |
+| `terminal.resume` | Mutation fields; `sessionId` (exited or lost), `mode: "resume"\|"restart"\|"shell"\|"auto"`, `projectId?: Id` | `{sessionId: Id}` of a new session; `auto` applies the profile's `restore`/`resume*` rules with the recorded `agentConversationId`, or without one `resumeFallback`, then `resumeLatest`; `restart` runs the recorded `argv` under the same profile, or none if that is gone, and types nothing; result details say which command line was typed; never reuses the old session ID |
 | `terminal.rename` (V) | Mutation fields; `sessionId, expectedRevision, label: string\|null` | `{row: Row}`; null restores the automatic label |
 | `terminal.clear` (V) | Mutation fields; `sessionId, expectedRevision` | `{cleared: true}`; resets the emulator and scrollback and issues a replacement checkpoint to every attachment |
 
@@ -944,16 +946,16 @@ The daemon watches its settings file and reloads it within five seconds of a
 change, as it does for its credential store. A reload parses and validates the
 whole file before applying any of it. A valid file is applied: profiles,
 discovery, the launch environment (captured again when `env` or `scrubEnv`
-changed), the [Git program](#git), resolved again, and listener certificate
-files. A change to `listeners`, `allowedOrigins` or `limits` takes effect at
-the next start; until then the effective settings keep the running values
-and `pendingRestart` names the key. A listener started on port 0 whose
-address in the file names, on the same host, the port it bound is
-unchanged. An invalid file leaves every running
-setting in place and is reported as `error`. Either way
-`event.settingsChanged` follows, so clients read the new state. A missing file is the defaults; a `settings.jsonc` left beside a
-missing `settings.toml` is never read, and `error` names it at line 1,
-column 1 until a `settings.toml` is written.
+changed), and the [Git program](#git), resolved again. Listener certificate
+files are watched the same way, whether or not the settings change. A change to
+`listeners`, `allowedOrigins` or `limits` takes effect at the next start; until
+then the effective settings keep the running values and `pendingRestart` names
+the key. A listener started on port 0 whose address in the file names, on the
+same host, the port it bound is unchanged. An invalid file leaves every running
+setting in place and is reported as `error`. Either way `event.settingsChanged`
+follows, so clients read the new state. A missing file is the defaults; a
+`settings.jsonc` left beside a missing `settings.toml` is never read, and
+`error` names it at line 1, column 1 until a `settings.toml` is written.
 
 | Method | Params | Result / effect |
 | --- | --- | --- |
@@ -1464,14 +1466,16 @@ display variables (`DISPLAY`, `WAYLAND_DISPLAY`, `XAUTHORITY`,
 `XDG_SESSION_TYPE`, `XDG_SESSION_DESKTOP`, `DESKTOP_SESSION`) come from the
 first of those that names a display.
 
-In `default` mode, when `allowExecutable` is false and the item is of a type
-the host executes (a Unix file with an execute bit, a macOS `.app` or
-`.command`, a Linux `.desktop` entry, a Windows `PATHEXT` extension, shortcut
-(`.lnk`, `.url`) or installer (`.msi`, `.msp`, `.msix`, `.msixbundle`,
+In `default` mode, when `allowExecutable` is false and the item is of a type the
+host executes (a Unix file with an execute bit; a macOS `.app`, `.command`,
+`.terminal`, `.tool`, `.workflow`, `.action`, `.pkg`, `.mpkg` or `.jar`; a Linux
+`.desktop` entry; a Windows `PATHEXT` extension, `.hta`, `.scr`, `.pif`, `.cpl`,
+`.msc`, `.reg`, `.jar`, `.application`, `.appref-ms`, `.settingcontent-ms`,
+shortcut (`.lnk`, `.url`) or installer (`.msi`, `.msp`, `.msix`, `.msixbundle`,
 `.appx`, `.appxbundle`)), the daemon opens nothing and returns `conflict` with
-`details.reason: "executable"`; the client confirms and repeats the request
-with `allowExecutable: true`. A link counts by its own name and its target's.
-`show` never executes the item.
+`details.reason: "executable"`; the client confirms and repeats the request with
+`allowExecutable: true`. A link counts by its own name and its target's. `show`
+never executes the item.
 
 ```json
 {"jsonrpc":"2.0","id":"h1","method":"host.open","params":{"operationId":"opH1","deadlineMs":10000,"location":{"workspaceId":"w1","rootId":"r1","segments":[{"encoding":"utf8","value":"README.md"}]},"mode":"show","allowExecutable":false}}

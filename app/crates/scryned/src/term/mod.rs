@@ -218,9 +218,9 @@ impl Emulator {
 
     /// Parses the session's next output bytes.
     pub fn feed(&mut self, bytes: &[u8]) {
-        self.scan.feed(bytes);
+        let bytes = self.scan.feed(bytes);
         let mut tracked = Tracked { term: &mut self.term, mirror: &mut self.mirror, model: &mut self.model };
-        self.processor.advance(&mut tracked, bytes);
+        self.processor.advance(&mut tracked, &bytes);
     }
 
     /// What the emulator reported since the last call, in order.

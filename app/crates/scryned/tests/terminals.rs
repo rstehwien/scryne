@@ -1543,3 +1543,62 @@ fn introduced(value: &Value, into: &mut HashSet<u32>) {
         _ => {}
     }
 }
+
+#[tokio::test]
+async fn a_restarted_session_keeps_its_profile() {
+    let settings = json!({"profiles": {"agent": {"name": "Agent", "kind": "agent", "program": ["fake-agent"],
+        "restore": "restart", "watch": [{"label": null, "pattern": "READY", "status": "needsInput", "until": null}]}}});
+    let daemon = daemon_at(fresh_dir(), &settings, false);
+    let mut client = connect(&daemon).await;
+    let cwd = client.location(&daemon).await;
+    let params = json!({"projectId": null, "profileId": "agent", "cwd": cwd,
+        "size": {"cols": 40, "rows": 6}, "meta": {}});
+    let started = client.mutate("terminal.create", params).await;
+    let old = started["sessionId"].as_str().unwrap().to_string();
+    daemon.fakes.last().exit(0);
+    until_row(&mut client, &old, |row| row["value"]["state"] == "exited").await;
+    let resumed = client.mutate("terminal.resume", json!({"sessionId": old, "mode": "restart"})).await;
+    let new = resumed["sessionId"].as_str().unwrap().to_string();
+    let row = session_row(&mut client, &new).await;
+    assert_eq!(row["value"]["profileId"], "agent", "{row}");
+    assert_eq!(row["value"]["argv"], json!(["fake-agent"]));
+
+    // An agent still, with the profile's watch rules.
+    daemon.fakes.last().print(b"READY\r\n");
+    let mut attention = Value::Null;
+    for _ in 0..100 {
+        let subscribed = client.result("state.subscribe", json!({"kinds": ["attention"]})).await;
+        let page = client.result("state.page", json!({"snapshotId": subscribed["snapshotId"]})).await;
+        client.result("state.close", json!({"subscriptionId": subscribed["subscriptionId"]})).await;
+        let rows = page["rows"].as_array().unwrap();
+        attention = rows.iter().find(|row| row["id"] == *new).map(|row| row["value"].clone()).unwrap_or_default();
+        if attention["status"] == "needsInput" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!((&attention["isAgent"], &attention["status"]), (&json!(true), &json!("needsInput")), "{attention}");
+}
+
+#[tokio::test]
+async fn a_session_whose_profile_is_gone_still_restarts() {
+    let dir = fresh_dir();
+    let settings = json!({"profiles": {"agent": {"name": "Agent", "kind": "agent", "program": ["fake-agent"]}}});
+    let daemon = daemon_at(dir.clone(), &settings, false);
+    let mut client = connect(&daemon).await;
+    let cwd = client.location(&daemon).await;
+    let params = json!({"projectId": null, "profileId": "agent", "cwd": cwd,
+        "size": {"cols": 40, "rows": 6}, "meta": {}});
+    let started = client.mutate("terminal.create", params).await;
+    let old = started["sessionId"].as_str().unwrap().to_string();
+    drop(client);
+    daemon.shared.terminals.end_all();
+    std::mem::forget(daemon);
+
+    let daemon = daemon_at(dir, &json!({}), false);
+    let mut client = connect(&daemon).await;
+    let resumed = client.mutate("terminal.resume", json!({"sessionId": old, "mode": "restart"})).await;
+    let new = resumed["sessionId"].as_str().unwrap().to_string();
+    let row = session_row(&mut client, &new).await;
+    assert_eq!((&row["value"]["profileId"], &row["value"]["argv"]), (&Value::Null, &json!(["fake-agent"])));
+}

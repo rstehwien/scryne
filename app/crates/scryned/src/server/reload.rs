@@ -31,6 +31,23 @@ pub struct Certified {
     pub certificate: PathBuf,
     pub key: PathBuf,
     pub acceptor: Acceptor,
+    /// The files as last read, or as last tried.
+    pub seen: Mutex<PairStamp>,
+}
+
+/// What a listener's certificate and key files look like now, `None` for
+/// one that cannot be opened.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PairStamp {
+    certificate: Option<Stamp>,
+    key: Option<Stamp>,
+}
+
+impl PairStamp {
+    pub fn of(certificate: &Path, key: &Path) -> Self {
+        let stamp = |path: &Path| platform::stamp(&File::open(path).ok()?).ok();
+        Self { certificate: stamp(certificate), key: stamp(key) }
+    }
 }
 
 /// The file as last read: its stamp and its bytes' digest, `None` when it
@@ -90,8 +107,12 @@ fn write(path: &Path, bytes: &[u8], replace: bool) -> io::Result<()> {
     let target = if replace { platform::resolve(path)? } else { path.to_path_buf() };
     let dir = target.parent().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no parent folder"))?;
     std::fs::create_dir_all(dir)?;
-    let like = if replace { Some(std::fs::metadata(&target)?) } else { None };
-    let staged = platform::stage(dir, &mut &bytes[..], like.as_ref())?;
+    let staged = if replace {
+        platform::stage(dir, &mut &bytes[..], Some(&std::fs::metadata(&target)?))?
+    } else {
+        // Its `[env]` may hold secrets.
+        platform::stage_private(dir, &mut &bytes[..])?
+    };
     let published =
         if replace { platform::publish_replace(&staged, &target) } else { platform::publish_create(&staged, &target) };
     if published.is_err() {
@@ -118,15 +139,27 @@ impl SettingsFile {
         self.seen.lock().expect("settings file lock")
     }
 
-    /// Reads each listener's certificate and key files again; one that
-    /// fails keeps serving what it had.
+    /// Reads each listener's certificate and key files again when they
+    /// changed, as a renewal changes them. A pair that fails, such as a new
+    /// certificate whose key is not there yet, keeps what was served until
+    /// the files change again.
     fn reload_certificates(&self) {
         for listener in &self.certified {
+            let mut seen = listener.seen.lock().expect("certificate stamps lock");
+            // Taken before the read: a change during it is seen next time.
+            let now = PairStamp::of(&listener.certificate, &listener.key);
+            if *seen == now {
+                continue;
+            }
+            *seen = now;
             let acceptor = crate::tls::from_files(&listener.certificate, &listener.key)
                 .and_then(|identity| identity.server_config())
                 .map(TlsAcceptor::from);
             match acceptor {
-                Ok(acceptor) => *listener.acceptor.lock().expect("acceptor lock") = acceptor,
+                Ok(acceptor) => {
+                    *listener.acceptor.lock().expect("acceptor lock") = acceptor;
+                    crate::log!("listener {}: serves its changed certificate files", listener.address);
+                }
                 Err(error) => crate::log!("listener {}: {error}; keeps its certificate", listener.address),
             }
         }
@@ -159,8 +192,8 @@ fn resolve_git(shared: &Arc<Shared>) {
 
 /// Applies valid settings: the workspace's settings, a new capture of the
 /// launch environment when it changed, detection and Git's resolution
-/// again, and listener certificates.
-fn apply(shared: &Arc<Shared>, file: &SettingsFile, settings: &Settings) {
+/// again. Listener certificates have their own watch in [`check`].
+fn apply(shared: &Arc<Shared>, settings: &Settings) {
     match shared.workspace.apply(&shared.state, settings, shared.ops.now_ms()) {
         // A changed environment is captured as detection asks for it.
         Ok(_) => {
@@ -170,10 +203,8 @@ fn apply(shared: &Arc<Shared>, file: &SettingsFile, settings: &Settings) {
         Err(error) => {
             crate::log!("applying settings: {error}");
             shared.workspace.refuse(SettingsError { message: error.message, line: 1, column: 1 });
-            return;
         }
     }
-    file.reload_certificates();
 }
 
 /// Tells every connection the settings changed.
@@ -182,11 +213,13 @@ fn announce(shared: &Shared) {
     shared.announce("event.settingsChanged", &SettingsChanged { revision });
 }
 
-/// One poll: a file whose stamp and bytes changed is parsed whole, then
+/// One poll: listener certificate files that changed are read again, and a
+/// settings file whose stamp and bytes changed is parsed whole, then
 /// applied, or refused with its line and column. A missing file is the
 /// defaults.
 pub fn check(shared: &Arc<Shared>) {
     let Some(file) = shared.settings_file.get() else { return };
+    file.reload_certificates();
     let mut seen = file.seen();
     let (stamp, bytes) = match read(&file.path) {
         Ok(Some((stamp, bytes))) => (Some(stamp), bytes),
@@ -208,7 +241,7 @@ pub fn check(shared: &Arc<Shared>) {
     }
     match Settings::parse_bytes(&bytes) {
         Ok(settings) => {
-            apply(shared, file, &settings);
+            apply(shared, &settings);
             crate::log!("settings reloaded from {}", file.path.display());
             // A missing file is the defaults, unless an old one is left.
             if missing && let Some(error) = crate::settings::leftover(&file.path) {
@@ -282,7 +315,7 @@ pub fn save(shared: &Arc<Shared>, operation: Operation, params: &SaveSettings) -
         // What was written is what the watcher has seen.
         let stamp = read(&file.path).ok().flatten().map(|(stamp, _)| stamp);
         *seen = Seen { stamp, digest: Some(Digest::of(bytes)) };
-        apply(shared, file, &settings);
+        apply(shared, &settings);
         drop(seen);
         crate::log!("settings saved to {}", file.path.display());
         Ok(serde_json::to_value(SettingsSaved { revision: revision(bytes) }).expect("results serialize"))

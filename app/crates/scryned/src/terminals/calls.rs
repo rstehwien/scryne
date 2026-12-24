@@ -215,7 +215,8 @@ pub async fn resume(shared: &Arc<Shared>, operation: Operation, params: Terminal
                 let shell = profile.as_ref().and_then(|p| p.shell.clone());
                 (None, Some(vec![shell.unwrap_or_else(|| crate::environment::shell().to_string_lossy().into())]))
             }
-            (ResumeMode::Restart, _, argv) => (None, argv),
+            // The recorded program again, as its profile's if that remains.
+            (ResumeMode::Restart, id, argv) => (id.filter(|_| profile.is_some()), argv),
             (_, profile_id, argv) => (profile_id, argv),
         };
         let spec = Spec {

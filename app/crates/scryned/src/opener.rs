@@ -156,6 +156,15 @@ const PATHEXT: &str = ".COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC";
 /// Windows shortcuts, which may start a program.
 const SHORTCUTS: [&str; 2] = [".lnk", ".url"];
 /// Windows installers.
+/// Windows types outside `PATHEXT` whose default program runs what they hold
+/// or, for `.reg`, changes the registry.
+const RUN_BY_WINDOWS: [&str; 10] =
+    [".appref-ms", ".application", ".cpl", ".hta", ".jar", ".msc", ".pif", ".reg", ".scr", ".settingcontent-ms"];
+
+/// macOS programs, and the types Terminal, Automator, Installer or Java run.
+const RUN_BY_MACOS: [&str; 9] =
+    [".action", ".app", ".command", ".jar", ".mpkg", ".pkg", ".terminal", ".tool", ".workflow"];
+
 const INSTALLERS: [&str; 6] = [".msi", ".msp", ".msix", ".msixbundle", ".appx", ".appxbundle"];
 
 /// A name's extension with its dot, lowercase.
@@ -165,15 +174,15 @@ fn extension(name: &str) -> Option<String> {
 }
 
 /// Why opening `item` on `host` would run it, if it would: an execute bit,
-/// a macOS `.app` or `.command`, a freedesktop `.desktop` entry, a Windows
-/// `PATHEXT` extension (`pathext`, else the default list), shortcut or
-/// installer.
+/// a type macOS runs, a freedesktop `.desktop` entry, a Windows `PATHEXT`
+/// extension (`pathext`, else the default list), other type Windows runs,
+/// shortcut or installer.
 pub fn executable(host: Host, item: &Item, pathext: Option<&str>) -> Option<String> {
     let extensions: Vec<String> = item.names.iter().filter_map(|name| extension(name)).collect();
     let found = |list: &[&str]| extensions.iter().find(|extension| list.contains(&extension.as_str())).cloned();
     match host {
         Host::MacOs | Host::Freedesktop => {
-            let programs: &[&str] = if host == Host::MacOs { &[".app", ".command"] } else { &[".desktop"] };
+            let programs: &[&str] = if host == Host::MacOs { &RUN_BY_MACOS } else { &[".desktop"] };
             if let Some(extension) = found(programs) {
                 return Some(format!("{extension} files are programs"));
             }
@@ -191,7 +200,7 @@ pub fn executable(host: Host, item: &Item, pathext: Option<&str>) -> Option<Stri
                 .filter(|extension| extension.starts_with('.') && extension.len() > 1)
                 .collect();
             let pathext: Vec<&str> = pathext.iter().map(String::as_str).collect();
-            if let Some(extension) = found(&pathext) {
+            if let Some(extension) = found(&pathext).or_else(|| found(&RUN_BY_WINDOWS)) {
                 Some(format!("{extension} files are programs"))
             } else if let Some(extension) = found(&SHORTCUTS) {
                 Some(format!("{extension} files are shortcuts, which may start a program"))
@@ -622,5 +631,22 @@ mod tests {
         assert_eq!(lines, [json!({"mode":"show","path":"/w/a.txt"}), json!({"mode":"default","path":"/w/b.txt"})]);
         let _ = std::fs::remove_file(&file);
         assert!(Recorder { file, desktop: false }.session(&Vec::new()).unwrap_err().contains("no desktop"));
+    }
+
+    #[test]
+    fn files_that_run_code_when_opened_count_beside_the_programs() {
+        for name in ["page.hta", "saver.SCR", "old.pif", "panel.cpl", "console.msc", "app.jar", "keys.reg"] {
+            assert!(executable(Host::Windows, &named(name), None).is_some(), "{name}");
+            assert!(executable(Host::Windows, &named(name), Some(".EXE")).is_some(), "{name} whatever PATHEXT says");
+        }
+        for name in ["Setup.terminal", "build.tool", "app.jar", "Install.pkg", "Suite.mpkg"] {
+            assert!(executable(Host::MacOs, &named(name), None).is_some(), "{name}");
+        }
+        for name in ["Resize.workflow", "Resize.action"] {
+            let bundle = Item { folder: true, ..named(name) };
+            assert!(executable(Host::MacOs, &bundle, None).is_some(), "{name}");
+        }
+        assert_eq!(executable(Host::Freedesktop, &named("Setup.terminal"), None), None);
+        assert_eq!(executable(Host::Windows, &named("notes.txt"), None), None);
     }
 }
