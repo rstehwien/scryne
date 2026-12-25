@@ -141,7 +141,7 @@ it), then `generate-plan` and `implement-spec`.
 
 ## Later TUI specs
 
-- [ ] Markdown: hybrid editing (as in edamame and markdown-reader) beside the
+- [ ] Markdown (spec 024, drafted): hybrid editing (as in edamame and markdown-reader) beside the
   existing block edits, which become commands on the block under the cursor;
   Mermaid drawn as text or as images on the theme's background.
 - [ ] Code editing: editor quality for small and large edits; completion and
