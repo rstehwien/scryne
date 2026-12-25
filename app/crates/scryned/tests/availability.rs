@@ -372,11 +372,16 @@ impl Client {
     }
 
     async fn send(&mut self, method: &str, params: &Value) -> String {
+        self.send_or_closed(method, params).await.expect("the connection is open")
+    }
+
+    /// Sends a request, or `None` when the daemon closed the connection
+    /// before all of it was sent.
+    async fn send_or_closed(&mut self, method: &str, params: &Value) -> Option<String> {
         self.next_id += 1;
         let id = format!("q{}", self.next_id);
         let request = json!({"jsonrpc":"2.0","id":id,"method":method,"params":params});
-        self.ws.send(Message::Text(request.to_string().into())).await.unwrap();
-        id
+        self.ws.send(Message::Text(request.to_string().into())).await.ok().map(|()| id)
     }
 
     /// The reply to request `id`, keeping events and other replies.
@@ -698,8 +703,16 @@ async fn the_drain_race_never_starts_an_unconfirmed_session() {
             tokio::join!(creator.reply_or_closed(&create_id), stopper.reply(&stop_id))
         } else {
             let stop_id = stopper.send("daemon.stop", &stop).await;
-            let create_id = creator.send("terminal.create", &create).await;
-            tokio::join!(creator.reply_or_closed(&create_id), stopper.reply(&stop_id))
+            // Admitted first, the stop may close even before the create is
+            // sent.
+            let create_id = creator.send_or_closed("terminal.create", &create).await;
+            let created = async {
+                match &create_id {
+                    Some(id) => creator.reply_or_closed(id).await,
+                    None => None,
+                }
+            };
+            tokio::join!(created, stopper.reply(&stop_id))
         };
         // A stopping daemon may close before it reads the create at all.
         let created = created.unwrap_or_else(|| json!({"error": {"data": {"kind": "draining"}}}));

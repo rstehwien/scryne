@@ -40,6 +40,13 @@ pub fn spawn(launch: &Launch) -> io::Result<Spawned> {
             if libc::ioctl(0, request(libc::TIOCSCTTY), 0) < 0 {
                 return Err(io::Error::last_os_error());
             }
+            // A signal ignored here, as `nohup` or a script's `&` leaves
+            // them for the daemon, would stay ignored in every program.
+            for signal in [libc::SIGINT, libc::SIGQUIT, libc::SIGHUP, libc::SIGTERM] {
+                if libc::signal(signal, libc::SIG_DFL) == libc::SIG_ERR {
+                    return Err(io::Error::last_os_error());
+                }
+            }
             Ok(())
         });
     }

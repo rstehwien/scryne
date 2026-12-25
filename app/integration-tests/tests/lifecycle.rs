@@ -107,6 +107,35 @@ fn sigterm_ends_programs_that_ignore_the_hangup() {
     assert!(ended.iter().all(|ended| *ended), "every program ends with the daemon: {ended:?}");
 }
 
+/// A script that starts the daemon with `&` or `nohup` makes it ignore
+/// Ctrl+C, Ctrl+\ or a hangup; the programs in its sessions still end on them.
+#[cfg(unix)]
+#[test]
+fn sessions_take_signals_that_the_daemon_was_started_ignoring() {
+    use std::os::unix::fs::PermissionsExt;
+    let world = World::new();
+    let started = world.root.join("in-background");
+    let scryned = scryne_integration_tests::bin_dir().join("scryned");
+    std::fs::write(&started, format!("#!/bin/sh\ntrap '' INT QUIT HUP\nexec '{}' \"$@\"\n", scryned.display()))
+        .unwrap();
+    std::fs::set_permissions(&started, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let _daemon = ChildDaemon::serve_program(&world, &started);
+    login(&world);
+    for signal in ["INT", "QUIT", "HUP"] {
+        let survived = world.root.join(signal);
+        let script = format!("kill -{signal} $$; echo survived > '{}'", survived.display());
+        let created = world.scry(&["new", "--cwd", world.work.to_str().unwrap(), "--", "/bin/sh", "-c", &script], "");
+        assert_eq!(code(&created), 0, "{}", err(&created));
+        let session = out(&created).trim().to_string();
+        let ended = (0..100).any(|_| {
+            std::thread::sleep(Duration::from_millis(50));
+            world.state_of(&session).starts_with("exited")
+        });
+        assert!(ended, "{signal}: {}", world.state_of(&session));
+        assert!(!survived.exists(), "SIG{signal} ended the program");
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn a_killed_daemon_leaves_a_stale_descriptor_and_the_next_start_recovers() {
