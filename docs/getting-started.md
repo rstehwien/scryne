@@ -29,6 +29,10 @@ another directory:
 scripts/install.sh --prefix ~/bin
 ```
 
+`--only scry` builds and installs just the client, and `--only scryned` just
+the daemon, as for a machine that only runs your sessions. The other program,
+if it is there, is left as it was.
+
 It prints the installed versions and the protocol version both speak, and
 says when the directory is not on your `PATH`. `scry version` prints the
 same later, with the running daemon's version.
@@ -246,7 +250,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\install.ps1
 ```
 
 It installs `scry.exe` and `scryned.exe` into `%USERPROFILE%\.local\bin`
-(`-Prefix` names another directory). While a daemon is running, Windows will
+(`-Prefix` names another directory; `-Only scry` or `-Only scryned` installs
+just one). While a daemon is running, Windows will
 not overwrite its program, so the script renames the running one to
 `scryned.exe.old` beside the new one and deletes it at the next install.
 

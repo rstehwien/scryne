@@ -28,13 +28,28 @@ fn shell(test: &str) -> Option<PathBuf> {
 /// The install script for this host, run into `prefix` from the suite's
 /// built programs, with `world`'s directories and `env` on top.
 fn install(shell: &Path, world: &World, prefix: &Path, env: &[(&str, &OsStr)]) -> Output {
+    install_only(shell, world, (prefix, bin_dir()), None, env)
+}
+
+/// [`install`] from the programs in `bin`, of the one program `only` when
+/// it names one.
+fn install_only(
+    shell: &Path,
+    world: &World,
+    (prefix, bin): (&Path, &Path),
+    only: Option<&str>,
+    env: &[(&str, &OsStr)],
+) -> Output {
     let mut command = Command::new(shell);
     let scripts = repo_root().join("scripts");
     if cfg!(windows) {
         command.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"]);
-        command.arg(scripts.join("install.ps1")).arg("-Prefix").arg(prefix).arg("-Bin").arg(bin_dir());
+        command.arg(scripts.join("install.ps1")).arg("-Prefix").arg(prefix).arg("-Bin").arg(bin);
     } else {
-        command.arg(scripts.join("install.sh")).arg("--prefix").arg(prefix).arg("--bin").arg(bin_dir());
+        command.arg(scripts.join("install.sh")).arg("--prefix").arg(prefix).arg("--bin").arg(bin);
+    }
+    if let Some(only) = only {
+        command.args([if cfg!(windows) { "-Only" } else { "--only" }, only]);
     }
     world.env(&mut command);
     command.envs(env.iter().copied());
@@ -105,6 +120,36 @@ fn an_install_prints_the_versions_and_a_prefix_off_path() {
     assert!(!again.contains("not on PATH"), "{again}");
     assert!(again.contains(&format!("scryned 0.4.0 (protocol {VERSION}, build ")), "{again}");
     assert_eq!(listing(&prefix), [exe("scry"), exe("scryned")], "no older copies are kept");
+}
+
+/// One program can be installed without the other: only it is needed in
+/// `--bin`, only it lands in the prefix, and the other one there stays as
+/// it was. A name that is neither program is refused, changing nothing.
+#[test]
+fn an_install_of_one_program_leaves_the_other_alone() {
+    let Some(shell) = shell("an_install_of_one_program_leaves_the_other_alone") else { return };
+    let world = World::new();
+    for (only, other) in [("scry", "scryned"), ("scryned", "scry")] {
+        let bin = world.root.join(format!("{only}-built"));
+        std::fs::create_dir(&bin).unwrap();
+        std::fs::copy(bin_dir().join(exe(only)), bin.join(exe(only))).unwrap();
+        let prefix = world.root.join(format!("{only}-prefix"));
+        let output = install_only(&shell, &world, (&prefix, &bin), Some(only), &[]);
+        let said = out(&output);
+        assert!(output.status.success(), "{said}{}", err(&output));
+        assert!(said.contains(&format!("installed {only} in ")), "{said}");
+        assert_eq!(listing(&prefix), [exe(only)]);
+
+        std::fs::write(prefix.join(exe(other)), "the other one").unwrap();
+        let output = install_only(&shell, &world, (&prefix, &bin), Some(only), &[]);
+        assert!(output.status.success(), "{}{}", out(&output), err(&output));
+        assert_eq!(std::fs::read(prefix.join(exe(other))).unwrap(), b"the other one", "left as it was");
+    }
+
+    let prefix = world.root.join("none");
+    let output = install_only(&shell, &world, (&prefix, bin_dir()), Some("scrynet"), &[]);
+    assert!(!output.status.success(), "{}", out(&output));
+    assert!(!prefix.exists(), "nothing was installed");
 }
 
 /// Spec Install 2: a running daemon older than the installed `scryned`, of

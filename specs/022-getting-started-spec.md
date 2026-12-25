@@ -30,8 +30,8 @@ prototype.
 ## Install
 
 1. `scripts/install.sh` (Linux, macOS) and `scripts/install.ps1` (Windows)
-   build both programs in release mode from the checkout and install them
-   together into a prefix, `~/.local/bin` by default, `--prefix` otherwise.
+   build both programs, or the one `--only` names, in release mode from the
+   checkout and install them into a prefix, `~/.local/bin` by default, `--prefix` otherwise.
    They print the installed versions and protocol version, and say when the
    prefix is not on `PATH`. An install replaces the previous `scry` and
    `scryned` and keeps no older copies, except that `install.ps1` renames a

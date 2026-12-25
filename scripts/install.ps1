@@ -1,14 +1,16 @@
 # Installs scry and scryned from this checkout on Windows (spec 022,
 # Install). See scripts/install.sh, which this mirrors.
 #
-#   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\install.ps1 [-Prefix DIR] [-Bin DIR]
+#   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\install.ps1 [-Only scry|scryned] [-Prefix DIR] [-Bin DIR]
 #
-#   -Prefix DIR  where both programs go (default: %USERPROFILE%\.local\bin)
-#   -Bin DIR     install the scry.exe and scryned.exe in DIR instead of
-#                building them with `cargo build --release`
+#   -Only NAME   build and install one program: scry, the client, or
+#                scryned, the daemon (default: both)
+#   -Prefix DIR  where the programs go (default: %USERPROFILE%\.local\bin)
+#   -Bin DIR     install the programs in DIR instead of building them with
+#                `cargo build --release`
 #
-# Both programs are installed together, replacing the scry.exe and
-# scryned.exe in the prefix. A running daemon keeps running with its
+# What is installed replaces the same program in the prefix, and with -Only
+# the other program there is left alone. A running daemon keeps running with its
 # sessions: Windows refuses to replace a running program, so a running
 # scry.exe or scryned.exe is renamed to *.exe.old beside it, and *.exe.old
 # files are deleted at the next install once nothing runs them; no other
@@ -18,13 +20,16 @@
 # `scry daemon stop` too when it speaks another protocol.
 
 param(
+    [ValidateSet('', 'scry', 'scryned')]
+    [string]$Only = '',
     [string]$Prefix = '',
     [string]$Bin = ''
 )
 
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
-$programs = @('scry', 'scryned')
+$programs = if ($Only) { @($Only) } else { @('scry', 'scryned') }
+$named = $programs -join ' and '
 
 function Say([string]$Text) { Write-Host "install: $Text" }
 
@@ -33,11 +38,12 @@ if (-not $Prefix) {
     $Prefix = Join-Path $env:USERPROFILE '.local\bin'
 }
 if (-not $Bin) {
-    Say 'building scry and scryned (release)'
+    Say "building $named (release)"
     $app = Join-Path $repo 'app'
     Push-Location $app
     try {
-        & cargo build --release -p scry -p scryned
+        $packages = $programs | ForEach-Object { "--package=$_" }
+        & cargo build --release $packages
         if ($LASTEXITCODE -ne 0) { throw 'cargo build failed' }
     } finally {
         Pop-Location
@@ -96,14 +102,18 @@ foreach ($program in $programs) {
         if (Test-Path -LiteralPath $new) { Remove-Item -LiteralPath $new -Force }
     }
 }
-Say "installed scry and scryned in $Prefix"
+Say "installed $named in $Prefix"
 
 $scry = Join-Path $Prefix 'scry.exe'
 $scryned = Join-Path $Prefix 'scryned.exe'
-& $scry --version
-if ($LASTEXITCODE -ne 0) { throw "$scry --version failed" }
-& $scryned version
-if ($LASTEXITCODE -ne 0) { throw "$scryned version failed" }
+if ($programs -contains 'scry') {
+    & $scry --version
+    if ($LASTEXITCODE -ne 0) { throw "$scry --version failed" }
+}
+if ($programs -contains 'scryned') {
+    & $scryned version
+    if ($LASTEXITCODE -ne 0) { throw "$scryned version failed" }
+}
 
 $onPath = $false
 foreach ($entry in ($env:PATH -split ';')) {
@@ -119,16 +129,21 @@ if (-not $onPath) {
     Say "$Prefix is not on PATH; add it to your user Path in Edit environment variables for your account, then open a new terminal"
 }
 
-# The installed scry compares the scryned installed beside it with the
-# running daemon; its notes say what to do about an older one. Its standard
+# The scry in the prefix compares the scryned beside it with the running
+# daemon; its notes say what to do about an older one. Without a scry that
+# runs there is nothing to ask, and without a scryned it looks for one as it
+# always does. Its standard
 # error is dropped, which Windows PowerShell turns into errors unless they
 # only continue.
 $savedBin = $env:SCRYNED_BIN
 $savedPreference = $ErrorActionPreference
-$env:SCRYNED_BIN = $scryned
+if (Test-Path -LiteralPath $scryned) { $env:SCRYNED_BIN = $scryned }
+$version = @()
 $ErrorActionPreference = 'Continue'
 try {
-    $version = & $scry version 2>$null
+    if (Test-Path -LiteralPath $scry) { $version = & $scry version 2>$null }
+} catch {
+    $version = @()
 } finally {
     $ErrorActionPreference = $savedPreference
     $env:SCRYNED_BIN = $savedBin

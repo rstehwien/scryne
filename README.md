@@ -25,8 +25,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\install.ps1
 ```
 
 Both build `scry` and `scryned` and install them together into
-`~/.local/bin` (`--prefix` or `-Prefix` names another directory). Then, in a
-terminal:
+`~/.local/bin` (`--prefix` or `-Prefix` names another directory; `--only scry` or
+`-Only scryned` installs one of them). Then, in a terminal:
 
 ```sh
 scry
