@@ -131,6 +131,7 @@ pub mod tabstrip;
 pub mod terminal;
 pub mod theming;
 pub mod workspaces;
+pub mod wrap;
 
 use std::io::{Write, stdout};
 use std::path::PathBuf;
@@ -375,6 +376,7 @@ pub async fn run(context: &Context, options: Options) -> run::Result<()> {
         truecolor,
         timings: documents.timings(),
         line_numbers: documents.line_numbers,
+        word_wrap: documents.word_wrap,
     });
     for notice in notices {
         app.startup_notice(notice);

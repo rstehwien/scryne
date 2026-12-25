@@ -394,6 +394,14 @@ impl Styles {
         }
     }
 
+    /// A background drawn by a lower half block over `ground`: its colour
+    /// as the block's. None where the style has no colour of its own to
+    /// draw, as when it reverses.
+    pub fn lower_half(&self, fill: Style, ground: Role) -> Option<Style> {
+        let colour = fill.bg.filter(|_| !fill.add_modifier.contains(Modifier::REVERSED))?;
+        Some(Style::new().fg(colour).bg(self.of(ground).bg.unwrap_or_default()))
+    }
+
     /// The role's colour as a fill under `text.on-accent`, as the accent
     /// fills an active tab: its foreground becomes the background. Where
     /// `text.on-accent` reverses (`terminal`, `NO_COLOR`), the role's

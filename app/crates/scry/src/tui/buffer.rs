@@ -575,6 +575,23 @@ impl Buffer {
         self.place(offset);
     }
 
+    /// The column, in cells, that up and down keep to, once either moved
+    /// the cursor.
+    pub fn goal(&self) -> Option<usize> {
+        self.goal
+    }
+
+    /// Moves the cursor to an offset that a motion by rows found, with the
+    /// column the next one keeps to; with `extend`, extends the selection.
+    pub fn go(&mut self, offset: usize, goal: Option<usize>, extend: bool) {
+        if extend {
+            self.select_to(offset);
+        } else {
+            self.set_cursor(offset);
+        }
+        self.goal = goal;
+    }
+
     /// Selects a range, the cursor at its end.
     pub fn select(&mut self, range: Range<usize>) {
         self.anchor = Some(self.boundary(range.start));

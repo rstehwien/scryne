@@ -615,6 +615,7 @@ fn a_rewritten_file_refreshes_its_document_without_taking_focus() {
         truecolor: true,
         timings,
         line_numbers: true,
+        word_wrap: true,
     });
     let path = readme.to_str().unwrap().trim_start_matches(r"\\?\").to_string();
     let key = ("alpha".to_string(), path.clone());
@@ -2357,14 +2358,17 @@ fn thumb_in(shot: &Shot, row: u16, from: u16) -> Option<u16> {
 /// 017 Phase 12, spec acceptance 4's horizontal part: a long Source line, a
 /// wide Diff line and a wide Preview table each show a bar on the bottom
 /// row of what scrolls, in background colours only, that scrolls it
-/// sideways when its thumb is dragged.
+/// sideways when its thumb is dragged. Source shows Markdown one row a
+/// line once word wrap is off.
 #[test]
 fn a_long_source_line_a_wide_diff_line_and_a_wide_preview_table_scroll_sideways_by_their_bars() {
     let sandbox = Sandbox::new();
     let tty = sandbox.started(120, 32);
     open_readme(&tty);
     tty.keys(&[Key::Ctrl('k'), Key::Char('e'), Key::Char('s')]);
-    let shot = tty.wait_for(" 1 # Atlas");
+    tty.wait_for(" 1 # Atlas");
+    tty.keys(&[Key::Ctrl('k'), Key::Char('w'), Key::Char('w')]);
+    let shot = tty.wait_for("Word wrap off in Source");
     let (col, row) = shot.locate(" 1 # Atlas");
     // Documents ends above Terminals' strip, whose top edge is heavy; its
     // last row holds the bar, under the text right of the gutter.

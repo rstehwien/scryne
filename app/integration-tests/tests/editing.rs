@@ -211,6 +211,37 @@ fn a_deleted_file_that_is_back_is_reviewed_not_overwritten() {
     assert_eq!(std::fs::read_to_string(&readme).unwrap(), "# Made again elsewhere\n", "nothing was written");
 }
 
+/// Word wrap in the built `scry tui`: a Markdown line far wider than the
+/// view is read whole in Source without scrolling, Ctrl+K w w shows it on
+/// one row and wraps it again, and an answer typed at its end is saved with
+/// no line break added.
+#[test]
+fn a_long_markdown_line_is_read_whole_in_source_and_edited_as_one_line() {
+    let sandbox = Sandbox::new();
+    let readme = sandbox.alpha.work.join("atlas").join("README.md");
+    let question = format!("A fixture repository for the Scry TUI {}ANSWER?", "with a long question ".repeat(12));
+    std::fs::write(&readme, format!("{question}\n\nAfter.\n")).unwrap();
+    let tty = sandbox.started(120, 32);
+    open_readme(&tty);
+    tty.keys(&[Key::Ctrl('k'), Key::Char('e'), Key::Char('s')]);
+    let shot = tty.wait_for("┃1 A fixture");
+    assert!(shot.contains("ANSWER?"), "{}", shot.text());
+    let toggle = [Key::Ctrl('k'), Key::Char('w'), Key::Char('w')];
+    tty.keys(&toggle);
+    let shot = tty.wait_for("Word wrap off in Source");
+    assert!(!shot.contains("ANSWER?"), "{}", shot.text());
+    tty.keys(&toggle);
+    tty.wait_for("ANSWER?");
+
+    tty.click(tty.shot().locate("ANSWER?"));
+    tty.keys(&[Key::End, Key::End]);
+    tty.type_text(" Yes.");
+    tty.wait_for("Yes.");
+    tty.key(Key::Ctrl('s'));
+    tty.wait_for("Following file");
+    assert_eq!(std::fs::read_to_string(&readme).unwrap(), format!("{question} Yes.\n\nAfter.\n"));
+}
+
 /// The rows of `shot` holding each of `entries`, one after another.
 fn consecutive(shot: &Shot, entries: &[&str]) -> bool {
     let lines = shot.lines();

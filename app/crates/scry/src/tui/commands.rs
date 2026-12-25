@@ -179,6 +179,7 @@ pub enum Cmd {
     ResetLayout,
     LayoutMenu,
     ToggleGraphics,
+    ToggleWrap,
     Theme,
     NextInput,
     GoToAttention,
@@ -284,7 +285,7 @@ pub struct Meta {
 const RETIRED: [(&str, &str); 1] = [("view.close-tab", "view.close")];
 
 impl Cmd {
-    pub const ALL: [Self; 109] = [
+    pub const ALL: [Self; 110] = [
         Self::FindFile,
         Self::ShowAllFiles,
         Self::ShowHiddenFiles,
@@ -384,6 +385,7 @@ impl Cmd {
         Self::ResetLayout,
         Self::LayoutMenu,
         Self::ToggleGraphics,
+        Self::ToggleWrap,
         Self::Theme,
         Self::NextInput,
         Self::GoToAttention,
@@ -1333,6 +1335,17 @@ impl Cmd {
                     'i',
                     Needs::Nothing,
                     "Images and diagrams in Preview, or their text",
+                )
+            },
+            Self::ToggleWrap => Meta {
+                aliases: "soft wrap long lines source",
+                ..m(
+                    "view.word-wrap",
+                    "Toggle word wrap",
+                    Views,
+                    'w',
+                    Needs::Document,
+                    "Wrap this document's long lines in Source, or scroll them sideways",
                 )
             },
             Self::Theme => Meta {

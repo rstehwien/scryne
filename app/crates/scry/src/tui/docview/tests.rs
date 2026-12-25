@@ -911,7 +911,7 @@ fn source_and_diff_lines_wider_than_the_view_scroll_sideways_by_their_bar_and_th
     );
     let room = usize::from(bar.track.width);
     assert_eq!(bar.extent, Extent::new(206, room, 0));
-    assert!((bar.track.x..bar.track.right()).all(|x| buf[(x, bar.track.y)].symbol() == " "), "background only");
+    assert!((bar.track.x..bar.track.right()).all(|x| buf[(x, bar.track.y)].symbol() == "▄"), "half a row tall");
     let down = bar_of(&app, &Scrolls::Document(tab)).filter(|bar| bar.axis == scrollbar::Axis::Vertical);
     assert_eq!(down, None, "three lines fit the rows above the bar");
 

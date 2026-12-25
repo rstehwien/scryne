@@ -1,6 +1,8 @@
 //! Scrollbars: one column at the right edge of what scrolls up and down,
-//! or one row at the bottom of what scrolls sideways, drawn in background
-//! colours only and shown only when the content overflows its view.
+//! or one row at the bottom of what scrolls sideways, shown only when the
+//! content overflows its view. A cell is about twice as tall as wide, so a
+//! bar sideways fills only the lower half of its row and looks as thin as
+//! one up and down; without colours or in ASCII it fills the row.
 //!
 //! A [`Bar`] is laid out from its track and an [`Extent`]: how much there
 //! is, how much the view shows and where the view starts. The thumb's
@@ -14,6 +16,7 @@
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 
+use super::glyphs::GlyphSet;
 use super::style::{Role, Styles};
 
 /// How much content there is, how much of it a view shows, and the first
@@ -163,9 +166,15 @@ impl Bar {
 
 /// Draws a bar on `ground` (the surface it lies on): its track, then its
 /// thumb, accent-filled when `focused`, lit when `lit` (hovered or held).
-/// Every cell becomes a blank, so a bar drawn over a view's last column
-/// hides what was there.
-pub fn draw(buf: &mut Buffer, bar: &Bar, (focused, lit): (bool, bool), ground: Role, styles: &Styles) {
+/// Every cell becomes a blank, or a lower half block in a bar sideways, so
+/// a bar drawn over a view's last column or row hides what was there.
+pub fn draw(
+    buf: &mut Buffer,
+    bar: &Bar,
+    (focused, lit): (bool, bool),
+    ground: Role,
+    (styles, glyphs): (&Styles, GlyphSet),
+) {
     let thumb = if lit {
         styles.of(Role::ScrollbarThumbHover)
     } else if focused {
@@ -174,6 +183,7 @@ pub fn draw(buf: &mut Buffer, bar: &Bar, (focused, lit): (bool, bool), ground: R
         styles.of(Role::ScrollbarThumb)
     };
     let track = styles.of(ground).patch(styles.of(Role::ScrollbarTrack));
+    let half = bar.axis == Axis::Horizontal && glyphs != GlyphSet::Ascii;
     let thumb_rect = bar.thumb_rect();
     let area = bar.track.intersection(buf.area);
     for y in area.top()..area.bottom() {
@@ -183,6 +193,9 @@ pub fn draw(buf: &mut Buffer, bar: &Bar, (focused, lit): (bool, bool), ground: R
             cell.set_symbol(" ");
             let style = if thumb_rect.contains((x, y).into()) { track.patch(thumb) } else { track };
             cell.set_style(style);
+            if let Some(style) = styles.lower_half(style, ground).filter(|_| half) {
+                cell.set_symbol("▄").set_style(style);
+            }
         }
     }
 }
@@ -254,19 +267,40 @@ mod tests {
         let mut buf = Buffer::empty(Rect::new(0, 0, 12, 14));
         buf.set_string(10, 2, "x", styles.of(Role::Text));
         let cell = |buf: &Buffer, y: u16| buf[(10, y)].clone();
-        draw(&mut buf, &shown, (false, false), Role::Surface, &styles);
+        draw(&mut buf, &shown, (false, false), Role::Surface, (&styles, GlyphSet::Unicode));
         assert_eq!(cell(&buf, 2).symbol(), " ", "what was under the bar is blank");
         assert_eq!(cell(&buf, 2).bg, styles.of(Role::ScrollbarThumb).bg.unwrap(), "the thumb");
         assert_eq!(cell(&buf, 9).bg, styles.of(Role::ScrollbarTrack).bg.unwrap(), "the track");
         assert!((2..12).all(|y| cell(&buf, y).symbol() == " "), "no glyph anywhere on the bar");
-        draw(&mut buf, &shown, (true, false), Role::Surface, &styles);
+        draw(&mut buf, &shown, (true, false), Role::Surface, (&styles, GlyphSet::Unicode));
         assert_eq!(cell(&buf, 2).bg, styles.filled(Role::BorderFocused).bg.unwrap(), "focused: the accent");
-        draw(&mut buf, &shown, (true, true), Role::Surface, &styles);
+        draw(&mut buf, &shown, (true, true), Role::Surface, (&styles, GlyphSet::Unicode));
         assert_eq!(cell(&buf, 2).bg, styles.of(Role::ScrollbarThumbHover).bg.unwrap(), "hovered or held");
         // Without colour the thumb is still seen: reversed.
         let mono = Styles::terminal(false);
-        draw(&mut buf, &shown, (false, false), Role::Surface, &mono);
+        draw(&mut buf, &shown, (false, false), Role::Surface, (&mono, GlyphSet::Unicode));
         assert!(cell(&buf, 2).modifier.contains(ratatui::style::Modifier::REVERSED));
         assert!(!cell(&buf, 9).modifier.contains(ratatui::style::Modifier::REVERSED));
+    }
+    #[test]
+    fn a_bar_sideways_is_half_a_row_tall_where_the_glyphs_and_colours_allow() {
+        use super::super::style::{Theme, built_in};
+        let styles = Styles::new(built_in("tokyo-night").unwrap_or_else(Theme::terminal), true);
+        let bar = Bar::horizontal(Rect::new(0, 0, 10, 3), Extent::new(40, 20, 0)).unwrap(); // thumb 0..5
+        let mut buf = Buffer::empty(Rect::new(0, 0, 10, 3));
+        draw(&mut buf, &bar, (false, false), Role::Surface, (&styles, GlyphSet::Unicode));
+        let ground = styles.of(Role::Surface).bg.unwrap();
+        for (x, role) in [(0, Role::ScrollbarThumb), (9, Role::ScrollbarTrack)] {
+            let cell = &buf[(x, 2)];
+            assert_eq!((cell.symbol(), cell.bg), ("▄", ground), "the upper half is the surface's");
+            assert_eq!(cell.fg, styles.of(role).bg.unwrap());
+        }
+        // ASCII has no half block, and without colour there is nothing to
+        // draw one in: both fill the row.
+        draw(&mut buf, &bar, (false, false), Role::Surface, (&styles, GlyphSet::Ascii));
+        assert_eq!((buf[(0, 2)].symbol(), buf[(0, 2)].bg), (" ", styles.of(Role::ScrollbarThumb).bg.unwrap()));
+        draw(&mut buf, &bar, (false, false), Role::Surface, (&Styles::terminal(false), GlyphSet::Unicode));
+        assert_eq!(buf[(0, 2)].symbol(), " ");
+        assert!(buf[(0, 2)].modifier.contains(ratatui::style::Modifier::REVERSED));
     }
 }

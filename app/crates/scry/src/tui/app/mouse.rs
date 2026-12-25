@@ -1363,7 +1363,7 @@ impl App {
             if *held == scrolls && was.axis == bar.axis);
         let pointer = if scrolls.in_overlay() { self.pointing.pointer } else { self.hover_point() };
         let lit = held || pointer.is_some_and(|at| bar.on_thumb(at));
-        crate::tui::scrollbar::draw(buf, &bar, (focused, lit), ground, &self.styles().clone());
+        crate::tui::scrollbar::draw(buf, &bar, (focused, lit), ground, (self.styles(), self.glyphs().set()));
         self.hits.push((bar.track, Hit::Scrollbar { scrolls: scrolls.clone(), bar, thumb: false }));
         self.hits.push((bar.thumb_rect(), Hit::Scrollbar { scrolls, bar, thumb: true }));
     }

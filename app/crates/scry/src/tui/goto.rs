@@ -189,7 +189,7 @@ impl App {
                 buffer.set_cursor(offset);
                 doc.reveal = true;
             }
-            (_, None) => doc.set_scroll(Presentation::Source, index),
+            (_, None) => doc.show_source_line(index),
         }
         if let Some(tab) = self.panels().find(&resource)
             && let Some(group) = self.panels().tab(tab).map(|found| found.group.clone())

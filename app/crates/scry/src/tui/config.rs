@@ -31,6 +31,7 @@
 //! refresh-min-interval-ms = 15000
 //! refresh-max-wait-ms = 30000
 //! line-numbers = true
+//! word-wrap = true
 //!
 //! [keyboard]
 //! disambiguate = true
@@ -101,6 +102,9 @@ pub struct Documents {
     pub refresh_max_wait_ms: u64,
     /// Source shows line numbers in a gutter.
     pub line_numbers: bool,
+    /// Source wraps a Markdown file's long lines at words; other files
+    /// scroll sideways. A command changes it for the document shown.
+    pub word_wrap: bool,
 }
 
 impl Default for Documents {
@@ -114,6 +118,7 @@ impl Default for Documents {
             refresh_min_interval_ms: ms(timings.min_interval),
             refresh_max_wait_ms: ms(timings.max_wait),
             line_numbers: true,
+            word_wrap: true,
         }
     }
 }
@@ -259,6 +264,8 @@ mod tests {
         assert!(!settings.documents.temporary_tabs && settings.documents.inline_graphics);
         assert!(settings.documents.line_numbers, "line numbers are on unless turned off");
         assert!(!Settings::parse("[documents]\nline-numbers = false\n").unwrap().documents.line_numbers);
+        assert!(settings.documents.word_wrap, "Markdown wraps unless turned off");
+        assert!(!Settings::parse("[documents]\nword-wrap = false\n").unwrap().documents.word_wrap);
         assert_eq!(settings.documents.timings().quiet, Duration::from_millis(500));
         let backwards = Settings::parse("[documents]\nrefresh-quiet-ms = 60000\n").unwrap_err();
         assert!(backwards.contains("must not exceed"), "{backwards}");

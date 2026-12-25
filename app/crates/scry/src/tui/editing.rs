@@ -368,6 +368,17 @@ impl App {
             return false;
         }
         let Some(doc) = self.documents_mut().get_mut(key) else { return true };
+        // Word wrap: up, down, Home and End go by the rows shown.
+        if presentation == Presentation::Source {
+            doc.wrapped_now();
+            if let (Some(motion), Some(rows), Some(buffer)) = (motion, &doc.wrapped, &mut doc.buffer)
+                && let Some((offset, goal)) = rows.motion(buffer, motion)
+            {
+                buffer.go(offset, goal, event.modifiers.contains(KeyModifiers::SHIFT));
+                doc.reveal = true;
+                return true;
+            }
+        }
         let Some(buffer) = super::docview::text::caret(doc, presentation) else { return true };
         match motion {
             Some(motion) if event.modifiers.contains(KeyModifiers::SHIFT) => buffer.extend(motion),
@@ -1587,12 +1598,11 @@ impl App {
     pub(super) fn document_click(&mut self, tab: u64, row: usize, column: Option<usize>) {
         let Some((doc, presentation)) = self.clicked_document(tab) else { return };
         let Some(column) = column else { return };
-        let line = caret_line(doc, presentation, row);
-        if let Some(buffer) = super::docview::text::caret(doc, presentation) {
-            let offset = buffer.offset_at(line, column);
-            if !buffer.selection().is_some_and(|range| range.contains(&offset) || range.end == offset) {
-                buffer.set_cursor(offset);
-            }
+        if let Some((_, offset)) = caret_offset(doc, presentation, (row, column))
+            && let Some(buffer) = super::docview::text::caret(doc, presentation)
+            && !buffer.selection().is_some_and(|range| range.contains(&offset) || range.end == offset)
+        {
+            buffer.set_cursor(offset);
         }
     }
 
@@ -1616,7 +1626,7 @@ impl App {
         );
         let Some((doc, presentation)) = self.clicked_document(tab) else { return };
         super::find::release(doc);
-        let line = caret_line(doc, presentation, row);
+        let Some((line, offset)) = caret_offset(doc, presentation, (row, column)) else { return };
         // A data file's or archive's fold marker: a click folds or
         // unfolds, the cursor going to its line.
         let marker =
@@ -1628,7 +1638,6 @@ impl App {
             return;
         }
         let Some(buffer) = super::docview::text::caret(doc, presentation) else { return };
-        let offset = buffer.offset_at(line, column);
         if shift {
             buffer.select_to(offset);
             return;
@@ -1675,16 +1684,13 @@ impl App {
         } else {
             left + usize::from(x - area.x)
         };
-        let line = caret_line(doc, presentation, row);
+        let Some((_, offset)) = caret_offset(doc, presentation, (row, column)) else { return };
         let Some(buffer) = super::docview::text::caret(doc, presentation) else { return };
-        let offset = buffer.offset_at(line, column);
         buffer.select_to(offset);
         doc.reveal = true;
     }
 }
 
-/// The line of a presentation's text a view row shows: Source's and
-/// Diff's rows are their lines; Preview's show its pieces.
 /// Folds or unfolds the object or array a data file's Preview line opens;
 /// false when the line has no marker.
 fn fold_line(doc: &mut Document, line: usize) -> bool {
@@ -1709,6 +1715,26 @@ fn on_marker(doc: &mut Document, line: usize, column: usize) -> bool {
     (lead..lead + MARKER).contains(&column)
 }
 
+/// The line, and the offset in a presentation's text, that a view row and
+/// a column of it show.
+fn caret_offset(
+    doc: &mut Document,
+    presentation: Presentation,
+    (row, column): (usize, usize),
+) -> Option<(usize, usize)> {
+    if presentation == Presentation::Source {
+        doc.wrapped_now();
+        if let (Some(rows), Some(buffer)) = (&doc.wrapped, &doc.buffer) {
+            return Some((rows.row(row).line, rows.offset_at(buffer, row, column)));
+        }
+    }
+    let line = caret_line(doc, presentation, row);
+    let buffer = super::docview::text::caret(doc, presentation)?;
+    Some((line, buffer.offset_at(line, column)))
+}
+
+/// The line of a presentation's text a view row shows: Diff's rows, and
+/// Source's without word wrap, are their lines; Preview's show its pieces.
 fn caret_line(doc: &Document, presentation: Presentation, row: usize) -> usize {
     match (presentation, doc.rendered()) {
         (Presentation::Preview, Some(rendered)) => super::docview::text::line_of(&doc.rows(rendered), row),

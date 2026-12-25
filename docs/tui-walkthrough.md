@@ -1346,8 +1346,9 @@ rows for 12.2 and 12.3; any size does elsewhere.
    open `README.md` from its Files and switch to Source (Ctrl+K e s).
 2. Point at the bar in Documents' last column, below its thumb, and click
    there. Then drag the thumb back to the top.
-3. A line is wider than the view, so the bottom row holds a bar too. Drag its
-   thumb to the right, then use the horizontal wheel (or a sideways swipe on
+3. A line is wider than the view, so it wraps at words. Turn that off with
+   Views › Toggle word wrap (Ctrl+K w w): the bottom row holds a bar too.
+   Drag its thumb to the right, then use the horizontal wheel (or a sideways swipe on
    a trackpad) over the text.
 4. Click `Diff` in the presentation row and drag its bottom bar.
 5. Find file `design.md`, open it in Preview, and scroll down to `Routes`.
@@ -1365,7 +1366,9 @@ rows for 12.2 and 12.3; any size does elsewhere.
   click, drag the thumb to scroll`; the click pages down a view, and the
   thumb follows. Dragging the thumb scrolls in proportion and the status
   line says `Scrolling: drag along the bar, release to stop`.
-- Step 3: the text scrolls sideways; the line numbers stay.
+- Step 3: wrapped, only a line's first row has its number, and ↑ and ↓ move
+  by the rows shown. Unwrapped, the text scrolls sideways and the line
+  numbers stay; the bar sideways is half a row tall.
 - Step 4: the patch scrolls sideways under its `Diff · …` header line, which
   stays.
 - Step 5: the table has its own bar on the row right under it, and scrolls

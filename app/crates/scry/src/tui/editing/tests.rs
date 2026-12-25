@@ -915,6 +915,166 @@ fn source_draws_the_selection_on_its_role() {
     assert!(!on(&drawn, (x - 1, y)) && !on(&drawn, (x + 6, y)), "and no more");
 }
 
+/// Word wrap in Source: a document with one long line of numbered words
+/// between two short ones, and where its cursor is.
+fn wrapped_app() -> (App, DocKey) {
+    let words: Vec<String> = (100..200).map(|n| format!("word{n}")).collect();
+    let mut app = super::super::docview::tests::app();
+    let path = "/s/atlas/long.md";
+    opened(&mut app, path, &format!("first\n{}\nlast line\n", words.join(" ")));
+    app.invoke(Cmd::ShowSource, target(&app, path));
+    settle(&mut app);
+    draw(&mut app);
+    (app, ("alpha".to_string(), path.to_string()))
+}
+
+/// The text from the cursor on, up to a space.
+fn word_at_cursor(app: &App, key: &DocKey) -> String {
+    let buffer = app.docs()[key].buffer.as_ref().unwrap();
+    buffer.text()[buffer.cursor()..].split_whitespace().next().unwrap_or("").to_string()
+}
+
+#[test]
+fn a_long_markdown_line_wraps_at_words_and_the_cursor_moves_by_the_rows_shown() {
+    use crossterm::event::{MouseButton, MouseEventKind};
+    let (mut app, key) = wrapped_app();
+    let shown = draw(&mut app);
+    assert!((100..200).all(|n| shown.contains(&format!("word{n}"))), "every word whole on screen: {shown}");
+    let (left, top) = cell_of(&mut app, "word100");
+    // The word each row starts with, from the long line's second row on.
+    let starts: Vec<String> = shown
+        .lines()
+        .skip(usize::from(top) + 1)
+        .map(|row| row.chars().skip(usize::from(left)).take(7).collect::<String>())
+        .take_while(|word| word.starts_with("word"))
+        .collect();
+    assert!(starts.len() >= 3, "several rows: {starts:?}");
+    let (_, last) = cell_of(&mut app, "last line");
+    assert_eq!(usize::from(last - top), starts.len() + 1, "the next line follows its last row");
+
+    // Down goes a row at a time at one column, and up again.
+    with(&mut app, KeyCode::Home, KeyModifiers::CONTROL);
+    press(&mut app, KeyCode::Down);
+    assert_eq!(word_at_cursor(&app, &key), "word100");
+    press(&mut app, KeyCode::Down);
+    assert_eq!(word_at_cursor(&app, &key), starts[0]);
+    press(&mut app, KeyCode::Down);
+    assert_eq!(word_at_cursor(&app, &key), starts[1]);
+    press(&mut app, KeyCode::Up);
+    assert_eq!(word_at_cursor(&app, &key), starts[0]);
+
+    // End goes to the row's end, then the line's; Home the same way back.
+    let line = |app: &App| {
+        let buffer = app.docs()[&key].buffer.as_ref().unwrap();
+        let (line, _) = buffer.position(buffer.cursor());
+        (line, buffer.cursor() - buffer.line_start(line), buffer.line(line).len())
+    };
+    press(&mut app, KeyCode::End);
+    let (_, at, length) = line(&app);
+    assert!(at < length, "the row's end first");
+    let second = starts[1].clone();
+    let buffer = app.docs()[&key].buffer.as_ref().unwrap();
+    assert!(buffer.text()[buffer.cursor()..].trim_start().starts_with(&second), "before the next row's word");
+    press(&mut app, KeyCode::End);
+    assert_eq!(line(&app).1, length, "then the line's");
+    press(&mut app, KeyCode::Home);
+    assert_eq!(word_at_cursor(&app, &key), *starts.last().unwrap());
+    press(&mut app, KeyCode::Home);
+    assert_eq!(word_at_cursor(&app, &key), "word100");
+
+    // A click and a drag land on the word shown there; right of a row's
+    // text is that row's end, not the next row's words.
+    let (x, y) = cell_of(&mut app, &starts[1]);
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), (x, y), false);
+    assert_eq!(word_at_cursor(&app, &key), starts[1]);
+    mouse(&mut app, MouseEventKind::Drag(MouseButton::Left), (x + 7, y), false);
+    mouse(&mut app, MouseEventKind::Up(MouseButton::Left), (x + 7, y), false);
+    let selected = app.docs()[&key].buffer.as_ref().unwrap();
+    assert_eq!(&selected.text()[selected.selection().unwrap()], starts[1]);
+
+    // Typing there goes in there, and the words after it move along.
+    press(&mut app, KeyCode::Left);
+    typed(&mut app, "typed ");
+    let shown = draw(&mut app);
+    assert!(shown.contains(&format!("typed {}", starts[1])), "{shown}");
+    assert!(shown.contains("word199") && shown.contains("last line"), "{shown}");
+}
+
+#[test]
+fn word_wrap_is_for_markdown_and_a_command_switches_it_for_one_document() {
+    let sideways = |app: &mut App| {
+        draw(app);
+        app.hits().iter().any(|(_, hit)| {
+            matches!(hit, crate::tui::app::Hit::Scrollbar { bar, .. } if bar.axis == crate::tui::scrollbar::Axis::Horizontal)
+        })
+    };
+    let (mut app, key) = wrapped_app();
+    assert!(!sideways(&mut app), "wrapped: nothing to scroll sideways");
+    // The cursor stays where it was, in view, whichever way it is shown.
+    let at = app.docs()[&key].buffer.as_ref().unwrap().text().find("word150").unwrap();
+    app.documents_mut().get_mut(&key).unwrap().buffer.as_mut().unwrap().set_cursor(at);
+    app.invoke(Cmd::ToggleWrap, target(&app, &key.1));
+    assert!(sideways(&mut app), "one row a line");
+    assert!(draw(&mut app).contains("word149"), "scrolled sideways to the cursor");
+    app.invoke(Cmd::ToggleWrap, target(&app, &key.1));
+    assert!(!sideways(&mut app));
+    assert_eq!(word_at_cursor(&app, &key), "word150");
+
+    // Code scrolls sideways unless asked; the setting turns Markdown's off.
+    let path = "/s/atlas/src/wide.rs";
+    opened(&mut app, path, &format!("// {}\n", "x ".repeat(300)));
+    assert!(sideways(&mut app));
+    app.invoke(Cmd::ToggleWrap, target(&app, path));
+    assert!(!sideways(&mut app));
+    let (mut app, _) = wrapped_app();
+    app.set_documents(crate::tui::docview::DocSettings { word_wrap: false, ..app.documents().settings().clone() });
+    assert!(sideways(&mut app));
+}
+
+#[test]
+fn a_wrapped_document_scrolls_by_rows_and_keeps_its_place_when_the_text_above_changes() {
+    let mut app = super::super::docview::tests::app();
+    let path = "/s/atlas/long.md";
+    let key = ("alpha".to_string(), path.to_string());
+    let paragraphs: Vec<String> = (100..160).map(|n| format!("p{n} {}end{n}\n", "⚠️ wide 語 ".repeat(60))).collect();
+    let text = paragraphs.concat();
+    opened(&mut app, path, &text);
+    app.invoke(Cmd::ShowSource, target(&app, path));
+    settle(&mut app);
+    draw(&mut app);
+    // Every paragraph's start and end is reached scrolling by rows.
+    let mut seen = String::new();
+    for _ in 0..600 {
+        seen.push_str(&draw(&mut app));
+        app.scroll_document(&key, 1);
+    }
+    assert!((100..160).all(|n| seen.contains(&format!("p{n} ")) && seen.contains(&format!("end{n}"))));
+
+    // Switched to one row a line and back, the same line is at the top.
+    let line = |app: &App| app.docs()[&key].source_line();
+    app.documents_mut().get_mut(&key).unwrap().show_source_line(30);
+    draw(&mut app);
+    assert_eq!(line(&app), 30);
+    let doc = app.documents_mut().get_mut(&key).unwrap();
+    doc.wrap = Some(false);
+    draw(&mut app);
+    assert_eq!((line(&app), app.docs()[&key].scroll(Presentation::Source)), (30, 30));
+    app.documents_mut().get_mut(&key).unwrap().wrap = None;
+    draw(&mut app);
+    assert_eq!(line(&app), 30);
+    assert!(app.docs()[&key].scroll(Presentation::Source) > 30, "rows, not lines");
+
+    // The cursor at the very end is shown, and paging up reaches the top.
+    with(&mut app, KeyCode::End, KeyModifiers::CONTROL);
+    press(&mut app, KeyCode::Up);
+    assert!(draw(&mut app).contains("end159"));
+    for _ in 0..60 {
+        press(&mut app, KeyCode::PageUp);
+        draw(&mut app);
+    }
+    assert!(draw(&mut app).contains("p100 "));
+}
+
 /// The host effects among `effects`.
 fn hosted(effects: Vec<Effect>) -> Vec<Effect> {
     effects.into_iter().filter(|effect| matches!(effect, Effect::Host(_))).collect()

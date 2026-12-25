@@ -823,6 +823,17 @@ impl App {
                 let on = self.documents_mut().toggle_graphics();
                 self.notify(if on { "Inline graphics on" } else { "Inline graphics off: their text shows" });
             }
+            Cmd::ToggleWrap => {
+                if let Item::File { workspace, path } = &target.item {
+                    let (path, wraps) = (path.clone(), self.documents().settings().word_wrap);
+                    if let Some(doc) = self.documents_mut().get_mut(&(workspace.clone(), path.clone())) {
+                        let on = !doc.wraps(&path, wraps);
+                        doc.wrap = Some(on);
+                        doc.reveal = true;
+                        self.notify(if on { "Word wrap on in Source" } else { "Word wrap off in Source" });
+                    }
+                }
+            }
             Cmd::Theme => self.theme_picker(target),
             Cmd::ReviewChanges => {
                 // Its project's Files shows Changed beside the review.

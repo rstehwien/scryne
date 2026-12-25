@@ -37,6 +37,7 @@ use serde::{Deserialize, Serialize};
 use super::buffer::Buffer;
 use super::markdown::{Embed, Kind, Piece, Rendered};
 use super::render::{Cancel, Done, For, Job, Output, Picture, Work};
+use super::wrap::Rows;
 
 /// A document's identity: the workspace's connection name and the file's
 /// path on that workspace's host. Equal paths in two workspaces are two
@@ -602,6 +603,11 @@ pub struct Document {
     /// Preview's first column shown in each code block and table wider
     /// than the view, by block; a new layout starts them again.
     pub block_hscroll: BTreeMap<usize, usize>,
+    /// Source wraps long lines, or not, whatever the setting says.
+    pub wrap: Option<bool>,
+    /// Source's rows as last laid out with word wrap; Source then scrolls by
+    /// them. None while it shows one row a line.
+    pub wrapped: Option<Rows>,
     /// Source's widest line in cells, and the generation it was measured at.
     pub widest: Option<(u64, usize)>,
     /// Source scrolls to show the cursor at the next draw.
@@ -733,6 +739,52 @@ impl Document {
             Presentation::Diff => self.diff_hscroll = left,
             Presentation::Preview => {}
         }
+    }
+
+    /// The first line Source shows, whether it scrolls by lines or, with
+    /// word wrap, by rows.
+    pub fn source_line(&self) -> usize {
+        let top = self.scroll(Presentation::Source);
+        self.wrapped.as_ref().map_or(top, |rows| rows.row(top).line)
+    }
+
+    /// Scrolls Source to start with a line.
+    pub fn show_source_line(&mut self, line: usize) {
+        let top = self.wrapped.as_ref().map_or(line, |rows| rows.row_of(line, 0));
+        self.set_scroll(Presentation::Source, top);
+    }
+
+    /// Lays Source's rows out at a width, or one to a line without one,
+    /// when the text or the width changed; what was at the top stays there.
+    pub fn wrap_to(&mut self, width: Option<usize>) {
+        let made = width.map(|width| (self.generation, width));
+        if self.wrapped.as_ref().map(|rows| rows.made) == made {
+            return;
+        }
+        let top = self.scroll(Presentation::Source);
+        let (line, byte) = self.wrapped.as_ref().map_or((top, 0), |rows| {
+            let row = rows.row(top);
+            (row.line, row.bytes.start)
+        });
+        self.wrapped = made.map(|made| match (&self.buffer, self.text()) {
+            (Some(buffer), _) => Rows::new((0..buffer.lines()).map(|line| buffer.line(line)), made),
+            (None, text) => Rows::new(text.map_or("", |text| text).lines().map(str::to_string), made),
+        });
+        let top = self.wrapped.as_ref().map_or(line, |rows| rows.row_of(line, byte));
+        self.set_scroll(Presentation::Source, top);
+    }
+
+    /// Source's rows for the text as it is now, where it wraps.
+    pub fn wrapped_now(&mut self) -> Option<&Rows> {
+        let width = self.wrapped.as_ref()?.made.1;
+        self.wrap_to(Some(width));
+        self.wrapped.as_ref()
+    }
+
+    /// Whether Source wraps the long lines of the document at `path`: as
+    /// chosen for it, else a Markdown file's when the setting is on.
+    pub fn wraps(&self, path: &str, setting: bool) -> bool {
+        self.wrap.unwrap_or(setting && format_of(path) == Format::Markdown)
     }
 
     /// The widest line of the text shown, in cells, measured once per

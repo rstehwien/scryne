@@ -67,11 +67,20 @@ pub struct DocSettings {
     pub timings: Timings,
     /// Source draws line numbers in a gutter.
     pub line_numbers: bool,
+    /// Source wraps a Markdown file's long lines at words.
+    pub word_wrap: bool,
 }
 
 impl Default for DocSettings {
     fn default() -> Self {
-        Self { temporary_tabs: true, graphics: true, truecolor: true, timings: Timings::default(), line_numbers: true }
+        Self {
+            temporary_tabs: true,
+            graphics: true,
+            truecolor: true,
+            timings: Timings::default(),
+            line_numbers: true,
+            word_wrap: true,
+        }
     }
 }
 
@@ -419,7 +428,7 @@ impl App {
                         && let Some(text) = doc.text()
                     {
                         let line = text.get(..offset).map_or(0, |before| before.matches('\n').count());
-                        doc.set_scroll(Presentation::Source, line);
+                        doc.show_source_line(line);
                     }
                     // Open source here: the cursor goes where Preview's was,
                     // or to the top when it was scrolled above it.
@@ -436,7 +445,7 @@ impl App {
                     }
                 }
                 (Presentation::Source, Presentation::Preview) => {
-                    let top = doc.scroll(Presentation::Source);
+                    let top = doc.source_line();
                     doc.anchor =
                         doc.text().map(|text| text.split_inclusive('\n').take(top).map(str::len).sum::<usize>());
                     doc.pick = doc.buffer.as_ref().map(super::buffer::Buffer::cursor);
@@ -1551,7 +1560,7 @@ impl App {
         let styles = self.styles().clone();
         let live = self.workspace(&key.0).is_some_and(super::model::Workspace::live);
         let format = document::format_of(&key.1);
-        let numbers = self.documents().settings().line_numbers;
+        let (numbers, wraps) = (self.documents().settings().line_numbers, self.documents().settings().word_wrap);
         let hint = self.hint(key);
         let Some(doc) = self.documents_mut().get_mut(key) else {
             Paragraph::new(Line::styled("Opening…", muted(&styles))).render(area, buf);
@@ -1617,7 +1626,8 @@ impl App {
             }
             (Presentation::Preview, Format::Image { .. }) => draw_picture(doc, area, buf, &styles),
             _ => {
-                let (cursor, gutter, scrolled) = draw_source(doc, area, buf, (&styles, &matches), numbers);
+                let wrap = doc.wraps(&key.1, wraps);
+                let (cursor, gutter, scrolled) = draw_source(doc, area, buf, (&styles, &matches), (numbers, wrap));
                 // Typing in the find bar, its field shows where.
                 if focused && !finding {
                     self.set_cursor(cursor);
@@ -1936,6 +1946,23 @@ fn styled(line: &Line<'static>, styles: &Styles) -> Line<'static> {
     )
 }
 
+/// The bytes `kept` of a line, styled as they were.
+fn slice(line: &Line<'static>, kept: &Range<usize>) -> Line<'static> {
+    let mut start = 0;
+    let mut spans = Vec::new();
+    for span in &line.spans {
+        let end = start + span.content.len();
+        let (from, to) = (kept.start.max(start), kept.end.min(end));
+        if from < to
+            && let Some(text) = span.content.get(from - start..to - start)
+        {
+            spans.push(Span::styled(text.to_string(), span.style));
+        }
+        start = end;
+    }
+    Line::from(spans)
+}
+
 /// A line's text from the cells scrolled off on, tabs as spaces.
 pub(super) fn shift(line: &Line<'static>, scrolled: usize) -> Line<'static> {
     let mut skip = scrolled;
@@ -1982,36 +2009,44 @@ fn line_width(line: &Line<'_>) -> usize {
 
 /// Draws Source: the buffer's lines, or the bytes as read when they are
 /// not editable text, numbered in `gutter` unless `numbers` is off, the
-/// cursor's line on `line.current`. Returns the cursor's screen position, the gutter's
+/// cursor's line on `line.current`. With `wrap` a long line takes several
+/// rows, the first numbered. Returns the cursor's screen position, the gutter's
 /// width and where it scrolled.
 fn draw_source(
     doc: &mut Document,
     area: Rect,
     buf: &mut Buffer,
     (styles, matches): (&Styles, &[Range<usize>]),
-    numbers: bool,
+    (numbers, wrap): (bool, bool),
 ) -> (Option<(u16, u16)>, u16, Scrolled) {
     let Some(text) = doc.text().cloned() else { return (None, 0, Scrolled::default()) };
     let total = doc.buffer.as_ref().map_or_else(|| text.lines().count(), super::buffer::Buffer::lines).max(1);
     // `[documents] line-numbers = false` drops the gutter.
     let gutter = if numbers { u16::try_from(total.to_string().len() + 1).unwrap_or(8).min(area.width / 2) } else { 0 };
     let room = usize::from(area.width.saturating_sub(gutter)).max(1);
-    let cursor = doc.buffer.as_ref().map(|buffer| buffer.position(buffer.cursor()));
-    // Lines do not wrap: wider than the view, they scroll sideways, with a
-    // bar on the bottom row. The cursor after a line's end counts.
-    let widest = doc.widest().max(cursor.map_or(0, |(_, column)| column + 1));
+    doc.wrap_to(wrap.then_some(room));
+    let current = doc.buffer.as_ref().map(|buffer| buffer.position(buffer.cursor()).0);
+    // The cursor's row and its column there, and how many rows there are.
+    let cursor = doc.buffer.as_ref().map(|buffer| match &doc.wrapped {
+        Some(rows) => rows.cursor(buffer),
+        None => buffer.position(buffer.cursor()),
+    });
+    let total = doc.wrapped.as_ref().map_or(total, |rows| rows.rows.len());
+    // Without word wrap lines wider than the view scroll sideways, with a bar
+    // on the bottom row. The cursor after a line's end counts.
+    let widest = if wrap { 0 } else { doc.widest().max(cursor.map_or(0, |(_, column)| column + 1)) };
     let wide = widest > room && area.height > 1;
     let full = area;
     let area = Rect { height: area.height - u16::from(wide), ..area };
     if doc.reveal
-        && let Some((line, column)) = cursor
+        && let Some((row, column)) = cursor
     {
         let height = usize::from(area.height).max(1);
         let top = doc.scroll(Presentation::Source);
-        if line < top {
-            doc.set_scroll(Presentation::Source, line);
-        } else if line >= top + height {
-            doc.set_scroll(Presentation::Source, line + 1 - height);
+        if row < top {
+            doc.set_scroll(Presentation::Source, row);
+        } else if row >= top + height {
+            doc.set_scroll(Presentation::Source, row + 1 - height);
         }
         if column < doc.hscroll {
             doc.hscroll = column;
@@ -2025,18 +2060,23 @@ fn draw_source(
     let scrolled = doc.hscroll;
     let highlighted = doc.source.as_ref().and_then(|made| made.value.as_ref().ok());
     for row in 0..usize::from(area.height) {
-        let number = top + row;
-        if number >= total {
+        if top + row >= total {
             break;
         }
+        // The line on this row, and the bytes of it when it wraps.
+        let part = doc.wrapped.as_ref().map(|rows| rows.row(top + row));
+        let number = part.map_or(top + row, |part| part.line);
         let line_text = match &doc.buffer {
             Some(buffer) => buffer.line(number),
             None => text.lines().nth(number).unwrap_or("").to_string(),
         };
         let y = area.y + u16::try_from(row).unwrap_or(0);
-        let label = format!("{:>width$} ", number + 1, width = usize::from(gutter.saturating_sub(1)));
+        let label = match part {
+            Some(part) if part.bytes.start > 0 => String::new(),
+            _ => format!("{:>width$} ", number + 1, width = usize::from(gutter.saturating_sub(1))),
+        };
         // The cursor's line is on `line.current`, its number in `text`.
-        let number_style = if cursor.is_some_and(|(line, _)| line == number) {
+        let number_style = if current == Some(number) {
             buf.set_style(Rect { y, height: 1, ..area }, styles.of(style::Role::LineCurrent));
             styles.of(style::Role::Text)
         } else {
@@ -2050,27 +2090,29 @@ fn draw_source(
             .and_then(|lines| lines.get(number))
             .filter(|line| line.spans.iter().map(|span| span.content.as_ref()).collect::<String>() == line_text)
             .map_or_else(|| Line::from(line_text.clone()), |line| styled(line, styles));
+        // Where the row starts in its line, and where it ends when the line
+        // goes on below, in cells.
+        let line = part.map_or(line.clone(), |part| slice(&line, &part.bytes));
+        let (left, end) = part.map_or((scrolled, None), |part| {
+            let cells = |to: usize| super::buffer::columns(line_text.get(..to).unwrap_or_default());
+            (cells(part.bytes.start), (!part.last).then(|| cells(part.bytes.end)))
+        });
+        let within = |(from, to): (usize, usize)| (from, end.map_or(to, |end| to.min(end)));
         draw_line(shift(&line, scrolled), area.x + gutter, y, area.width.saturating_sub(gutter), buf);
         let text_area = Rect { x: area.x + gutter, width: area.width.saturating_sub(gutter), ..area };
         if let Some(buffer) = &doc.buffer {
             for cells in super::find::line_cells(buffer, matches, number) {
-                paint(buf, text_area, y, cells, scrolled, styles.of(style::Role::SearchMatch));
+                paint(buf, text_area, y, within(cells), left, styles.of(style::Role::SearchMatch));
             }
         }
         if let Some(buffer) = &doc.buffer
-            && let Some((from, to)) = selected_cells(buffer, number)
+            && let Some(cells) = selected_cells(buffer, number)
         {
-            // The cells shown of the selected columns.
-            let (from, to) = (from.max(scrolled) - scrolled, to.min(scrolled + room).saturating_sub(scrolled));
-            if from < to {
-                let x = area.x + gutter + u16::try_from(from).unwrap_or(u16::MAX);
-                let width = u16::try_from(to - from).unwrap_or(u16::MAX);
-                buf.set_style(Rect { x, y, width, height: 1 }.intersection(area), styles.of(style::Role::Selection));
-            }
+            paint(buf, text_area, y, within(cells), left, styles.of(style::Role::Selection));
         }
     }
-    let shown = cursor.and_then(|(line, column)| {
-        let row = line.checked_sub(top).filter(|row| *row < usize::from(area.height))?;
+    let shown = cursor.and_then(|(row, column)| {
+        let row = row.checked_sub(top).filter(|row| *row < usize::from(area.height))?;
         let column = column.checked_sub(scrolled).filter(|column| *column < room)?;
         Some((area.x + gutter + u16::try_from(column).ok()?, area.y + u16::try_from(row).ok()?))
     });

@@ -1,6 +1,7 @@
 # Sideways scrolling (017 Phase 12): text that does not wrap scrolls
 # sideways, with a bar on the bottom row of what scrolls, in background
-# colours only. README's long lines in Source, the thumb held mid-drag,
+# colours only. README's long lines in Source wrapped at words, then with
+# word wrap off, the thumb held mid-drag,
 # then scrolled by it; the Routes table in docs/design.md's Preview, its
 # bar right under it while the prose around it wraps; a shell's screen
 # fitted to Documents (Terminals, left with no tab, joins it), then moved
@@ -17,6 +18,9 @@ key Enter
 wait "Following file"
 key Ctrl+K e s
 wait " 1 # Atlas"
+capture source-wrapped
+key Ctrl+K w w
+wait "Word wrap off in Source"
 capture source
 # Documents' text starts right of the three-cell gutter at column 38; its
 # last row, 22, holds the bar.
