@@ -51,6 +51,8 @@ pub struct Store {
     seen: Option<platform::Stamp>,
     /// The `credentials` limit, tombstones included.
     pub limit: usize,
+    /// Another writer changed the entries and [`Store::poll`] has not said so.
+    changed: bool,
 }
 
 impl Store {
@@ -61,6 +63,7 @@ impl Store {
             lock: state.join("credentials.lock"),
             entries: Vec::new(),
             seen: None,
+            changed: false,
             limit,
         };
         store.reload()?;
@@ -91,13 +94,27 @@ impl Store {
         Ok(changed)
     }
 
+    /// Whether another writer changed the store since the last call: now,
+    /// or in a change that [`Self::authenticate`] or one of this store's own
+    /// writes read first.
+    pub fn poll(&mut self) -> io::Result<bool> {
+        self.notice()?;
+        Ok(std::mem::take(&mut self.changed))
+    }
+
+    /// Reads another writer's change, kept for [`Self::poll`] to report.
+    fn notice(&mut self) -> io::Result<()> {
+        self.changed |= self.reload()?;
+        Ok(())
+    }
+
     /// The credential a secret belongs to, reloading before a refusal so a
     /// token minted a moment ago works.
     pub fn authenticate(&mut self, secret: &str) -> io::Result<Option<Id>> {
         if let Some(id) = self.find(secret) {
             return Ok(Some(id));
         }
-        self.reload()?;
+        self.notice()?;
         Ok(self.find(secret))
     }
 
@@ -134,7 +151,7 @@ impl Store {
     fn change<T>(&mut self, change: impl FnOnce(&mut Vec<Entry>) -> io::Result<T>) -> io::Result<T> {
         let _lock = lock(&self.lock)?;
         self.seen = None;
-        self.reload()?;
+        self.notice()?;
         let mut entries = self.entries.clone();
         let result = change(&mut entries)?;
         let file = File_ { credentials: entries };
@@ -231,6 +248,27 @@ mod tests {
         assert_eq!(store.revoke(&id("nope")).unwrap(), None);
         let text = std::fs::read_to_string(dir.join("credentials.json")).unwrap();
         assert!(!text.contains(&a) && !text.contains(&b), "secrets are not stored");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn another_writers_change_is_reported_though_a_sign_in_or_an_issue_read_it_first() {
+        let dir = scratch("reported");
+        let mut daemon = Store::open(&dir, 10).unwrap();
+        let mut command = Store::open(&dir, 10).unwrap();
+        for name in ["c1", "c2"] {
+            command.issue(id(name), "cli", CredentialSource::Cli, now(), [3; 32]).unwrap();
+        }
+        assert!(daemon.poll().unwrap());
+        assert!(!daemon.poll().unwrap(), "reported once");
+        command.revoke(&id("c1")).unwrap();
+        assert_eq!(daemon.authenticate("wrong").unwrap(), None);
+        assert!(daemon.poll().unwrap(), "read by a refused sign-in");
+        command.revoke(&id("c2")).unwrap();
+        daemon.issue(id("c3"), "own", CredentialSource::Issued, now(), [4; 32]).unwrap();
+        assert!(daemon.poll().unwrap(), "read by the daemon's own change");
+        daemon.revoke(&id("c3")).unwrap();
+        assert!(!daemon.poll().unwrap(), "its own changes are not another writer's");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

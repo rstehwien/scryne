@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use scryne_protocol::events::{FileChange, FileChangeKind, FileEvent, ResyncRequired};
+use scryne_protocol::rpc::ErrorKind;
 use scryne_protocol::types::{Id, Location, U64};
 
 use crate::names;
@@ -238,8 +239,17 @@ pub async fn watch(
         let (shared, subscription, connection) = (Arc::clone(shared), subscription.clone(), connection.clone());
         tokio::spawn(async move { poll(shared, subscription, connection, outlet, locations, first).await })
     };
-    let watch = Watch { connection: connection.clone(), task };
-    shared.files.watches.table.lock().expect("watches lock").insert(subscription.clone(), watch);
+    // A connection that closed while the first look ran has released what it
+    // held already. One closing from here on waits for the table, then finds
+    // the watch in it.
+    let mut table = shared.files.watches.table.lock().expect("watches lock");
+    if !shared.registered(connection) {
+        drop(table);
+        task.abort();
+        shared.state.release_held(connection, &subscription);
+        return Err(scryne_protocol::rpc::RpcError::app(ErrorKind::NotFound, "The connection closed"));
+    }
+    table.insert(subscription.clone(), Watch { connection: connection.clone(), task });
     Ok(subscription)
 }
 

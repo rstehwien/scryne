@@ -38,6 +38,13 @@ pub struct Search {
 }
 
 impl Search {
+    /// Forgets the name index of a removed root, and that others did not
+    /// fit beside it: its entries no longer count against
+    /// `searchNamesIndexEntries`.
+    pub fn forget_root(&self, root: &Id) {
+        self.index.lock().expect("index lock").retain(|other, kept| other != root && kept.files.is_some());
+    }
+
     /// The daemon changed `path` itself (a save that created a file, a new
     /// folder, a rename, copy or delete): the name index of every root
     /// holding it, or held by it, is dropped, so the next search walks it

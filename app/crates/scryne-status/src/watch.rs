@@ -65,7 +65,8 @@ pub enum WatchHit {
 /// A line is tested when its `\n` arrives and also, while still partial,
 /// whenever output pauses (the reader drained the PTY), because real prompts
 /// end without a newline: `user@host's password: `, `Proceed? (y/n) `. Each
-/// line raises at most once, until the next newline.
+/// line raises at most once, and ends each rule it matches once, until the
+/// next newline.
 ///
 /// Lines the person typed on are not tested: `typed` counts the writes to
 /// the session, and once it has changed since a line started, that line is
@@ -85,9 +86,10 @@ pub struct LineWatcher {
     state: EscState,
     /// The write count when the current line started.
     typed_at_start: u64,
-    /// The current line already matched a pattern, or an `until`.
+    /// The current line already matched a pattern.
     fired: bool,
-    until_fired: bool,
+    /// The rules whose `until` the current line already matched.
+    until_fired: Vec<usize>,
     /// Output arrived since the partial line was last tested.
     dirty: bool,
 }
@@ -102,7 +104,6 @@ enum EscState {
     Csi,
     /// OSC/DCS/APC/PM/SOS string, ended by BEL or ST.
     Str,
-    StrEsc,
 }
 
 const MAX_WATCH_LINE: usize = 4096;
@@ -129,7 +130,7 @@ impl LineWatcher {
             state: EscState::Ground,
             typed_at_start: typed,
             fired: false,
-            until_fired: false,
+            until_fired: Vec::new(),
             dirty: false,
         })
     }
@@ -166,6 +167,8 @@ impl LineWatcher {
                         EscState::Ground
                     }
                 },
+                // In a string, ESC ends it: `ESC \` is ST, and anything else
+                // starts another sequence.
                 EscState::Esc => match b {
                     b'[' => EscState::Csi,
                     b']' | b'P' | b'_' | b'^' | b'X' => EscState::Str,
@@ -180,16 +183,15 @@ impl LineWatcher {
                     _ => EscState::EscIntermediate,
                 },
                 EscState::Csi => match b {
-                    0x40..=0x7e => EscState::Ground,
+                    0x40..=0x7e | 0x18 | 0x1a => EscState::Ground,
                     0x1b => EscState::Esc,
                     _ => EscState::Csi,
                 },
                 EscState::Str => match b {
-                    0x07 => EscState::Ground,
-                    0x1b => EscState::StrEsc,
+                    0x07 | 0x18 | 0x1a => EscState::Ground,
+                    0x1b => EscState::Esc,
                     _ => EscState::Str,
                 },
-                EscState::StrEsc => EscState::Ground,
             };
         }
     }
@@ -206,7 +208,7 @@ impl LineWatcher {
         self.pending_cr = false;
         self.line.clear();
         self.fired = false;
-        self.until_fired = false;
+        self.until_fired.clear();
         self.dirty = false;
         self.typed_at_start = typed;
     }
@@ -222,11 +224,12 @@ impl LineWatcher {
             self.fired = true;
             hits.push(WatchHit::Match { rule });
         }
-        if !self.until_fired
-            && let Some(ix) = self.untils.matches(&text).iter().next()
-        {
-            self.until_fired = true;
-            hits.push(WatchHit::Until { rule: self.until_rules[ix] });
+        for ix in &self.untils.matches(&text) {
+            let rule = self.until_rules[ix];
+            if !self.until_fired.contains(&rule) {
+                self.until_fired.push(rule);
+                hits.push(WatchHit::Until { rule });
+            }
         }
     }
 }
@@ -331,6 +334,36 @@ mod tests {
         assert_eq!(p.take(), vec![0]);
         p.feed(b"\x1b)0\x1b#8ready\x1b%G\n");
         assert_eq!(p.take(), vec![0]);
+    }
+
+    #[test]
+    fn an_interrupted_title_leaks_nothing_into_the_line() {
+        let mut p = Probe::new(&["NEEDS_INPUT"]);
+        // A title cut short by another: ESC ends the string and starts the
+        // next sequence, whose text is a title too.
+        p.feed(b"\x1b]0;one\x1b]0;NEEDS_INPUT\x07plain\n");
+        assert_eq!(p.take(), [] as [usize; 0]);
+        p.feed(b"\x1b]0;one\x1b[1mNEEDS_INPUT\n");
+        assert_eq!(p.take(), vec![0], "text after a real sequence is the line's");
+        let mut p = Probe::new(&["^ready$"]);
+        // CAN and SUB abort a string or a sequence; what follows is text.
+        p.feed(b"\x1b]0;one\x18ready\n\x1b[1\x1aready\n");
+        assert_eq!(p.take(), vec![0, 0]);
+    }
+
+    #[test]
+    fn a_line_that_ends_several_rules_ends_each() {
+        let rule = |until: &str| WatchRule { pattern: "never".into(), state: None, until: Some(until.into()) };
+        let mut p = Probe::with(&[rule("Welcome"), rule("back$")]);
+        p.feed(b"Welcome back\n");
+        assert_eq!(p.hits(), [WatchHit::Until { rule: 0 }, WatchHit::Until { rule: 1 }]);
+        // Each ends once a line, though a partial line is tested again.
+        p.feed(b"Welcome");
+        p.idle();
+        p.feed(b" back");
+        p.idle();
+        p.feed(b"\n");
+        assert_eq!(p.hits(), [WatchHit::Until { rule: 0 }, WatchHit::Until { rule: 1 }]);
     }
 
     #[test]

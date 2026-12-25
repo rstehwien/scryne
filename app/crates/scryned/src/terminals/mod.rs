@@ -116,6 +116,16 @@ impl Terminals {
         }
     }
 
+    /// [`Self::end_all`], waiting until each session has killed its
+    /// programs, or `limit`: a daemon that exits before then leaves those
+    /// that ignore the hangup of their closing terminal running.
+    pub async fn ended(&self, limit: std::time::Duration) {
+        let sessions: Vec<Handle> = self.sessions.lock().expect("sessions lock").values().cloned().collect();
+        self.end_all();
+        let closed = futures_util::future::join_all(sessions.iter().map(|handle| handle.0.closed()));
+        let _ = tokio::time::timeout(limit, closed).await;
+    }
+
     pub fn history_file(&self, id: &Id) -> PathBuf {
         self.dir.join(format!("{}.screen", id.as_str()))
     }

@@ -503,6 +503,50 @@ async fn an_observation_running_across_root_removal_does_not_bring_its_row_back(
     assert!(shared.git.place(&id).is_err(), "and the repository is forgotten, so polling never brings it back");
 }
 
+/// A change reported while `git status` runs may come too late for that
+/// run to see: the repository is still due once it ends.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_change_during_an_observation_is_observed_after_it() {
+    // A Git that has its answer, then holds it back while `hold` exists.
+    let tools = std::env::temp_dir().join(format!("scryned-slow-git-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tools);
+    std::fs::create_dir_all(&tools).unwrap();
+    let (slow, hold, asked) = (tools.join("git"), tools.join("hold"), tools.join("asked"));
+    let script = format!(
+        "#!/bin/sh\ncase \" $* \" in *\" status \"*)\n  out=$(mktemp '{0}/out.XXXXXX')\n  git \"$@\" > \"$out\"\n  \
+         if [ -e '{0}/hold' ]; then touch '{0}/asked'; fi\n  while [ -e '{0}/hold' ]; do sleep 0.02; done\n  \
+         cat \"$out\";;\n*) exec git \"$@\";;\nesac\n",
+        tools.display()
+    );
+    // Written by a child, so that no other test's child holds it open for
+    // writing when it is run.
+    let write_it = "printf %s \"$1\" > \"$0\" && chmod 755 \"$0\"";
+    assert!(Command::new("sh").args(["-c", write_it]).arg(&slow).arg(&script).status().unwrap().success());
+
+    let daemon = daemon(&json!({"git": {"path": slow}}));
+    let top = daemon.work.join("a");
+    repository(&top, &[("f", "f\n")]);
+    let mut client = connect(&daemon).await;
+    let root = client.root(&daemon.work).await;
+    client.mutate("git.discover", json!({"rootId": root["rootId"]})).await;
+    let id = client.repository(&top).await["id"].clone();
+
+    write(&hold, "");
+    let by = tokio::time::Instant::now() + Duration::from_secs(10);
+    while !asked.exists() {
+        assert!(tokio::time::Instant::now() < by, "the held Git never ran");
+        daemon.shared.git.touched(&top);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    // Only the daemon is told: nothing under `.git` changes.
+    write(&top.join("new"), "new\n");
+    daemon.shared.git.touched(&top.join("new"));
+    std::fs::remove_file(&hold).unwrap();
+    client.row_until(&id, |value| value["counts"]["untracked"] == 1).await;
+    std::fs::remove_dir_all(&tools).unwrap();
+}
+
 // ----- status ------------------------------------------------------------------------
 
 #[tokio::test]
@@ -755,6 +799,25 @@ async fn name_search_ranks_follows_ignore_rules_and_refuses_an_unindexed_root() 
     assert_eq!(refused["data"]["details"]["rootIds"], json!([other["rootId"]]));
     let alone = client.result("search.names", json!({"query": "main", "rootIds": [root["rootId"]]})).await;
     assert_eq!(alone["items"].as_array().unwrap().len(), 2);
+}
+
+/// A removed root's files no longer count against the index limit.
+#[tokio::test]
+async fn removing_a_root_frees_its_share_of_the_name_index() {
+    let daemon = daemon(&json!({"limits": {"searchNamesIndexEntries": 5}}));
+    let (one, two) = (daemon.work.join("one"), daemon.work.join("two"));
+    for n in 0..4 {
+        write(&one.join(format!("file{n}")), "");
+        write(&two.join(format!("file{n}")), "");
+    }
+    let mut client = connect(&daemon).await;
+    let first = client.root(&one).await;
+    assert_eq!(client.result("search.names", json!({"query": "file"})).await["items"].as_array().unwrap().len(), 4);
+    let revision = client.root_row(&first).await["revision"].clone();
+    client.mutate("root.remove", json!({"rootId": first["rootId"], "expectedRevision": revision})).await;
+    client.root(&two).await;
+    let found = client.result("search.names", json!({"query": "file"})).await;
+    assert_eq!(found["items"].as_array().unwrap().len(), 4, "the second root has the whole limit");
 }
 
 /// 018 Phase 06 (017 Phase 14's finding): a file the daemon itself makes,

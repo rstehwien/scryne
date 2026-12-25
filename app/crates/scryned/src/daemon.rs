@@ -309,6 +309,9 @@ pub async fn start(paths: &Paths, settings: Settings, clock: Clock) -> io::Resul
     Ok(Running { shared, descriptor, addresses, tasks, _lock: lock })
 }
 
+/// How long an exiting daemon waits for its sessions' programs to end.
+const ENDING: Duration = Duration::from_secs(5);
+
 /// Serves until SIGINT or SIGTERM, a confirmed `daemon.stop`, or a
 /// retirement that drained; then removes the descriptor. A stop or a
 /// retirement first lets connections take their last replies.
@@ -332,6 +335,7 @@ pub async fn serve(paths: &Paths) -> io::Result<()> {
     {
         let _ = std::fs::remove_file(paths.descriptor());
     }
+    running.shared.terminals.ended(ENDING).await;
     crate::log!("stopped");
     Ok(())
 }

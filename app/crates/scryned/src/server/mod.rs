@@ -368,7 +368,18 @@ impl Shared {
         outlet: Outlet,
     ) {
         let registered = Registered { credential_id: credential_id.clone(), commands, outlet };
+        let commands = registered.commands.clone();
         self.registry.lock().expect("registry lock").insert(connection_id.clone(), registered);
+        // A revocation between the sign-in and this found no connection to
+        // close; one from here on finds it.
+        if self.credentials.lock().expect("credentials lock").is_revoked(credential_id) {
+            let _ = commands.send(Command::Close(Close::new(CloseCode::Policy, "The token was revoked")));
+        }
+    }
+
+    /// Whether a connection is signed in and not yet closed.
+    pub(crate) fn registered(&self, connection_id: &Id) -> bool {
+        self.registry.lock().expect("registry lock").contains_key(connection_id)
     }
 
     /// Sends an event to every ready connection.
@@ -553,7 +564,7 @@ where
 pub async fn watch_credentials(shared: Arc<Shared>) {
     loop {
         tokio::time::sleep(Duration::from_secs(1)).await;
-        let changed = shared.credentials.lock().expect("credentials lock").reload();
+        let changed = shared.credentials.lock().expect("credentials lock").poll();
         match changed {
             Ok(true) => shared.close_revoked(None),
             Ok(false) => {}
@@ -574,4 +585,44 @@ pub async fn watch_settings(shared: Arc<Shared>) {
 /// Binds a listener address such as `127.0.0.1:0`.
 pub async fn bind(address: &str) -> io::Result<TcpListener> {
     TcpListener::bind(address).await
+}
+
+#[cfg(test)]
+mod tests {
+    use scryne_protocol::methods::CredentialSource;
+
+    use super::*;
+    use crate::journal::{Bounds, Journal};
+    use crate::settings::Settings;
+
+    /// A revocation can land after a sign-in was accepted and before its
+    /// connection is registered, where it finds nothing to close.
+    #[test]
+    fn a_connection_whose_token_was_revoked_as_it_signed_in_is_closed() {
+        let dir = std::env::temp_dir().join(format!("scryned-register-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut store = Store::open(&dir, 8).unwrap();
+        let ids = ["c1", "c2"].map(|name| Id::new(name).unwrap());
+        for id in &ids {
+            let now = Time::from_unix_millis(0);
+            store.issue(id.clone(), "test", CredentialSource::Cli, now, [7; 32]).unwrap();
+        }
+        let bounds = Bounds { retention_ms: 1000, active: 4, records: 4 };
+        let ops = Operations::new(Journal::open(&dir, bounds, 0).unwrap(), Arc::new(|| 0));
+        let workspace = Id::new("w1").unwrap();
+        let settings = Settings::default();
+        let opened = Workspace::open(workspace.clone(), &dir, &settings).unwrap();
+        let shared = Shared::new(workspace, Limits::default(), Vec::new(), store, ops, opened);
+
+        shared.credentials.lock().unwrap().revoke(&ids[0]).unwrap().unwrap();
+        shared.close_revoked(None);
+        let closed = ids.map(|id| {
+            let (commands, mut sent) = mpsc::unbounded_channel();
+            let outlet = Outlet::new(commands.clone(), Arc::default(), 1 << 20);
+            shared.register(&new_id(), &id, commands, outlet);
+            matches!(sent.try_recv(), Ok(Command::Close(_)))
+        });
+        assert_eq!(closed, [true, false], "only the revoked token's connection closes");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

@@ -560,6 +560,7 @@ async fn mutate(shared: &Arc<Shared>, context: &Context, call: Call, received: I
             let done = apply(shared, operation, |now| shared.workspace.root_remove(&shared.state, &params, now));
             if done.state == OperationState::Succeeded {
                 shared.git.forget_root(&params.root_id);
+                shared.search.forget_root(&params.root_id);
             }
             Ok(accepted(done))
         }

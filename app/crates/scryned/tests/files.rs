@@ -15,6 +15,7 @@ use std::time::Duration;
 use futures_util::{SinkExt, StreamExt};
 use scryne_protocol::frame::Frame;
 use scryne_protocol::methods::{CredentialSource, RootAdd};
+use scryne_protocol::rpc::ErrorKind;
 use scryne_protocol::types::{Digest, Id, Location, Name, Time, VERSION};
 use scryned::credentials::Store;
 use scryned::files::read_whole;
@@ -627,6 +628,23 @@ fn link(target: &Path, at: &Path) {
 }
 
 // ----- observations and reads ------------------------------------------------
+
+/// A connection that closes while its watch is being set up leaves neither
+/// the watch, which would poll for good, nor its subscription.
+#[tokio::test]
+async fn a_watch_whose_connection_closed_meanwhile_is_not_kept() {
+    let daemon = daemon();
+    let mut client = connect(&daemon).await;
+    let root = client.root(&daemon.work).await;
+    let locations: Vec<Location> = vec![serde_json::from_value(root).unwrap()];
+    let gone = new_id();
+    for _ in 0..100 {
+        let (commands, _events) = tokio::sync::mpsc::unbounded_channel();
+        let outlet = scryned::state::Outlet::new(commands, Arc::default(), 1 << 20);
+        let refused = scryned::files::watch::watch(&daemon.shared, &gone, outlet, locations.clone()).await;
+        assert_eq!(refused.unwrap_err().kind(), Some(ErrorKind::NotFound), "never over the subscription limit");
+    }
+}
 
 #[tokio::test]
 async fn a23_stat_hashes_the_exact_bytes_and_lists_names() {

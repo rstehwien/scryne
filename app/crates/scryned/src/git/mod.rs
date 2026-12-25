@@ -425,8 +425,32 @@ pub async fn observe(
     program: &Path,
     deadline: Instant,
 ) -> Result<Arc<Vec<GitStatusItem>>, RpcError> {
+    // No longer due from here on: a change reported while `git` runs, which
+    // it may not see, makes it due again.
+    let repo = {
+        let mut repos = shared.git.repos();
+        let repo = repos.get_mut(id).ok_or_else(not_found)?;
+        repo.due = false;
+        repo.clone()
+    };
+    let observed = run_status(shared, id, repo, program, deadline).await;
+    if observed.is_err()
+        && let Some(repo) = shared.git.repos().get_mut(id)
+    {
+        repo.due = true;
+    }
+    observed
+}
+
+/// [`observe`]'s run of `git`, on the repository as it was when it began.
+async fn run_status(
+    shared: &Arc<Shared>,
+    id: &Id,
+    repo: Repo,
+    program: &Path,
+    deadline: Instant,
+) -> Result<Arc<Vec<GitStatusItem>>, RpcError> {
     let git = &shared.git;
-    let repo = git.repos().get(id).cloned().ok_or_else(not_found)?;
     let stamp = stamp_of(&repo.git_dir, &repo.common_dir);
     let mut parser = StatusParser::new(usize::try_from(git.limits.git_status_entries).unwrap_or(usize::MAX));
     let mut fields = Fields::default();
@@ -505,7 +529,6 @@ pub async fn observe(
         kept.stamp = stamp;
         kept.items = Arc::clone(&items);
         kept.digest = Some(digest);
-        kept.due = false;
     }
     Ok(items)
 }

@@ -17,7 +17,7 @@ pub mod recovery;
 mod save;
 pub mod scopes;
 pub mod uploads;
-mod watch;
+pub mod watch;
 
 use std::collections::{HashMap, VecDeque};
 use std::ffi::{OsStr, OsString};

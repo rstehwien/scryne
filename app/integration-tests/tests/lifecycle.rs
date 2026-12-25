@@ -76,6 +76,37 @@ fn sigterm_ends_the_daemon_and_its_sessions_are_lost_at_the_next_start() {
     assert_eq!(world.state_of(&session), "lost", "a session the daemon did not see end is lost");
 }
 
+/// A program that ignores the hangup its closing terminal sends would
+/// outlive a daemon that only closed the terminal.
+#[cfg(unix)]
+#[test]
+fn sigterm_ends_programs_that_ignore_the_hangup() {
+    let world = World::new();
+    let mut daemon = ChildDaemon::serve(&world);
+    login(&world);
+    let programs: Vec<String> = (0..8)
+        .map(|n| {
+            let file = world.root.join(format!("stubborn{n}.pid"));
+            let script = format!("trap '' HUP; echo $$ > '{}'; while :; do sleep 1; done", file.display());
+            let cwd = world.work.to_str().unwrap();
+            let created = world.scry(&["new", "--cwd", cwd, "--", "/bin/sh", "-c", &script], "");
+            assert_eq!(code(&created), 0, "{}", err(&created));
+            pid_of(&world, &format!("stubborn{n}.pid"))
+        })
+        .collect();
+    let signalled = std::time::Instant::now();
+    daemon.signal("-TERM");
+    let exited = daemon.exits();
+    let took = signalled.elapsed();
+    let ended: Vec<bool> = programs.iter().map(|pid| ends(pid)).collect();
+    for pid in &programs {
+        reap(pid);
+    }
+    assert!(exited, "SIGTERM ends the daemon");
+    assert!(took < Duration::from_secs(4), "it waited {took:?}, not only for its sessions");
+    assert!(ended.iter().all(|ended| *ended), "every program ends with the daemon: {ended:?}");
+}
+
 #[cfg(unix)]
 #[test]
 fn a_killed_daemon_leaves_a_stale_descriptor_and_the_next_start_recovers() {

@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::connection::{Config, Connection, Output};
-use crate::files::{Choice, Download, LightSave, NOT_DURABLE, Outcome, side_by_side};
+use crate::files::{Choice, Download, LightSave, NOT_DURABLE, Outcome, judge, side_by_side};
 use crate::input::{Input, Notice};
 use crate::pending::{Pending, PendingStore};
 use crate::sync::{Applied, View};
@@ -146,6 +146,8 @@ struct Viewer {
     attachment: Attachment,
     checkpoint: Vec<u8>,
     checkpoint_credit: u64,
+    /// `checkpointBytes`: the longest checkpoint a daemon makes.
+    checkpoint_most: u64,
     output: Updates,
     consumed: u64,
     credited: u64,
@@ -154,6 +156,8 @@ struct Viewer {
 
 /// A save in progress.
 enum Step {
+    /// `upload.open` is out: the daemon knows nothing of the save.
+    Opening,
     Uploading {
         upload_id: Id,
         stream: u32,
@@ -180,6 +184,8 @@ struct Fetch {
     stream: Option<u32>,
     range: Vec<u8>,
     offset: u64,
+    /// The range's length asked for.
+    length: u64,
     credited: u64,
     digest: Option<Digest>,
     version: Option<FileVersion>,
@@ -233,6 +239,14 @@ fn size(n: u32) -> usize {
 
 fn length(bytes: &[u8]) -> u64 {
     u64::try_from(bytes.len()).expect("usize fits u64")
+}
+
+/// How much of a stream has come once `frame` is added to the `have` bytes
+/// before it: `None` when it is not the next one, or brings more than
+/// `most`.
+fn follows(frame: &Frame<'_>, have: u64, most: u64) -> Option<u64> {
+    let through = have.checked_add(length(frame.payload))?;
+    (frame.offset == have && through <= most).then_some(through)
 }
 
 fn object(value: Value) -> Object {
@@ -375,12 +389,33 @@ impl LightClient {
         self.connection.session().map_or(0, |session| count(session.limits.stream_window_bytes))
     }
 
-    fn call(&mut self, method: &str, params: Value, call: Call) {
+    /// Sends a request; false, with the failure told, when the connection
+    /// is not ready.
+    fn call(&mut self, method: &str, params: Value, call: Call) -> bool {
         match self.connection.request(method, object(params)) {
             Ok(id) => {
                 self.calls.insert(id, call);
+                true
             }
-            Err(not_ready) => self.failed(method, &format!("the connection is {:?}", not_ready.0)),
+            Err(not_ready) => {
+                self.failed(method, &format!("the connection is {:?}", not_ready.0));
+                false
+            }
+        }
+    }
+
+    /// Ends a save that had no effect: its record goes with it.
+    fn forget_save(&mut self) {
+        if let Some(saving) = self.saving.take() {
+            HostStore(&mut self.effects).remove(&saving.save.target.workspace_id, &saving.save.operation_id).ok();
+        }
+    }
+
+    /// Ends a save that may have happened: its record, which holds the
+    /// user's text, stays for a lookup.
+    fn save_unknown(&mut self, message: String) {
+        if let Some(saving) = self.saving.take() {
+            self.effects.push(Effect::Unknown { operation_id: saving.save.operation_id, message });
         }
     }
 
@@ -431,7 +466,7 @@ impl LightClient {
                     operation_id: saving.save.operation_id.clone(),
                     message: "the connection closed before the save's reply".into(),
                 }),
-                Step::Uploading { .. } => {
+                Step::Opening | Step::Uploading { .. } => {
                     HostStore(&mut self.effects)
                         .remove(&saving.save.target.workspace_id, &saving.save.operation_id)
                         .ok();
@@ -546,11 +581,14 @@ impl LightClient {
             Call::ReadFinish => self.fetch_next(),
             Call::UploadOpen => match serde_json::from_value::<UploadOpened>(value) {
                 Ok(opened) => self.upload_opened(opened),
-                Err(error) => self.failed("upload.open", &error.to_string()),
+                Err(error) => {
+                    self.forget_save();
+                    self.failed("upload.open", &error.to_string());
+                }
             },
             Call::Save => match serde_json::from_value::<Accepted>(value) {
                 Ok(accepted) => self.save_settled(&accepted.operation),
-                Err(error) => self.failed("file.save", &error.to_string()),
+                Err(error) => self.save_unknown(format!("the save's reply could not be read: {error}")),
             },
         }
     }
@@ -562,20 +600,9 @@ impl LightClient {
         match call {
             // An internal error or one that says to look the operation up
             // may have followed admission: the record stays.
-            Call::Save if crate::pending::may_have_run(error) => {
-                if let Some(saving) = self.saving.take() {
-                    self.effects.push(Effect::Unknown {
-                        operation_id: saving.save.operation_id,
-                        message: error.message.clone(),
-                    });
-                }
-            }
+            Call::Save if crate::pending::may_have_run(error) => self.save_unknown(error.message.clone()),
             Call::Save | Call::UploadOpen => {
-                if let Some(saving) = self.saving.take() {
-                    HostStore(&mut self.effects)
-                        .remove(&saving.save.target.workspace_id, &saving.save.operation_id)
-                        .ok();
-                }
+                self.forget_save();
                 self.failed("save", &error.message);
             }
             Call::Read | Call::ReadFinish | Call::ConflictStat => {
@@ -721,6 +748,7 @@ impl LightClient {
             session,
             checkpoint: Vec::new(),
             checkpoint_credit: window,
+            checkpoint_most: count(limits.checkpoint_bytes),
             output: Updates::new(size(limits.terminal_update_bytes)),
             consumed: 0,
             credited: 0,
@@ -737,8 +765,12 @@ impl LightClient {
         let window = self.window();
         if let Some(viewer) = &mut self.viewer {
             if viewer.attachment.checkpoint.as_ref().map(|descriptor| descriptor.stream) == Some(frame.stream) {
+                let total = viewer.attachment.checkpoint.as_ref().and_then(|descriptor| descriptor.length);
+                let most = total.map_or(0, |total| total.0).min(viewer.checkpoint_most);
+                let Some(received) = follows(frame, length(&viewer.checkpoint), most) else {
+                    return self.broken("its checkpoint arrived out of place or past its length");
+                };
                 viewer.checkpoint.extend_from_slice(frame.payload);
-                let received = length(&viewer.checkpoint);
                 if frame.last {
                     return self.checkpoint_complete();
                 }
@@ -750,7 +782,10 @@ impl LightClient {
                 return;
             }
             if viewer.attachment.output.stream == frame.stream {
-                viewer.consumed += length(frame.payload);
+                let Some(consumed) = follows(frame, viewer.consumed, u64::MAX) else {
+                    return self.broken("its output arrived out of place");
+                };
+                viewer.consumed = consumed;
                 let updates = match viewer.output.push(frame.payload) {
                     Ok(updates) => updates,
                     Err(error) => return self.broken(&error.to_string()),
@@ -854,8 +889,10 @@ impl LightClient {
         let workspace = save.target.workspace_id.clone();
         save.prepare(&mut HostStore(&mut self.effects), &workspace, now);
         let params = serde_json::to_value(save.upload_open()).expect("upload params serialize");
-        self.saving = Some(Saving { save, step: Step::Saving });
-        self.call("upload.open", params, Call::UploadOpen);
+        self.saving = Some(Saving { save, step: Step::Opening });
+        if !self.call("upload.open", params, Call::UploadOpen) {
+            self.forget_save();
+        }
     }
 
     fn upload_opened(&mut self, opened: UploadOpened) {
@@ -888,7 +925,12 @@ impl LightClient {
     fn save_settled(&mut self, operation: &scryne_protocol::types::Operation) {
         let Some(saving) = &self.saving else { return };
         let workspace = saving.save.target.workspace_id.clone();
-        let outcome = saving.save.settle(&mut HostStore(&mut self.effects), &workspace, operation);
+        // This client keeps no draft: an unknown save's record is the only
+        // copy of the user's text, so it stays until the user has decided.
+        let outcome = match judge(operation) {
+            unknown @ Outcome::Unknown(_) => unknown,
+            _ => saving.save.settle(&mut HostStore(&mut self.effects), &workspace, operation),
+        };
         let operation_id = saving.save.operation_id.clone();
         match outcome {
             Outcome::Saved { version, effect } => {
@@ -906,14 +948,8 @@ impl LightClient {
                 self.saving = None;
                 self.failed("save", &error.message);
             }
-            Outcome::Unknown(operation) => {
-                self.saving = None;
-                self.effects.push(Effect::Unknown { operation_id, message: format!("{:?}", operation.state) });
-            }
-            Outcome::Running => {
-                self.saving = None;
-                self.effects.push(Effect::Unknown { operation_id, message: "the save is still running".into() });
-            }
+            Outcome::Unknown(operation) => self.save_unknown(format!("{:?}", operation.state)),
+            Outcome::Running => self.save_unknown("the save is still running".into()),
         }
     }
 
@@ -943,6 +979,7 @@ impl LightClient {
             stream: None,
             range: Vec::new(),
             offset: 0,
+            length: 0,
             credited: 0,
             digest: None,
             version: None,
@@ -964,12 +1001,13 @@ impl LightClient {
             }
         }
         if let Some((offset, len)) = fetch.download.next(chunk) {
-            fetch.offset = offset;
+            (fetch.offset, fetch.length) = (offset, count(len));
             fetch.stream = None;
             fetch.credited = window;
             let params = json!({"file": fetch.download.version.file, "expectedRevision": fetch.download.version.revision,
                 "offset": U64(offset), "length": len, "credit": U64(window)});
-            return self.call("file.read", params, Call::Read);
+            self.call("file.read", params, Call::Read);
+            return;
         }
         let Some(fetch) = self.fetch.take() else { return };
         let current = fetch.download.version.clone();
@@ -1000,6 +1038,11 @@ impl LightClient {
     fn read_frame(&mut self, frame: &Frame<'_>) {
         let window = self.window();
         let Some(fetch) = &mut self.fetch else { return };
+        if follows(frame, length(&fetch.range), fetch.length).is_none() {
+            self.fetch = None;
+            self.saving = None;
+            return self.failed("download", "a range arrived out of place or past its length");
+        }
         fetch.range.extend_from_slice(frame.payload);
         if frame.last {
             return self.read_done();
@@ -1125,8 +1168,26 @@ mod tests {
         }
 
         fn frame(&mut self, stream: u32, last: bool, payload: &[u8]) {
-            let effects = self.client.binary(&Frame { stream, offset: 0, last, payload }.encode());
+            self.frame_at(stream, 0, last, payload);
+        }
+
+        fn frame_at(&mut self, stream: u32, offset: u64, last: bool, payload: &[u8]) {
+            let effects = self.client.binary(&Frame { stream, offset, last, payload }.encode());
             self.take(effects);
+        }
+
+        fn save(&mut self, operation: &str) {
+            self.event(Event::Save {
+                path: "/work/f.txt".into(),
+                expected_revision: id("r1"),
+                text: "x".into(),
+                operation_id: id(operation),
+                now: 5,
+            });
+        }
+
+        fn count(&self, method: &str) -> usize {
+            self.sent.iter().filter(|request| request["method"] == method).count()
         }
 
         fn drain(&mut self) -> Vec<Effect> {
@@ -1165,7 +1226,8 @@ mod tests {
             "length": bytes.map(|b| b.len().to_string()), "sha256": bytes.map(Digest::of), "owner": "a1"})
     }
 
-    fn attached() -> Fake {
+    /// A client whose attachment is made and whose checkpoint is due.
+    fn attaching() -> Fake {
         let mut fake = ready();
         fake.event(Event::Attach { session_id: id("s1") });
         let bytes = checkpoint();
@@ -1176,6 +1238,12 @@ mod tests {
             "checkpoint": descriptor(1, "checkpoint", Some(&bytes)), "output": descriptor(2, "terminal", None),
             "input": input, "features": [], "limitations": []});
         fake.answer("terminal.attach", &attachment);
+        fake
+    }
+
+    fn attached() -> Fake {
+        let mut fake = attaching();
+        let bytes = checkpoint();
         fake.frame(1, true, &bytes);
         assert_eq!(fake.request("stream.finish")["params"], json!({"stream": 1, "sha256": Digest::of(&bytes)}));
         fake.answer("stream.finish", &json!({"complete": true}));
@@ -1370,6 +1438,109 @@ mod tests {
             effects.iter().any(|e| matches!(e, Effect::Unknown { operation_id, .. } if *operation_id == id("op1")))
         );
         assert!(!effects.iter().any(|e| matches!(e, Effect::Forget { .. })));
+    }
+
+    #[test]
+    fn a_save_cut_off_before_its_upload_opened_failed_and_leaves_no_record() {
+        let mut fake = ready();
+        fake.save("op1");
+        fake.drain();
+        fake.event(Event::Closed { code: Some(1006) });
+        let effects = fake.drain();
+        assert!(!effects.iter().any(|e| matches!(e, Effect::Unknown { .. })), "{effects:?}");
+        assert!(effects.contains(&Effect::Forget { operation_id: id("op1") }), "{effects:?}");
+        assert!(effects.iter().any(|e| matches!(e, Effect::Failed { what, .. } if what == "save")), "{effects:?}");
+    }
+
+    #[test]
+    fn a_save_with_no_connection_fails_and_the_next_one_can_start() {
+        let mut fake = ready();
+        fake.event(Event::Closed { code: Some(1006) });
+        fake.drain();
+        for operation in ["op1", "op2"] {
+            fake.save(operation);
+            let effects = fake.drain();
+            assert!(effects.contains(&Effect::Forget { operation_id: id(operation) }), "{effects:?}");
+            assert!(
+                !effects
+                    .iter()
+                    .any(|e| matches!(e, Effect::Failed { message, .. } if message.contains("another save"))),
+                "{effects:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_save_the_daemon_calls_unknown_keeps_its_record() {
+        let mut fake = ready();
+        fake.save("op1");
+        let unknown = json!({"state": "unknown", "disposition": "unknown"});
+        upload_and_save(&mut fake, 5, b"x", &operation("op1", "unknown", &unknown));
+        let effects = fake.drain();
+        assert!(
+            effects.iter().any(|e| matches!(e, Effect::Unknown { operation_id, .. } if *operation_id == id("op1")))
+        );
+        assert!(!effects.iter().any(|e| matches!(e, Effect::Forget { .. })), "{effects:?}");
+    }
+
+    #[test]
+    fn an_unreadable_save_reply_is_unknown_and_the_next_save_can_start() {
+        let mut fake = ready();
+        fake.save("op1");
+        upload_and_save(&mut fake, 5, b"x", &json!({"odd": true}));
+        let effects = fake.drain();
+        assert!(
+            effects.iter().any(|e| matches!(e, Effect::Unknown { operation_id, .. } if *operation_id == id("op1"))),
+            "{effects:?}"
+        );
+        fake.save("op2");
+        assert_eq!(fake.count("upload.open"), 2);
+    }
+
+    #[test]
+    fn terminal_output_out_of_place_attaches_again() {
+        let mut fake = attached();
+        fake.drain();
+        // Two bytes of a record, which on their own say nothing is wrong.
+        fake.frame_at(2, 7, false, &[0, 0]);
+        assert_eq!(fake.count("terminal.attach"), 2, "the screen cannot be trusted past a gap");
+    }
+
+    #[test]
+    fn a_checkpoint_past_its_length_or_out_of_place_attaches_again() {
+        for (offset, extra) in [(0, 1), (3, 0)] {
+            let mut fake = attaching();
+            let bytes = checkpoint();
+            let long = vec![b' '; bytes.len() + extra];
+            fake.frame_at(1, offset, false, &long);
+            assert_eq!(fake.count("terminal.attach"), 2, "offset {offset}, {extra} bytes too many");
+        }
+    }
+
+    #[test]
+    fn a_download_past_its_range_or_out_of_place_is_discarded() {
+        for (offset, bytes) in [(0, &b"theirs and more"[..]), (2, &b"th"[..])] {
+            let mut fake = ready();
+            fake.save("op1");
+            let conflict = json!({"error": {"code": -32005, "message": "changed",
+                "data": {"kind": "conflict", "retry": "resync"}}});
+            upload_and_save(&mut fake, 5, b"x", &operation("op1", "failed", &conflict));
+            let theirs = b"theirs\n";
+            fake.answer("file.stat", &json!({"version": version("rNew", theirs), "hashMatches": null}));
+            fake.answer(
+                "file.read",
+                &json!({"version": version("rNew", theirs), "offset": "0", "length": theirs.len(),
+                "stream": {"stream": 6, "direction": "download", "kind": "file", "length": theirs.len().to_string(),
+                "sha256": Digest::of(theirs), "owner": "rd"}}),
+            );
+            fake.drain();
+            fake.frame_at(6, offset, false, bytes);
+            let effects = fake.drain();
+            assert!(
+                effects.iter().any(|e| matches!(e, Effect::Failed { what, .. } if what == "download")),
+                "{effects:?}"
+            );
+        }
     }
 
     #[test]

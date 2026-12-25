@@ -112,7 +112,11 @@ fn indexes(shared: &Shared, wanted: &[(Id, PathBuf)]) -> Result<Vec<(Id, Files)>
             };
             let files = build(path, max.saturating_sub(used));
             let mut index = shared.search.index.lock().expect("index lock");
-            index.insert(id.clone(), Index { built: Instant::now(), files: files.clone() });
+            // Looked up under the lock: a root removed while it was walked
+            // was forgotten before this, or will be after.
+            if shared.workspace.root_path(id).is_some() {
+                index.insert(id.clone(), Index { built: Instant::now(), files: files.clone() });
+            }
             files
         };
         match files {

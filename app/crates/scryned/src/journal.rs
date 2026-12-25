@@ -1,7 +1,8 @@
 //! The operation journal: every mutation's record, persisted before its
 //! side effects, kept at least `operationRetentionMs` after its outcome.
 //! One JSON line per change, flushed to disk before the change is
-//! acknowledged; the file is compacted at each start.
+//! acknowledged; the file is compacted at each start, and whenever
+//! [`COMPACT_BYTES`] more have been written than its records need.
 
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
@@ -14,6 +15,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::platform;
+
+/// How far the file may grow past twice its compacted size before it is
+/// compacted again.
+const COMPACT_BYTES: usize = 1 << 20;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -48,9 +53,14 @@ pub struct Bounds {
 
 pub struct Journal {
     path: PathBuf,
-    file: File,
+    /// Open for appending; closed while the file is replaced, as Windows
+    /// asks, and opened again by the next write if that failed.
+    file: Option<File>,
     records: HashMap<Id, Record>,
     bounds: Bounds,
+    /// The bytes the last compaction left, and those appended since.
+    compacted: usize,
+    appended: usize,
 }
 
 /// The digest admission compares: the method and the arguments as decoded,
@@ -128,15 +138,32 @@ impl Journal {
                 record.completed_ms = Some(now_ms);
             }
         }
-        records.retain(|_, record| !expired(record, bounds.retention_ms, now_ms));
+        let mut journal = Self { path, file: None, records, bounds, compacted: 0, appended: 0 };
+        journal.compact(now_ms)?;
+        Ok(journal)
+    }
+
+    /// Drops expired records and writes the rest as a new file in the old
+    /// one's place, which stays whole if that fails.
+    fn compact(&mut self, now_ms: u64) -> io::Result<()> {
+        let retention = self.bounds.retention_ms;
+        self.records.retain(|_, record| !expired(record, retention, now_ms));
         let mut text = Vec::new();
-        for record in records.values() {
+        for record in self.records.values() {
             text.extend(serde_json::to_vec(record).expect("records serialize"));
             text.push(b'\n');
         }
-        platform::write_private(&path, &text)?;
-        let file = OpenOptions::new().append(true).open(&path)?;
-        Ok(Self { path, file, records, bounds })
+        self.file = None;
+        // Counted from here even when the write fails, so that the next
+        // attempt waits for as much again.
+        (self.compacted, self.appended) = (text.len(), 0);
+        platform::write_private(&self.path, &text)?;
+        self.file = Some(self.append()?);
+        Ok(())
+    }
+
+    fn append(&self) -> io::Result<File> {
+        OpenOptions::new().append(true).open(&self.path)
     }
 
     pub fn path(&self) -> &Path {
@@ -146,8 +173,14 @@ impl Journal {
     fn persist(&mut self, record: &Record) -> io::Result<()> {
         let mut line = serde_json::to_vec(record).expect("records serialize");
         line.push(b'\n');
-        self.file.write_all(&line)?;
-        self.file.sync_data()
+        let mut file = match self.file.take() {
+            Some(file) => file,
+            None => self.append()?,
+        };
+        self.appended += line.len();
+        let written = file.write_all(&line).and_then(|()| file.sync_data());
+        self.file = Some(file);
+        written
     }
 
     pub fn get(&self, id: &Id) -> Option<&Operation> {
@@ -178,6 +211,11 @@ impl Journal {
                 "This operation ID was used with different arguments",
             )
             .with_operation(operation_id));
+        }
+        if self.appended > self.compacted + COMPACT_BYTES
+            && let Err(error) = self.compact(now_ms)
+        {
+            crate::log!("compacting the operation journal: {error}");
         }
         if self.active() >= self.bounds.active {
             return Err(limit("activeOperations", self.bounds.active));
@@ -361,6 +399,35 @@ mod tests {
         let error = journal.admit(&id("a4"), "m", args("a"), T0 + 1).unwrap_err();
         assert_eq!(error.data.unwrap().details.unwrap()["resource"], "operationRecords");
         assert!(matches!(journal.admit(&id("a4"), "m", args("a"), T0 + DAY), Ok(Admitted::New(_))), "expired ones go");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_file_is_compacted_while_the_daemon_runs() {
+        let dir = scratch("compact");
+        let mut journal = Journal::open(&dir, bounds(), T0).unwrap();
+        journal.admit(&id("kept"), "m", args("a"), T0 + 400 * DAY).unwrap();
+        // Months of work, each day's records expired by the next.
+        let big = "x".repeat(20_000);
+        for day in 0..400 {
+            let op = format!("op{day}");
+            let now = T0 + day * DAY;
+            journal.admit(&id(&op), "m", args("a"), now).unwrap();
+            let mut operation = journal.get(&id(&op)).unwrap().clone();
+            operation.state = OperationState::Succeeded;
+            operation.disposition = Disposition::Committed;
+            operation.value = Some(json!(big));
+            journal.record(operation, now).unwrap();
+        }
+        let size = std::fs::metadata(journal.path()).unwrap().len();
+        assert!(size < 3 * u64::try_from(COMPACT_BYTES).unwrap(), "8 MB of records written, {size} bytes kept");
+        assert!(journal.len() <= 3);
+        // What it kept and what followed are both read back.
+        journal.admit(&id("after"), "m", args("a"), T0 + 401 * DAY).unwrap();
+        drop(journal);
+        let journal = Journal::open(&dir, bounds(), T0 + 401 * DAY).unwrap();
+        assert!(journal.get(&id("kept")).is_some(), "unfinished work is never dropped");
+        assert!(journal.get(&id("after")).is_some());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
