@@ -684,16 +684,16 @@ pub fn render(
                     Some((_, false)) => closed,
                     None => " ",
                 };
-                let mut spans = vec![Span { text: format!("{marker} "), style: styles.of(Role::Gutter), source: None }];
+                let mut spans = vec![Span::plain(format!("{marker} "), styles.of(Role::Gutter))];
                 let mut content = styled(highlighted.get(index), &line.text, styles);
                 if let Some(source) = &line.source {
                     if let Some(first) = content.first_mut() {
-                        first.source = Some(source.clone());
+                        first.stands_for(source.clone(), text);
                     }
                     if content.len() > 1
                         && let Some(last) = content.last_mut()
                     {
-                        last.source = Some(source.end..source.end);
+                        last.stands_for(source.end..source.end, text);
                     }
                 }
                 spans.extend(content);
@@ -714,7 +714,7 @@ pub fn render(
 pub(super) fn invalid(out: &mut Rendered, text: &str, (hint, name): (&str, &str), problem: &Problem, styles: &Styles) {
     let said = format!("Not valid {name} at line {}, column {}: {}", problem.line, problem.column, problem.message);
     let style = styles.of(Role::AttentionError);
-    out.pieces.push(Piece::Line(Line { spans: vec![Span { text: said, style, source: None }], block: None }));
+    out.pieces.push(Piece::Line(Line { spans: vec![Span::plain(said, style)], block: None }));
     out.pieces.push(Piece::Line(Line { spans: Vec::new(), block: None }));
     source_lines(out, text, hint, styles);
 }
@@ -727,15 +727,10 @@ fn highlighted(text: &str, hint: &str, styles: &Styles) -> Vec<ratatui::text::Li
 /// A highlighted line's spans, or `text` plain.
 fn styled(line: Option<&ratatui::text::Line<'static>>, text: &str, styles: &Styles) -> Vec<Span> {
     let spans: Vec<Span> = line
-        .map(|line| {
-            line.spans
-                .iter()
-                .map(|span| Span { text: span.content.to_string(), style: span.style, source: None })
-                .collect()
-        })
+        .map(|line| line.spans.iter().map(|span| Span::plain(span.content.to_string(), span.style)).collect())
         .unwrap_or_default();
     if spans.is_empty() || spans.iter().map(|span| span.text.len()).sum::<usize>() != text.len() {
-        return vec![Span { text: text.to_string(), style: plain(styles), source: None }];
+        return vec![Span::plain(text, plain(styles))];
     }
     spans
 }
@@ -760,7 +755,7 @@ fn source_lines(out: &mut Rendered, text: &str, hint: &str, styles: &Styles) {
         let spans = styled(highlighted.get(index), line, styles)
             .into_iter()
             .map(|mut span| {
-                span.source = Some(offset..offset + span.text.len());
+                span.stands_for(offset..offset + span.text.len(), text);
                 offset += span.text.len();
                 span
             })

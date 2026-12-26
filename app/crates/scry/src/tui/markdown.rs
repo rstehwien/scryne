@@ -7,30 +7,68 @@
 //! with their enclosing block, so a rendered edit can be mapped back to
 //! source and checked before it is applied. Images and Mermaid diagrams
 //! become [`Visual`]s, laid out later when their pictures are ready, each
-//! with the text that stands in for it. The text is only ever read: nothing
-//! here rewrites the document.
+//! with the text that stands in for it. [`places`] adds where each source
+//! line is drawn. The text is only ever read: nothing here rewrites the
+//! document.
 
 use std::collections::BTreeMap;
 use std::ops::Range;
 
-use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, LinkType, Options, Parser, Tag, TagEnd};
 use ratatui::style::{Modifier, Style};
 
 use super::glyphs::width as cells;
 use super::highlight;
 use super::style::{Role, Styles};
 
-/// Text with a style and the document bytes it shows, when it shows any.
+mod places;
+
+use places::Leaf;
+pub use places::{Place, Region};
+
+/// Text with a style and the document bytes it stands for, when it does.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Span {
     pub text: String,
     pub style: Style,
     pub source: Option<Range<usize>>,
+    /// The text is its source bytes, so a byte of one is that byte of the
+    /// other; not so for `&` written `&amp;`, or a line break drawn as a space.
+    pub exact: bool,
 }
 
 impl Span {
-    fn plain(text: impl Into<String>, style: Style) -> Self {
-        Self { text: text.into(), style, source: None }
+    /// Text the layout adds, which shows no document bytes.
+    pub fn plain(text: impl Into<String>, style: Style) -> Self {
+        Self { text: text.into(), style, source: None, exact: false }
+    }
+
+    /// Text that stands for `source`, a range of `document`.
+    pub fn shown(text: impl Into<String>, style: Style, source: Range<usize>, document: &str) -> Self {
+        let mut span = Self::plain(text, style);
+        span.stands_for(source, document);
+        span
+    }
+
+    /// Makes the span stand for `source`, a range of `document`.
+    pub fn stands_for(&mut self, source: Range<usize>, document: &str) {
+        self.exact = document.get(source.clone()) == Some(&self.text);
+        self.source = Some(source);
+    }
+
+    /// The document bytes the text is, when it is exactly those.
+    pub fn exact(&self) -> Option<&Range<usize>> {
+        self.source.as_ref().filter(|_| self.exact)
+    }
+
+    /// A part of the span's text, with its bytes when they are known, else
+    /// the span's.
+    fn part(&self, bytes: Range<usize>) -> Self {
+        let source = match &self.source {
+            Some(source) if self.exact => Some(source.start + bytes.start..source.start + bytes.end),
+            other => other.clone(),
+        };
+        Self { text: self.text[bytes].to_string(), style: self.style, source, exact: self.exact }
     }
 }
 
@@ -44,6 +82,11 @@ pub struct Line {
 impl Line {
     pub fn text(&self) -> String {
         self.spans.iter().map(|span| span.text.as_str()).collect()
+    }
+
+    /// A blank line between blocks, drawn for no block.
+    fn is_gap(&self) -> bool {
+        self.spans.is_empty() && self.block.is_none()
     }
 
     /// The document bytes the line shows, from its first to its last span.
@@ -71,6 +114,8 @@ pub enum Kind {
     Code(String),
     Rule,
     Table,
+    /// The metadata before a document's text, between `---` or `+++` lines.
+    FrontMatter,
     Html,
     Image,
     Diagram,
@@ -121,6 +166,12 @@ impl Piece {
 pub struct Rendered {
     pub pieces: Vec<Piece>,
     pub blocks: Vec<Block>,
+    /// What the document's lines are parts of, in order: each source line
+    /// is in exactly one. Only Markdown has them, and `lines`.
+    pub regions: Vec<Region>,
+    /// Where each source line is drawn, the lines being those of the
+    /// document's [`Buffer`](super::buffer::Buffer).
+    pub lines: Vec<Place>,
     /// The width it was laid out at, in cells.
     pub width: u16,
     /// A data file's fold markers, by piece: the path each line's marker
@@ -133,14 +184,17 @@ pub struct Rendered {
 }
 
 impl Rendered {
-    /// The code blocks and tables wider than the layout, which do not wrap
+    /// The code blocks, front matter and tables wider than the layout, which do not wrap
     /// but scroll sideways: each block's widest line, in cells.
     pub fn wide(&self) -> BTreeMap<usize, usize> {
         let mut wide = BTreeMap::new();
         for piece in &self.pieces {
             let Piece::Line(line) = piece else { continue };
             let Some(block) = line.block else { continue };
-            if !matches!(self.blocks.get(block).map(|found| &found.kind), Some(Kind::Code(_) | Kind::Table)) {
+            if !matches!(
+                self.blocks.get(block).map(|found| &found.kind),
+                Some(Kind::Code(_) | Kind::FrontMatter | Kind::Table)
+            ) {
                 continue;
             }
             let width: usize = line.spans.iter().map(|span| super::buffer::columns(&span.text)).sum();
@@ -164,6 +218,14 @@ impl Rendered {
     /// The first piece showing a byte at or after `offset`: where a reading
     /// position in the source lands in the rendering.
     pub fn piece_at(&self, offset: usize) -> Option<usize> {
+        // A table's rule is drawn with no bytes in it.
+        if let Some(place) = self.place_at(offset)
+            && let Some(Piece::Line(line)) = self.pieces[place.pieces.clone()].first()
+            && line.block.is_some()
+            && line.source().is_none()
+        {
+            return Some(place.pieces.start);
+        }
         let start = |piece: &Piece| match piece {
             Piece::Line(line) => line.source().map(|range| range.end.max(range.start + 1)),
             Piece::Visual(visual) => self.blocks.get(visual.block).map(|block| block.source.end),
@@ -171,14 +233,24 @@ impl Rendered {
         self.pieces.iter().position(|piece| start(piece).is_some_and(|end| end > offset))
     }
 
-    /// The first byte a piece shows.
+    /// The first byte a piece shows; for a line that shows none, such as a
+    /// table's rule, where the source line it is drawn for starts. None for
+    /// a gap, whose blank lines [`lines`](Self::lines) has.
     pub fn offset_of(&self, piece: usize) -> Option<usize> {
         match self.pieces.get(piece)? {
-            Piece::Line(line) => {
-                line.source().map(|range| range.start).or_else(|| Some(self.blocks.get(line.block?)?.source.start))
-            }
+            Piece::Line(line) => line.source().map(|range| range.start).or_else(|| {
+                let start = self.blocks.get(line.block?)?.source.start;
+                let place = self.lines.iter().find(|place| place.pieces.contains(&piece));
+                Some(place.map_or(start, |place| start.max(place.source.start)))
+            }),
             Piece::Visual(visual) => Some(self.blocks.get(visual.block)?.source.start),
         }
+    }
+
+    /// The place of the source line holding a byte of the document.
+    pub fn place_at(&self, offset: usize) -> Option<&Place> {
+        let next = self.lines.partition_point(|place| place.source.start <= offset);
+        self.lines.get(next.checked_sub(1)?)
     }
 }
 
@@ -203,8 +275,33 @@ enum Container {
 
 struct Table {
     block: usize,
-    rows: Vec<Vec<Vec<Span>>>,
+    rows: Vec<Row>,
     head: usize,
+}
+
+struct Row {
+    /// Where its source line starts.
+    start: usize,
+    cells: Vec<Vec<Span>>,
+}
+
+/// A code block being read.
+struct Code {
+    language: String,
+    text: String,
+    /// The parts of `text` as the parser gave them: each a range of `text`,
+    /// the document bytes it is from, and whether it is exactly those.
+    /// Indented, or in a list or quote, a block's text is not one run of
+    /// the document.
+    parts: Vec<(Range<usize>, Range<usize>, bool)>,
+    block: usize,
+}
+
+/// A link being read.
+struct Link {
+    dest: String,
+    /// Written with its address after it, as `[text](address)`.
+    inline: bool,
 }
 
 struct Layout<'a> {
@@ -223,10 +320,17 @@ struct Layout<'a> {
     gap: bool,
     /// An image being read: destination, alt text, block.
     image: Option<(String, String, usize)>,
-    /// A code block being read: language, text, block.
-    code: Option<(String, String, usize)>,
+    code: Option<Code>,
     table: Option<Table>,
-    link: Vec<String>,
+    link: Vec<Link>,
+    /// Where the inline source read so far ends.
+    read: usize,
+    /// The paragraph, heading or other block without blocks in it that is
+    /// being read, and those read before it.
+    leaf: Option<Leaf>,
+    leaves: Vec<Leaf>,
+    /// The source position of lines drawn with no bytes of their own, by piece.
+    leads: BTreeMap<usize, usize>,
 }
 
 fn heading(level: HeadingLevel) -> u8 {
@@ -256,6 +360,10 @@ impl<'a> Layout<'a> {
             code: None,
             table: None,
             link: Vec::new(),
+            read: 0,
+            leaf: None,
+            leaves: Vec::new(),
+            leads: BTreeMap::new(),
         }
     }
 
@@ -287,6 +395,47 @@ impl<'a> Layout<'a> {
         match self.containers.last() {
             Some(Container::Item { block, .. }) => Some(*block),
             _ => None,
+        }
+    }
+
+    /// A block without blocks in it starts, for the document's regions.
+    fn begin(&mut self, block: Option<usize>, source: Range<usize>) {
+        self.finish();
+        let at = self.out.pieces.len();
+        self.leaf = Some(Leaf { block, source, pieces: at..at });
+    }
+
+    /// The block begun, if one is, has all its lines out.
+    fn finish(&mut self) {
+        let Some(mut leaf) = self.leaf.take() else { return };
+        leaf.pieces.end = self.out.pieces.len();
+        // The blank line before a block is not a part of it.
+        if matches!(self.out.pieces.get(leaf.pieces.start), Some(Piece::Line(line)) if line.is_gap()) {
+            leaf.pieces.start += 1;
+        }
+        self.leaves.push(leaf);
+    }
+
+    /// Inline source: a part of the block begun, or of the text a tight
+    /// list item has without a paragraph.
+    fn inline_source(&mut self, range: &Range<usize>) {
+        if let Some(leaf) = &mut self.leaf {
+            leaf.source.end = leaf.source.end.max(range.end);
+        } else {
+            self.block = self.in_item().or(self.block);
+            self.begin(self.block, range.clone());
+        }
+    }
+
+    /// Adds a span to the table cell or the inline text being read.
+    fn push(&mut self, span: Span) {
+        match &mut self.table {
+            Some(table) => {
+                if let Some(cell) = table.rows.last_mut().and_then(|row| row.cells.last_mut()) {
+                    cell.push(span);
+                }
+            }
+            None => self.inline.push(span),
         }
     }
 
@@ -330,6 +479,11 @@ impl<'a> Layout<'a> {
         self.out.pieces.push(Piece::Line(Line { spans: line, block }));
     }
 
+    /// The line just out is drawn for the source line holding `at`.
+    fn lead(&mut self, at: usize) {
+        self.leads.insert(self.out.pieces.len().saturating_sub(1), at);
+    }
+
     /// Lays the inline spans out as wrapped lines of the current block.
     fn flush(&mut self) {
         if self.inline.is_empty() {
@@ -364,36 +518,96 @@ impl<'a> Layout<'a> {
             alt.push_str(text);
             return;
         }
-        if let Some((_, code, _)) = &mut self.code {
-            code.push_str(text);
+        if let Some(code) = &mut self.code {
+            let start = code.text.len();
+            code.text.push_str(text);
+            let exact = self.text.get(range.clone()) == Some(text);
+            code.parts.push((start..code.text.len(), range, exact));
             return;
         }
-        let style = self.style();
-        let source = Some(range);
-        let span = Span { text: text.to_string(), style, source };
-        match &mut self.table {
-            Some(table) => {
-                if let Some(cell) = table.rows.last_mut().and_then(|row| row.last_mut()) {
-                    cell.push(span);
+        self.push(Span::shown(text, self.style(), range, self.text));
+    }
+
+    /// Inline code as its text, without its backticks: exact where that is
+    /// what is written, which a line break or a cell's `\|` is not.
+    fn inline_code(&mut self, code: &str, range: &Range<usize>) {
+        let style = self.style().patch(self.roles.of(Role::TextSoft));
+        let written = &self.text[range.clone()];
+        let ticks = written.bytes().take_while(|byte| *byte == b'`').count();
+        let inner = range.start + ticks..range.end.saturating_sub(ticks).max(range.start + ticks);
+        let written = self.text.get(inner.clone()).unwrap_or_default();
+        // One blank at each end may be left out.
+        let blank = line_break(written).or_else(|| written.starts_with(' ').then_some(1));
+        let parts = [Some(0), blank].into_iter().flatten().find_map(|from| code_parts(code, written, from));
+        match parts {
+            Some(parts) => {
+                for (shown, source) in parts {
+                    let source = inner.start + source.start..inner.start + source.end;
+                    self.push(Span::shown(&code[shown], style, source, self.text));
                 }
             }
-            None => self.inline.push(span),
+            None => self.push(Span::shown(code, style, inner, self.text)),
+        }
+    }
+
+    /// A link's address after its text. `rest` is the link's source after
+    /// that text, where the address is found when it is written there.
+    fn address(&mut self, link: &Link, rest: Range<usize>) {
+        let style = self.roles.of(Role::TextMuted);
+        self.push(Span::plain(" ", style));
+        let shown = format!("({})", link.dest);
+        let written = self.text.get(rest.clone()).filter(|_| link.inline).unwrap_or_default();
+        let found = |text: &str| {
+            let at = rest.start + written.find(text)?;
+            Some(at..at + text.len())
+        };
+        if let Some(whole) = found(&shown) {
+            self.push(Span::shown(shown, style, whole, self.text));
+        } else if let Some(dest) = found(&link.dest) {
+            self.push(Span::shown("(", style, rest.start..dest.start, self.text));
+            self.push(Span::shown(link.dest.as_str(), style, dest.clone(), self.text));
+            self.push(Span::shown(")", style, dest.end..rest.end, self.text));
+        } else {
+            self.push(Span::shown(shown, style, rest, self.text));
+        }
+    }
+
+    /// Front matter as written, its delimiters too.
+    fn front_matter(&mut self, range: Range<usize>) {
+        let block = self.open(Kind::FrontMatter, range.clone());
+        self.begin(Some(block), range.clone());
+        self.source_lines(&self.text[range.clone()], range, Some(block));
+        self.finish();
+        self.gap = true;
+    }
+
+    /// A line for each line of `text`, muted. `range` is where it is from.
+    fn source_lines(&mut self, text: &str, range: Range<usize>, block: Option<usize>) {
+        let style = self.roles.of(Role::TextMuted);
+        let exact = self.text.get(range.clone()) == Some(text);
+        let mut start = range.start;
+        for raw in text.split_inclusive('\n') {
+            let line = bare(raw);
+            let source = if exact { start..start + line.len() } else { range.clone() };
+            start += raw.len();
+            self.emit(vec![Span::shown(line, style, source, self.text)], block);
         }
     }
 
     fn start(&mut self, tag: Tag<'_>, range: Range<usize>) {
         match tag {
             Tag::Paragraph => {
-                if let Some(item) = self.in_item() {
-                    self.block = Some(item);
-                } else {
-                    self.block = Some(self.open(Kind::Paragraph, range));
-                }
+                self.block = Some(match self.in_item() {
+                    Some(item) => item,
+                    None => self.open(Kind::Paragraph, range.clone()),
+                });
+                self.begin(self.block, range);
             }
             Tag::Heading { level, .. } => {
                 self.flush();
                 let level = heading(level);
-                self.block = Some(self.open(Kind::Heading(level), range));
+                self.block = Some(self.open(Kind::Heading(level), range.clone()));
+                self.begin(self.block, range);
                 let mut add = self.roles.of(Role::TitleFocused).add_modifier(Modifier::BOLD);
                 if level == 1 {
                     add = add.add_modifier(Modifier::UNDERLINED);
@@ -402,6 +616,7 @@ impl<'a> Layout<'a> {
             }
             Tag::BlockQuote(_) => {
                 self.flush();
+                self.finish();
                 self.separate();
                 let block = self.open(Kind::Quote, range);
                 self.block = Some(block);
@@ -415,15 +630,18 @@ impl<'a> Layout<'a> {
                 };
                 let kind =
                     if language.eq_ignore_ascii_case("mermaid") { Kind::Diagram } else { Kind::Code(language.clone()) };
-                let block = self.open(kind, range);
-                self.code = Some((language, String::new(), block));
+                let block = self.open(kind, range.clone());
+                self.begin(Some(block), range);
+                self.code = Some(Code { language, text: String::new(), parts: Vec::new(), block });
             }
             Tag::HtmlBlock => {
                 self.flush();
-                self.block = Some(self.open(Kind::Html, range));
+                self.block = Some(self.open(Kind::Html, range.clone()));
+                self.begin(self.block, range);
             }
             Tag::List(start) => {
                 self.flush();
+                self.finish();
                 if self.top_level() {
                     self.separate();
                 }
@@ -432,6 +650,7 @@ impl<'a> Layout<'a> {
             }
             Tag::Item => {
                 self.flush();
+                self.finish();
                 let bullet = match self.containers.last_mut() {
                     Some(Container::List { next: Some(n), .. }) => {
                         let bullet = format!("{n}. ");
@@ -447,25 +666,26 @@ impl<'a> Layout<'a> {
             }
             Tag::Table(_) => {
                 self.flush();
-                let block = self.open(Kind::Table, range);
+                let block = self.open(Kind::Table, range.clone());
+                self.begin(Some(block), range);
                 self.table = Some(Table { block, rows: Vec::new(), head: 0 });
             }
             Tag::TableHead | Tag::TableRow => {
                 if let Some(table) = &mut self.table {
-                    table.rows.push(Vec::new());
+                    table.rows.push(Row { start: range.start, cells: Vec::new() });
                 }
             }
             Tag::TableCell => {
                 if let Some(row) = self.table.as_mut().and_then(|table| table.rows.last_mut()) {
-                    row.push(Vec::new());
+                    row.cells.push(Vec::new());
                 }
             }
             Tag::Emphasis => self.push_style(Style::new().add_modifier(Modifier::ITALIC)),
             Tag::Strong => self.push_style(Style::new().add_modifier(Modifier::BOLD)),
             Tag::Strikethrough => self.push_style(Style::new().add_modifier(Modifier::CROSSED_OUT)),
-            Tag::Link { dest_url, .. } => {
+            Tag::Link { link_type, dest_url, .. } => {
                 self.push_style(self.roles.of(Role::TextAccent).add_modifier(Modifier::UNDERLINED));
-                self.link.push(dest_url.to_string());
+                self.link.push(Link { dest: dest_url.to_string(), inline: link_type == LinkType::Inline });
             }
             Tag::Image { dest_url, .. } => {
                 self.flush();
@@ -480,25 +700,30 @@ impl<'a> Layout<'a> {
         match tag {
             TagEnd::Paragraph => {
                 self.flush();
+                self.finish();
                 self.gap = true;
             }
             TagEnd::Heading(_) => {
                 self.flush();
+                self.finish();
                 self.pop_style();
                 self.gap = true;
             }
             TagEnd::BlockQuote(_) | TagEnd::List(_) => {
                 self.flush();
+                self.finish();
                 self.containers.pop();
                 self.gap = true;
             }
             TagEnd::CodeBlock => {
-                if let Some((language, code, block)) = self.code.take() {
-                    self.code_block(&language, &code, block, range);
+                if let Some(code) = self.code.take() {
+                    self.code_block(&code);
                 }
+                self.finish();
                 self.gap = true;
             }
             TagEnd::HtmlBlock => {
+                self.finish();
                 self.gap = true;
             }
             TagEnd::Item => {
@@ -506,8 +731,13 @@ impl<'a> Layout<'a> {
                 // An item that ends before its first line still shows its bullet.
                 if let Some(Container::Item { bullet: Some(_), block, .. }) = self.containers.last() {
                     let block = *block;
+                    if self.leaf.is_none() {
+                        self.begin(Some(block), range.start..range.start);
+                    }
                     self.emit(Vec::new(), Some(block));
+                    self.lead(range.start);
                 }
+                self.finish();
                 self.containers.pop();
                 self.block = self.in_item();
             }
@@ -515,6 +745,7 @@ impl<'a> Layout<'a> {
                 if let Some(table) = self.table.take() {
                     self.table_lines(table);
                 }
+                self.finish();
                 self.gap = true;
             }
             TagEnd::TableHead => {
@@ -524,12 +755,11 @@ impl<'a> Layout<'a> {
             }
             TagEnd::Link => {
                 self.pop_style();
-                if let Some(dest) = self.link.pop()
-                    && !dest.starts_with('#')
+                if let Some(link) = self.link.pop()
+                    && !link.dest.starts_with('#')
                     && self.image.is_none()
                 {
-                    let style = self.roles.of(Role::TextMuted);
-                    self.inline.push(Span::plain(format!(" ({dest})"), style));
+                    self.address(&link, self.read.max(range.start)..range.end);
                 }
             }
             TagEnd::Image => {
@@ -547,58 +777,49 @@ impl<'a> Layout<'a> {
         let source = self.out.blocks[block].source.clone();
         let label = if alt.is_empty() { dest.clone() } else { alt.clone() };
         let fallback = vec![Line {
-            spans: vec![Span {
-                text: format!("[image: {label}]"),
-                style: self.roles.of(Role::TextMuted).add_modifier(Modifier::ITALIC),
-                source: Some(source),
-            }],
+            spans: vec![Span::shown(
+                format!("[image: {label}]"),
+                self.roles.of(Role::TextMuted).add_modifier(Modifier::ITALIC),
+                source,
+                self.text,
+            )],
             block: Some(block),
         }];
         self.out.pieces.push(Piece::Visual(Visual { embed: Embed::Image { dest, alt }, block, fallback }));
     }
 
     /// A code block: highlighted lines, or a diagram with its source as the
-    /// fallback. Each line maps to its bytes in the block.
-    fn code_block(&mut self, language: &str, code: &str, block: usize, range: &Range<usize>) {
+    /// fallback. Each span maps to its own bytes.
+    fn code_block(&mut self, code: &Code) {
+        let block = code.block;
         let diagram = self.out.blocks[block].kind == Kind::Diagram;
         let highlighted = if diagram || !self.roles.color() {
             Vec::new()
         } else {
-            highlight::lines(code, language, self.roles, &highlight::Stop::never())
+            highlight::lines(&code.text, &code.language, self.roles, &highlight::Stop::never())
         };
-        let mut cursor = range.start;
         let mut lines = Vec::new();
-        for (index, text) in code.lines().enumerate() {
-            let found = self.text.get(cursor..range.end).and_then(|rest| rest.find(text)).map(|at| cursor + at);
-            let source = found.map(|at| {
-                cursor = at + text.len();
-                at..at + text.len()
-            });
-            let spans: Vec<Span> = match highlighted.get(index) {
-                Some(styled) => styled
-                    .spans
-                    .iter()
-                    .map(|span| Span { text: span.content.to_string(), style: span.style, source: None })
-                    .collect(),
-                None => vec![Span::plain(text, self.roles.of(Role::TextSoft))],
-            };
-            let mut spans = spans;
-            if let Some(first) = spans.first_mut() {
-                first.source.clone_from(&source);
-            }
-            if spans.len() > 1
-                && let (Some(last), Some(source)) = (spans.last_mut(), &source)
-            {
-                last.source = Some(source.end..source.end);
-            }
+        let mut start = 0;
+        for (index, raw) in code.text.split_inclusive('\n').enumerate() {
+            let text = bare(raw);
             let mut line = vec![Span::plain("  ", Style::new())];
-            line.extend(spans);
+            let mut at = start;
+            match highlighted.get(index).filter(|line| !line.spans.is_empty()) {
+                Some(styled) => {
+                    for span in &styled.spans {
+                        code_spans(&mut line, code, at..at + span.content.len(), span.style);
+                        at += span.content.len();
+                    }
+                }
+                None => code_spans(&mut line, code, at..at + text.len(), self.roles.of(Role::TextSoft)),
+            }
             lines.push(Line { spans: line, block: Some(block) });
+            start += raw.len();
         }
         if diagram {
             self.separate();
             self.out.pieces.push(Piece::Visual(Visual {
-                embed: Embed::Mermaid { source: code.to_string() },
+                embed: Embed::Mermaid { source: code.text.clone() },
                 block,
                 fallback: lines,
             }));
@@ -609,11 +830,14 @@ impl<'a> Layout<'a> {
         }
     }
 
-    fn table_lines(&mut self, table: Table) {
-        let columns = table.rows.iter().map(Vec::len).max().unwrap_or(0);
+    fn table_lines(&mut self, mut table: Table) {
+        for cell in table.rows.iter_mut().flat_map(|row| &mut row.cells) {
+            merge(cell);
+        }
+        let columns = table.rows.iter().map(|row| row.cells.len()).max().unwrap_or(0);
         let mut widths = vec![0; columns];
         for row in &table.rows {
-            for (index, cell) in row.iter().enumerate() {
+            for (index, cell) in row.cells.iter().enumerate() {
                 let width: usize = cell.iter().map(|span| cells(&span.text)).sum();
                 widths[index] = widths[index].max(width);
             }
@@ -621,7 +845,7 @@ impl<'a> Layout<'a> {
         let dim = self.roles.of(Role::TextMuted);
         for (number, row) in table.rows.into_iter().enumerate() {
             let mut spans = Vec::new();
-            for (index, cell) in row.into_iter().enumerate() {
+            for (index, cell) in row.cells.into_iter().enumerate() {
                 if index > 0 {
                     spans.push(Span::plain(" │ ", dim));
                 }
@@ -635,43 +859,45 @@ impl<'a> Layout<'a> {
                 spans.push(Span::plain(" ".repeat(widths[index].saturating_sub(width)), Style::new()));
             }
             self.emit(spans, Some(table.block));
+            self.lead(row.start);
             if number + 1 == table.head {
                 let rule: Vec<String> = widths.iter().map(|width| "─".repeat(*width)).collect();
                 self.emit(vec![Span::plain(rule.join("─┼─"), dim)], Some(table.block));
+                // It is written on the line after the head's.
+                let head = self.text[row.start..].find('\n').map_or(0, |end| end + 1);
+                self.lead(row.start + head);
             }
         }
     }
 
     fn event(&mut self, event: Event<'_>, range: Range<usize>) {
+        if inline(&event) {
+            self.inline_source(&range);
+        }
+        let end = if matches!(event, Event::Start(_)) { self.read } else { range.end };
         match event {
             Event::Start(tag) => self.start(tag, range),
             Event::End(tag) => self.end(tag, &range),
             Event::Text(text) => self.text(&text, range),
-            Event::Code(code) => {
-                let style = self.style().patch(self.roles.of(Role::TextSoft));
-                self.inline.push(Span { text: code.to_string(), style, source: Some(range) });
-            }
-            Event::Html(html) => {
-                let block = self.block;
-                for line in html.lines() {
-                    let style = self.roles.of(Role::TextMuted);
-                    self.emit(vec![Span { text: line.to_string(), style, source: Some(range.clone()) }], block);
-                }
-            }
+            Event::Code(code) => match &mut self.image {
+                Some((_, alt, _)) => alt.push_str(&code),
+                None => self.inline_code(&code, &range),
+            },
+            Event::Html(html) => self.source_lines(&html, range, self.block),
             Event::InlineHtml(html) | Event::InlineMath(html) | Event::DisplayMath(html) => {
                 let style = self.roles.of(Role::TextMuted);
-                self.inline.push(Span { text: html.to_string(), style, source: Some(range) });
+                self.push(Span::shown(html.to_string(), style, range, self.text));
             }
-            Event::FootnoteReference(name) => {
-                self.inline.push(Span { text: format!("[^{name}]"), style: self.style(), source: Some(range) });
-            }
-            Event::SoftBreak => self.inline.push(Span { text: " ".into(), style: self.style(), source: Some(range) }),
-            Event::HardBreak => self.inline.push(Span::plain("\n", Style::new())),
+            Event::FootnoteReference(name) => self.text(&format!("[^{name}]"), range),
+            Event::SoftBreak => self.text(" ", range),
+            Event::HardBreak => self.push(Span::plain("\n", Style::new())),
             Event::Rule => {
                 self.flush();
-                let block = self.open(Kind::Rule, range);
+                let block = self.open(Kind::Rule, range.clone());
                 let rule = "─".repeat(self.width.min(60));
-                self.emit(vec![Span::plain(rule, self.roles.of(Role::TextMuted))], Some(block));
+                self.begin(Some(block), range.clone());
+                self.emit(vec![Span::shown(rule, self.roles.of(Role::TextMuted), range, self.text)], Some(block));
+                self.finish();
                 self.gap = true;
             }
             Event::TaskListMarker(checked) => {
@@ -688,38 +914,140 @@ impl<'a> Layout<'a> {
                 }
             }
         }
+        self.read = end;
     }
+}
+
+/// Whether an event is inline text, or starts some.
+fn inline(event: &Event<'_>) -> bool {
+    match event {
+        Event::Start(tag) => {
+            matches!(tag, Tag::Emphasis | Tag::Strong | Tag::Strikethrough | Tag::Link { .. } | Tag::Image { .. })
+        }
+        Event::End(_) | Event::Html(_) | Event::Rule => false,
+        _ => true,
+    }
+}
+
+/// Adds a range of a code block's text to a line, a span for each part
+/// of the document it is from. A blank line's one empty span has its
+/// place.
+fn code_spans(line: &mut Vec<Span>, code: &Code, range: Range<usize>, style: Style) {
+    let first = code.parts.partition_point(|(shown, ..)| shown.end <= range.start);
+    for (shown, source, exact) in &code.parts[first..] {
+        let (from, to) = (range.start.max(shown.start), range.end.min(shown.end));
+        if from > to || from == to && !range.is_empty() {
+            break;
+        }
+        let at = |byte: usize| source.start + byte - shown.start;
+        let source = if *exact { at(from)..at(to) } else { source.clone() };
+        line.push(Span { text: code.text[from..to].to_string(), style, source: Some(source), exact: *exact });
+        if to == range.end {
+            break;
+        }
+    }
+}
+
+/// A line without its line break.
+fn bare(line: &str) -> &str {
+    let line = line.strip_suffix('\n').unwrap_or(line);
+    line.strip_suffix('\r').unwrap_or(line)
+}
+
+/// The bytes of a line break `text` starts with, and of the indent and
+/// quote marks that start the next line.
+fn line_break(text: &str) -> Option<usize> {
+    let rest = text.strip_prefix("\r\n").or_else(|| text.strip_prefix(['\n', '\r']))?;
+    Some(text.len() - rest.trim_start_matches([' ', '\t', '>']).len())
+}
+
+/// The parts of inline code's text with the bytes of `written` each is
+/// from, `written` read from `from` on; none when it does not match.
+fn code_parts(code: &str, written: &str, from: usize) -> Option<Vec<(Range<usize>, Range<usize>)>> {
+    let mut parts: Vec<(Range<usize>, Range<usize>)> = Vec::new();
+    let mut at = from;
+    // The last part is not a line break, so text right after it joins it.
+    let mut exact = false;
+    for (index, c) in code.char_indices() {
+        let mut rest = written.get(at..)?;
+        // In a table a `|` is written `\|`.
+        if c == '|' && rest.starts_with("\\|") {
+            at += 1;
+            rest = &rest[1..];
+        }
+        let end = index + c.len_utf8();
+        if rest.starts_with(c) {
+            match parts.last_mut() {
+                Some((shown, source)) if exact && source.end == at => {
+                    shown.end = end;
+                    source.end = at + c.len_utf8();
+                }
+                _ => parts.push((index..end, at..at + c.len_utf8())),
+            }
+            at += c.len_utf8();
+            exact = true;
+        } else {
+            let size = line_break(rest).filter(|_| c == ' ')?;
+            // An indent past the list's or quote's own is part of the code.
+            let blanks = |text: &str, from: &str| text.len() - from.len();
+            let kept = blanks(&code[end..], code[end..].trim_start_matches(' '));
+            let indent = blanks(&rest[..size], rest[..size].trim_end_matches(' '));
+            let size = size - kept.min(indent);
+            parts.push((index..end, at..at + size));
+            at += size;
+            exact = false;
+        }
+    }
+    written.get(at..)?.trim().is_empty().then_some(parts)
+}
+
+/// The front matter a document starts with: from a first line `---` or
+/// `+++`, not before a blank line, to the line that closes it.
+fn front_matter(text: &str) -> Option<Range<usize>> {
+    let start = text.len() - text.trim_start_matches('\u{feff}').len();
+    let mut lines = text[start..].split_inclusive('\n');
+    let first = lines.next()?;
+    let closing: &[&str] = match first.trim_end() {
+        "---" => &["---", "..."],
+        "+++" => &["+++"],
+        _ => return None,
+    };
+    let mut end = start + first.len();
+    for (index, line) in lines.enumerate() {
+        end += line.len();
+        let closes = closing.contains(&line.trim_end());
+        if index == 0 && (closes || line.trim().is_empty()) {
+            return None;
+        }
+        if closes {
+            return Some(start..end);
+        }
+    }
+    None
 }
 
 /// One wrappable piece: a word or a run of spaces.
 struct Atom {
-    text: String,
-    style: Style,
-    source: Option<Range<usize>>,
+    span: Span,
     space: bool,
 }
 
-/// Splits spans into words and spaces; a span whose text is exactly its
-/// source bytes gives each atom its own sub-range.
+/// Splits spans into words and spaces, each with its own bytes where its
+/// span is exact. A run of spaces is drawn as one.
 fn atoms(spans: &[Span]) -> Vec<Atom> {
     let mut atoms = Vec::new();
     for span in spans {
-        let exact = span.source.as_ref().is_some_and(|range| range.len() == span.text.len());
         let mut start = 0;
-        let bytes: Vec<(usize, char)> = span.text.char_indices().collect();
         while start < span.text.len() {
-            let space = span.text[start..].starts_with(char::is_whitespace);
-            let end = bytes
-                .iter()
-                .map(|(at, c)| (*at, *c))
-                .find(|(at, c)| *at > start && c.is_whitespace() != space)
-                .map_or(span.text.len(), |(at, _)| at);
-            let source = match &span.source {
-                Some(range) if exact => Some(range.start + start..range.start + end),
-                other => other.clone(),
-            };
-            let text = if space { " ".to_string() } else { span.text[start..end].to_string() };
-            atoms.push(Atom { text, style: span.style, source, space });
+            let rest = &span.text[start..];
+            let space = rest.starts_with(char::is_whitespace);
+            let end = rest.find(|c: char| c.is_whitespace() != space).map_or(span.text.len(), |at| start + at);
+            let mut part = span.part(start..end);
+            if space && part.text != " " {
+                part.text = " ".to_string();
+                part.exact = false;
+            }
+            atoms.push(Atom { span: part, space });
             start = end;
         }
     }
@@ -740,16 +1068,16 @@ pub fn wrap(spans: &[Span], width: usize) -> Vec<Vec<Span>> {
             if atoms[at].space || glued {
                 return 0;
             }
-            atoms[at..].iter().take_while(|atom| !atom.space).map(|atom| cells(&atom.text)).sum()
+            atoms[at..].iter().take_while(|atom| !atom.space).map(|atom| cells(&atom.span.text)).sum()
         })
         .collect();
-    for (atom, word) in atoms.into_iter().zip(words) {
-        let size = cells(&atom.text);
-        if atom.space {
+    for (Atom { span, space }, word) in atoms.into_iter().zip(words) {
+        let size = cells(&span.text);
+        if space {
             if used == 0 || used + size > width {
                 continue;
             }
-            lines.last_mut().expect("a line").push(Span { text: atom.text, style: atom.style, source: atom.source });
+            lines.last_mut().expect("a line").push(span);
             used += size;
             continue;
         }
@@ -759,24 +1087,22 @@ pub fn wrap(spans: &[Span], width: usize) -> Vec<Vec<Span>> {
             used = 0;
         }
         if size <= width {
-            lines.last_mut().expect("a line").push(Span { text: atom.text, style: atom.style, source: atom.source });
+            lines.last_mut().expect("a line").push(span);
             used += size;
             continue;
         }
         // Too wide for any line: split it by characters.
-        let mut piece = String::new();
-        for c in atom.text.chars() {
-            let w = cells(&c.to_string());
+        let mut start = 0;
+        for (at, c) in span.text.char_indices() {
+            let w = cells(c.encode_utf8(&mut [0; 4]));
             if used + w > width && used > 0 {
-                let text = std::mem::take(&mut piece);
-                lines.last_mut().expect("a line").push(Span { text, style: atom.style, source: atom.source.clone() });
+                lines.last_mut().expect("a line").push(span.part(start..at));
                 lines.push(Vec::new());
-                used = 0;
+                (start, used) = (at, 0);
             }
-            piece.push(c);
             used += w;
         }
-        lines.last_mut().expect("a line").push(Span { text: piece, style: atom.style, source: atom.source });
+        lines.last_mut().expect("a line").push(span.part(start..span.text.len()));
     }
     for line in &mut lines {
         trim(line);
@@ -792,18 +1118,18 @@ fn trim(line: &mut Vec<Span>) {
     }
 }
 
-/// Joins neighbouring spans of one style whose sources are contiguous.
+/// Joins neighbouring spans of one style: exact ones whose bytes follow
+/// each other, and those that share a source or have none.
 fn merge(line: &mut Vec<Span>) {
     let mut merged: Vec<Span> = Vec::with_capacity(line.len());
     for span in line.drain(..) {
         if let Some(last) = merged.last_mut()
             && last.style == span.style
+            && last.exact == span.exact
         {
             let joined = match (&last.source, &span.source) {
-                (Some(a), Some(b)) if a.end == b.start => Some(Some(a.start..b.end)),
-                (Some(a), Some(b)) if a == b => Some(Some(a.clone())),
-                (None, None) => Some(None),
-                _ => None,
+                (Some(a), Some(b)) if span.exact => (a.end == b.start).then_some(Some(a.start..b.end)),
+                (a, b) => (a == b).then(|| a.clone()),
             };
             if let Some(source) = joined {
                 last.text.push_str(&span.text);
@@ -824,12 +1150,27 @@ pub fn render(text: &str, width: u16, styles: &Styles) -> Rendered {
         | Options::ENABLE_FOOTNOTES
         | Options::ENABLE_GFM;
     let mut layout = Layout::new(text, width, styles);
-    for (event, range) in Parser::new_ext(text, options).into_offset_iter() {
-        layout.event(event, range);
+    let front = front_matter(text);
+    let start = front.as_ref().map_or(0, |front| front.end);
+    if let Some(front) = front {
+        layout.front_matter(front);
+    }
+    let events = Parser::new_ext(&text[start..], options).into_offset_iter();
+    // Link definitions are not drawn, and may take several lines.
+    let mut leaves: Vec<Leaf> = events
+        .reference_definitions()
+        .iter()
+        .map(|(_, found)| Leaf { block: None, source: start + found.span.start..start + found.span.end, pieces: 0..0 })
+        .collect();
+    for (event, range) in events {
+        layout.event(event, start + range.start..start + range.end);
     }
     layout.flush();
+    layout.finish();
     let mut out = layout.out;
     out.width = width;
+    leaves.append(&mut layout.leaves);
+    places::find(text, leaves, &layout.leads, &mut out);
     out
 }
 
@@ -1004,5 +1345,145 @@ mod tests {
         // With colour, `text.soft`'s colour marks it and nothing is reversed.
         let color = Styles::terminal(true);
         assert!(!span(&color, "cargo test").add_modifier.contains(Modifier::REVERSED));
+    }
+
+    /// The lines' spans that show document bytes, with those bytes.
+    fn sourced<'a>(rendered: &'a Rendered, text: &'a str) -> Vec<(&'a str, &'a str)> {
+        rendered
+            .pieces
+            .iter()
+            .filter_map(|piece| match piece {
+                Piece::Line(line) => Some(&line.spans),
+                Piece::Visual(_) => None,
+            })
+            .flatten()
+            .filter_map(|span| Some((span.text.as_str(), &text[span.source.clone()?])))
+            .collect()
+    }
+
+    #[test]
+    fn a_table_cell_holds_its_code_html_footnote_marks_and_link_addresses() {
+        let text = "| a | b |\n| - | - |\n| `co\\|de` x | <b>hi</b> [^1] |\n| [docs](u.md) | [t](v.md \"T\") |\n\nafter\n\n[^1]: note\n";
+        let rendered = render(text, 80, &Styles::terminal(false));
+        assert_eq!(
+            lines(&rendered),
+            [
+                "a           │ b             ",
+                "────────────┼───────────────",
+                "co|de x     │ <b>hi</b> [^1]",
+                "docs (u.md) │ t (v.md)      ",
+                "",
+                "after",
+                "",
+                "note",
+            ]
+        );
+        let sourced = sourced(&rendered, text);
+        for exact in ["co", "|de", "<b>", "hi", " [^1]", "docs", "(u.md)", "v.md"] {
+            assert!(sourced.contains(&(exact, exact)), "{exact}: {sourced:#?}");
+        }
+    }
+
+    #[test]
+    fn front_matter_is_a_block_drawn_as_muted_source() {
+        for (text, last) in [
+            ("---\ntitle: A *b*\n\ntags:\n  - x\n---\n# Head\n", "---"),
+            ("---\r\ntitle: A *b*\r\n\r\ntags:\r\n  - x\r\n...\r\n# Head\r\n", "..."),
+            ("+++\ntitle: A *b*\n\ntags:\n  - x\n+++\n# Head\n", "+++"),
+        ] {
+            let styles = Styles::terminal(true);
+            let rendered = render(text, 40, &styles);
+            assert_eq!(
+                lines(&rendered),
+                [&text[..3], "title: A *b*", "", "tags:", "  - x", last, "", "Head"],
+                "{text:?}"
+            );
+            let Piece::Line(title) = &rendered.pieces[1] else { panic!("a line") };
+            assert_eq!(title.spans[0].style, styles.of(Role::TextMuted));
+            assert_eq!(rendered.blocks[title.block.unwrap()].kind, Kind::FrontMatter);
+            assert!(sourced(&rendered, text).iter().all(|(shown, source)| shown == source));
+        }
+        // A line wider than the view scrolls sideways, as code does.
+        let wide = render("---\ntitle: a title wider than the view\n---\n", 20, &Styles::terminal(false));
+        assert_eq!(wide.wide().len(), 1);
+        // Rules are still rules: not first, before a blank line, or not closed.
+        for text in ["a\n\n---\nb\n\n---\n", "---\n\nb\n\n---\n", "---\nb\n", "---\n---\n"] {
+            let rendered = render(text, 40, &Styles::terminal(false));
+            assert!(rendered.blocks.iter().all(|block| block.kind != Kind::FrontMatter), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn each_highlighted_span_of_a_code_line_shows_its_own_bytes() {
+        let texts = [
+            "```rust\nrust\n\nlet a = \"b\"; // c\n\nlet a = 1;\n```\n",
+            "```rust\r\nrust\r\n\r\nlet a = \"b\"; // c\r\n```\r\n",
+            "- item\n\n  ```rust\n  let a = 1;\n\n    let b = 2;\n  ```\n",
+            "> ```rust\n> let a = 1;\n>\n> let a = 1;\n> ```\n",
+            "\tlet a = 1;\n\n\tlet b = 2;\n",
+        ];
+        for text in texts {
+            let rendered = render(text, 40, &Styles::terminal(true));
+            let mut from = 0;
+            for piece in &rendered.pieces {
+                let Piece::Line(line) = piece else { continue };
+                if !line.block.is_some_and(|block| matches!(rendered.blocks[block].kind, Kind::Code(_))) {
+                    continue;
+                }
+                let mut shown = 0;
+                for span in line.spans.iter().filter(|span| !span.text.trim().is_empty() && !span.text.contains('│'))
+                {
+                    let source = span.source.clone().unwrap_or_else(|| panic!("{span:?} in {text:?}"));
+                    assert_eq!(&text[source.clone()], span.text, "{text:?}");
+                    assert!(source.start >= from, "in order: {span:?} in {text:?}");
+                    from = source.end;
+                    shown += 1;
+                }
+                // A blank line is where it is in the source.
+                if shown == 0 {
+                    let source = line.source().unwrap_or_else(|| panic!("a blank line's place in {text:?}"));
+                    assert!(source.start > from, "{source:?} is past {from} in {text:?}");
+                    from = source.start;
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn indented_code_whose_tab_is_cut_shows_the_bytes_it_has() {
+        // The list takes part of the second tab; the rest is drawn as spaces.
+        let text = "- a\n\n\t\tcode\n";
+        let rendered = render(text, 40, &Styles::terminal(false));
+        assert!(lines(&rendered).contains(&"      code".to_string()), "{:#?}", lines(&rendered));
+        assert!(sourced(&rendered, text).contains(&("code", "code")));
+    }
+
+    #[test]
+    fn inline_code_shows_its_bytes_without_its_backticks() {
+        for (text, shown) in [
+            ("a `code` b\n", vec!["code"]),
+            ("a `` co`de `` b\n", vec!["co`de"]),
+            ("a `two  words` b\n", vec!["words"]),
+            ("a `one\ntwo` b\n", vec!["one", "two"]),
+            ("> a `one\n> two` b\n", vec!["one", "two"]),
+            ("- a `one\n      two` b\n", vec!["one", "two"]),
+        ] {
+            let rendered = render(text, 40, &Styles::terminal(true));
+            let sourced = sourced(&rendered, text);
+            for code in shown {
+                assert!(sourced.contains(&(code, code)), "{code} in {text:?}: {sourced:#?}");
+            }
+            assert!(!sourced.iter().any(|(_, source)| source.contains('`') && !text.contains("``")), "{sourced:#?}");
+        }
+    }
+
+    #[test]
+    fn a_word_split_across_rows_shows_each_parts_bytes() {
+        let text = "abcdefghij語語語語語語\n";
+        let rendered = render(text, 8, &Styles::terminal(false));
+        assert_eq!(
+            sourced(&rendered, text),
+            [("abcdefgh", "abcdefgh"), ("ij語語語", "ij語語語"), ("語語語", "語語語")]
+        );
     }
 }

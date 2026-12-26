@@ -126,20 +126,27 @@ pub fn line_of(rows: &[Row], row: usize) -> usize {
 }
 
 /// Where a source byte shows in Preview's text: its line, and its column
-/// in cells when a span shows exactly that text, else the line's start.
+/// in cells when a span shows it, else the line's start.
 pub fn spot(rendered: &Rendered, offset: usize) -> (usize, usize) {
     let Some(piece) = rendered.piece_at(offset).or_else(|| rendered.pieces.len().checked_sub(1)) else {
         return (0, 0);
     };
     let Some(Piece::Line(line)) = rendered.pieces.get(piece) else { return (piece, 0) };
     let mut column = 0;
+    let mut before = false;
     for span in &line.spans {
-        if let Some(source) = span.source.as_ref().filter(|source| source.len() == span.text.len())
-            && source.contains(&offset)
-        {
-            let into = span.text.get(..offset - source.start).unwrap_or("");
-            return (piece, column + columns(into));
+        if let Some(source) = span.source.as_ref().filter(|source| source.contains(&offset)) {
+            if span.exact {
+                let into = span.text.get(..offset - source.start).unwrap_or("");
+                return (piece, column + columns(into));
+            }
+            // Drawn otherwise than written, such as a line break as a space.
+            // A line whose first span stands for all of it starts there.
+            if before {
+                return (piece, column);
+            }
         }
+        before |= span.source.is_some();
         column += columns(&span.text);
     }
     (piece, 0)
@@ -155,7 +162,7 @@ pub fn source_at(rendered: &Rendered, buffer: &Buffer, offset: usize) -> Option<
     for span in &line.spans {
         let width = columns(&span.text);
         if column < at + width || width == 0 && column == at {
-            if let Some(source) = span.source.as_ref().filter(|source| source.len() == span.text.len()) {
+            if let Some(source) = span.exact() {
                 let mut into = 0;
                 let mut used = 0;
                 for c in span.text.chars() {
@@ -445,5 +452,22 @@ mod tests {
         let at = buffer.offset_at(line, column);
         assert!(buffer.text()[at..].starts_with("word"), "{:?}", &buffer.text()[at..]);
         assert_eq!(source_at(&rendered, &buffer, at), Some(offset));
+    }
+
+    #[test]
+    fn code_a_link_address_and_a_line_break_map_to_the_character_drawn() {
+        let text = "Run `cargo test` at\n[docs](https://x.test/a) &amp; `it`.\n";
+        let rendered = markdown::render(text, 80, &Styles::terminal(false));
+        let buffer = Buffer::new(&preview_text(&rendered));
+        assert_eq!(buffer.line(0), "Run cargo test at docs (https://x.test/a) & it.");
+        for (source, shown) in
+            [("test`", "test at"), ("\n[", " docs"), ("x.test", "x.test"), ("&amp;", "& it"), ("it`", "it.")]
+        {
+            let offset = text.find(source).unwrap();
+            let (line, column) = spot(&rendered, offset);
+            let at = buffer.offset_at(line, column);
+            assert!(buffer.text()[at..].starts_with(shown), "{source:?}: {:?}", &buffer.text()[at..]);
+            assert_eq!(source_at(&rendered, &buffer, at), Some(offset), "{source:?}");
+        }
     }
 }

@@ -2161,6 +2161,23 @@ fn a_right_click_on_a_preview_task_focuses_documents_and_toggles_that_task() {
     assert!(saved.contains("- [ ] Open this file in Preview"), "only that task: {saved}");
 }
 
+/// Spec 024 Phase 01: a Markdown file's front matter is drawn as written,
+/// and code, HTML and link addresses in a table stay in their cells.
+#[test]
+fn front_matter_and_a_tables_code_and_links_are_drawn_where_they_are_written() {
+    let sandbox = Sandbox::new();
+    let text = "---\ntitle: *Plan*\n---\n\n| Run | See |\n| --- | --- |\n| `cargo test` now | [docs](u.md) <b> |\n\nLast words.\n";
+    std::fs::write(sandbox.alpha.work.join("atlas").join("README.md"), text).unwrap();
+    let tty = sandbox.started(120, 32);
+    atlas_files(&tty);
+    tty.click(tty.wait_for("· README.md").locate("README.md"));
+    tty.key(Key::Enter);
+    let shot = tty.wait_for("Last words.");
+    let (_, title) = shot.locate("title: *Plan*");
+    assert!(shot.line(title - 1).contains("---") && shot.line(title + 1).contains("---"), "{}", shot.text());
+    assert!(shot.contains("cargo test now │ docs (u.md) <b>"), "{}", shot.text());
+}
+
 /// 014 Phase 09, Scenarios 3.2 and 6.4: Backspace past the palette's `>`
 /// finds files by name; typing `>` again returns to commands.
 #[test]

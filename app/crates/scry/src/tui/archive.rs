@@ -138,8 +138,8 @@ impl Rows<'_> {
         }
         if !right.is_empty() {
             let pad = self.width.saturating_sub(MARGIN + used + right_width).max(1);
-            spans.push(Span { text: " ".repeat(pad), style: self.styles.of(Role::Text), source: None });
-            spans.push(Span { text: right, style: self.styles.of(Role::TextMuted), source: None });
+            spans.push(Span::plain(" ".repeat(pad), self.styles.of(Role::Text)));
+            spans.push(Span::plain(right, self.styles.of(Role::TextMuted)));
         }
         if let Some(path) = fold {
             self.out.folds.insert(self.out.pieces.len(), path);
@@ -154,12 +154,11 @@ impl Rows<'_> {
             let inner = format!("{path}/{name}");
             let open = !self.folded.contains(&inner);
             let left = vec![
-                Span {
-                    text: format!("{}{}", " ".repeat(lead), navigator::folder_mark(self.glyphs, open)),
-                    style: self.styles.of(Role::Text),
-                    source: None,
-                },
-                Span { text: name.clone(), style: self.styles.of(role(name)), source: None },
+                Span::plain(
+                    format!("{}{}", " ".repeat(lead), navigator::folder_mark(self.glyphs, open)),
+                    self.styles.of(Role::Text),
+                ),
+                Span::plain(name.clone(), self.styles.of(role(name))),
             ];
             let time = child.entry.and_then(|entry| entry.modified_at.as_ref());
             let right = columns(None, time, self.width);
@@ -172,12 +171,11 @@ impl Rows<'_> {
         files.sort_by_cached_key(|(name, _)| (name.to_lowercase(), name.clone()));
         for (name, entry) in files {
             let left = vec![
-                Span {
-                    text: format!("{}  {} ", " ".repeat(lead), icons::file(self.glyphs, name)),
-                    style: self.styles.of(Role::Text),
-                    source: None,
-                },
-                Span { text: name.clone(), style: self.styles.of(role(name)), source: None },
+                Span::plain(
+                    format!("{}  {} ", " ".repeat(lead), icons::file(self.glyphs, name)),
+                    self.styles.of(Role::Text),
+                ),
+                Span::plain(name.clone(), self.styles.of(role(name))),
             ];
             let right = columns(Some(entry.length.0), entry.modified_at.as_ref(), self.width);
             self.row(left, right, None);
@@ -203,7 +201,7 @@ pub fn render(listing: &Listing, folded: &BTreeSet<String>, glyphs: &Glyphs, wid
     rows.folder(&root, "", 0);
     let muted = styles.of(Role::TextMuted);
     let mut note = |text: String| {
-        let line = Line { spans: vec![Span { text, style: muted, source: None }], block: None };
+        let line = Line { spans: vec![Span::plain(text, muted)], block: None };
         out.pieces.push(Piece::Line(line));
     };
     if listing.entries.is_empty() {

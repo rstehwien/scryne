@@ -166,7 +166,7 @@ pub fn render(text: &str, delimiter: Delimiter, ascii: bool, width: u16, styles:
         ..Rendered::default()
     };
     match read(text, delimiter) {
-        Ok(table) => lay_out(&mut out, &table, text.len(), ascii, styles),
+        Ok(table) => lay_out(&mut out, &table, text, ascii, styles),
         Err(problem) => {
             out.pinned = None;
             data::invalid(&mut out, text, (hint, name), &problem, styles);
@@ -175,7 +175,7 @@ pub fn render(text: &str, delimiter: Delimiter, ascii: bool, width: u16, styles:
     out
 }
 
-fn lay_out(out: &mut Rendered, table: &Table, length: usize, ascii: bool, styles: &Styles) {
+fn lay_out(out: &mut Rendered, table: &Table, text: &str, ascii: bool, styles: &Styles) {
     let set = if ascii { GlyphSet::Ascii } else { GlyphSet::Unicode };
     let room = (usize::from(out.width) / 3).max(1);
     let records: Vec<&Record> = table.header.iter().chain(&table.rows).collect();
@@ -194,22 +194,22 @@ fn lay_out(out: &mut Rendered, table: &Table, length: usize, ascii: bool, styles
         let last = widths.len().saturating_sub(1);
         for (column, cell) in row.into_iter().enumerate() {
             if column > 0 {
-                spans.push(Span { text: gap.into(), style: divider, source: None });
+                spans.push(Span::plain(gap, divider));
             }
             let pad = widths[column].saturating_sub(cells(&cell));
-            spans.push(Span { text: cell, style, source: None });
+            spans.push(Span::plain(cell, style));
             if pad > 0 && (head || column < last) {
-                spans.push(Span { text: " ".repeat(pad), style, source: None });
+                spans.push(Span::plain(" ".repeat(pad), style));
             }
         }
         // The line shows its record's bytes: from its first span to its last.
         if let Some(first) = spans.first_mut() {
-            first.source = Some(record.source.clone());
+            first.stands_for(record.source.clone(), text);
         }
         if spans.len() > 1
             && let Some(end) = spans.last_mut()
         {
-            end.source = Some(record.source.end..record.source.end);
+            end.stands_for(record.source.end..record.source.end, text);
         }
         out.pieces.push(Piece::Line(Line { spans, block: Some(0) }));
     }
@@ -217,7 +217,7 @@ fn lay_out(out: &mut Rendered, table: &Table, length: usize, ascii: bool, styles
         // It stands for the records not shown, so Go to line past the
         // table lands on it.
         let from = table.rows.last().map_or(0, |record| record.source.end);
-        let span = Span { text: said, style: styles.of(Role::TextMuted), source: Some(from..length) };
+        let span = Span::shown(said, styles.of(Role::TextMuted), from..text.len(), text);
         out.pieces.push(Piece::Line(Line { spans: vec![span], block: Some(0) }));
     }
 }

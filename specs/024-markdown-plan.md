@@ -41,13 +41,13 @@ Status: approved; implementation in progress.
 Goal: the Markdown layout is correct and maps both ways, before anything is edited through it.
 
 ### Tasks
-- [ ] Inline code, HTML, footnote marks and link addresses in a table cell
+- [x] Inline code, HTML, footnote marks and link addresses in a table cell
       are drawn in that cell.
-- [ ] Front matter is a block of its own kind, drawn as muted source.
-- [ ] Each highlighted span of a code line, inline code without its
+- [x] Front matter is a block of its own kind, drawn as muted source.
+- [x] Each highlighted span of a code line, inline code without its
       backticks, and the parts of a word split across rows carry exact
       source ranges.
-- [ ] The layout lists, for every source line, the region it belongs to and
+- [x] The layout lists, for every source line, the region it belongs to and
       the piece it is drawn at, or between which pieces it falls when nothing
       is drawn for it.
 
@@ -63,6 +63,61 @@ Goal: the Markdown layout is correct and maps both ways, before anything is edit
 
 ### Risks / blockers
 - Code indented in a list or quote: its text is not one run of source bytes.
+
+### Evidence
+
+Modules changed:
+- `tui/markdown.rs`: `Span.exact`, true only when the text is its source
+  bytes (before, equal lengths were taken as that); cell text, code, HTML,
+  footnote marks and link addresses go to their cell; `Kind::FrontMatter`
+  (`---` or `+++` at the document's start only), scrolling sideways as code
+  does; exact ranges for highlighted spans, inline code, addresses, HTML
+  lines and split words.
+- New `tui/markdown/places.rs`: `Rendered.regions` (`Region`: block, source
+  lines, pieces) and `Rendered.lines` (`Place`: bytes, region, pieces;
+  `n..n` falls before piece `n`), with the lines of `Buffer`.
+- `tui/docview/text.rs`: `spot` and `source_at` use `exact`. `data.rs`,
+  `table.rs`, `archive.rs`: built through `Span`'s constructors, drawn as
+  before.
+
+Tests added; each failed first on the old code, or on an empty list for
+`places`:
+- `markdown::tests`: `a_table_cell_holds_its_code_html_footnote_marks_and_link_addresses`,
+  `front_matter_is_a_block_drawn_as_muted_source`,
+  `each_highlighted_span_of_a_code_line_shows_its_own_bytes`,
+  `indented_code_whose_tab_is_cut_shows_the_bytes_it_has`,
+  `inline_code_shows_its_bytes_without_its_backticks`,
+  `a_word_split_across_rows_shows_each_parts_bytes`.
+- `markdown::places::tests`:
+  `each_source_line_has_its_region_and_the_pieces_it_is_drawn_at`,
+  `a_region_is_a_paragraph_or_block_whole_and_else_one_line`,
+  `a_gap_and_a_tables_rule_lead_back_to_their_source_lines`,
+  `odd_documents_keep_every_line_however_they_end` (every prefix of ten
+  documents), and
+  `every_document_of_the_project_maps_line_by_line_and_byte_by_byte`
+  (`docs/` and `specs/`, at two widths).
+- `docview::text::tests::code_a_link_address_and_a_line_break_map_to_the_character_drawn`.
+- `tests/tui.rs`
+  `front_matter_and_a_tables_code_and_links_are_drawn_where_they_are_written`.
+- The last two were written after the code, then run against the old code
+  to see them fail.
+
+Existing tests changed: none.
+
+Checks: every check in `AGENTS.md` passes; `cargo test --workspace` 1456
+passed, 0 failed (Linux); `cargo audit` 8 allowed warnings. A first full
+run failed `a_file_opens_and_typed_and_pasted_edits_save_to_disk`: this
+phase had given gaps a source byte in `offset_of`, which moved Source's top
+line on a switch of views. That part was taken back.
+
+Deviations and limits:
+- `Rendered::offset_of` still gives none for a gap, so switching to Source
+  with a gap at Preview's top opens Source where it was. `lines` has the
+  gap's blank lines; Phase 03 needs them to keep the top line.
+- A picture in a table's cell is still drawn before the table: its piece is
+  in the table's region, but no line's `pieces`.
+- Not drawn, as before: the label of a `> [!NOTE]` quote and of a footnote
+  definition. Long HTML lines are still cut at the view's edge.
 
 ## Phase 02 - Open regions and the rows around them
 
