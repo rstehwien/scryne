@@ -1,0 +1,268 @@
+# Plan 024-markdown
+
+Spec: [024-markdown-spec.md](024-markdown-spec.md).
+Status: approved; implementation in progress.
+
+## Run rules
+
+- Phases 01–07 run in order, on one branch, with a commit at each phase's
+  end. Between Phases 03 and 06 the Edit view works but lacks what later
+  phases add, so the branch is merged after Phase 08. Phase 09 is the
+  developer's.
+- After Phase 07 a final review of the whole spec is written to
+  `024-markdown-final-review.md`. Phase 08 is one round of fixes for it.
+- Every check in `AGENTS.md` passes before a phase is marked complete. Tests
+  come first, and each phase changes the integration tests its behavior
+  touches.
+- No new crate and no protocol change. Stop and report if either seems needed.
+- Each phase ends with an Evidence block: modules changed, tests added or
+  changed and why, check results, deviations.
+
+## Design
+
+- The cursor, selection, undo and Find of Edit are those of the document's
+  own buffer, as Source's are. Preview's separate caret stays for data files,
+  tables and archives only.
+- What is drawn is the last finished layout with the open region's source laid
+  over it. Edits since that layout shift its byte ranges, so typing never
+  waits for a new layout.
+- `Presentation::Preview` keeps its name in code and in saved state; only its
+  label is Edit for a Markdown file. Saved layouts keep working.
+
+## Gaps
+
+- `app/crates/scry/src/tui/markdown.rs:650`: inline code in a table cell is lost from the cell and drawn after the table; `:532` does the same with a link's address.
+- `app/crates/scry/src/tui/markdown.rs:820`: front matter is not recognised; it is drawn as a rule and joined text.
+- `app/crates/scry/src/tui/markdown.rs:585`: a highlighted code line maps to its source only as a whole, and inline code's range includes its backticks, so a click cannot find the character.
+- `app/crates/scry/src/tui/markdown.rs:315`: blank lines, link definitions, code fences and a table's rule have no drawn row that leads back to their source line.
+
+## Phase 01 - Every drawn character knows its source
+
+Goal: the Markdown layout is correct and maps both ways, before anything is edited through it.
+
+### Tasks
+- [ ] Inline code, HTML, footnote marks and link addresses in a table cell
+      are drawn in that cell.
+- [ ] Front matter is a block of its own kind, drawn as muted source.
+- [ ] Each highlighted span of a code line, inline code without its
+      backticks, and the parts of a word split across rows carry exact
+      source ranges.
+- [ ] The layout lists, for every source line, the region it belongs to and
+      the piece it is drawn at, or between which pieces it falls when nothing
+      is drawn for it.
+
+### Acceptance criteria
+- Unit tests for each gap above, each failing first.
+- A test over every Markdown file in `docs/` and `specs/`: each source line
+  has exactly one region, and each exact span's text equals its source bytes.
+- Preview's existing tests pass, changed only where the table and front
+  matter output was wrong.
+
+### Out of scope
+- Anything the user can edit; this phase ships as fixes to Preview.
+
+### Risks / blockers
+- Code indented in a list or quote: its text is not one run of source bytes.
+
+## Phase 02 - Open regions and the rows around them
+
+Goal: a module with no screen or app state says what is drawn for a text, its layout and a cursor.
+
+### Tasks
+- [ ] New `docview/live.rs`: the region open for a cursor (line, whole
+      paragraph, whole block), from Phase 01's list. A table opens whole
+      until Phase 05.
+- [ ] Rows: the layout's rows outside the region, and inside it the source
+      wrapped by `wrap.rs` and highlighted as in Source; a blank line is an
+      empty row.
+- [ ] Both directions between a source byte and a row and column, for open
+      and formatted rows, with wide characters, tabs and links.
+- [ ] Motions by row that keep the column, over open and formatted rows.
+
+### Acceptance criteria
+- Model tests for each kind of block in What opens: cursor outside, on each
+  line, and after it leaves.
+- Acceptance 2: down and up through every file in `docs/` and `specs/`; each
+  source line opens once, and no row is lost.
+
+### Out of scope
+- Drawing, keys and the mouse.
+
+### Risks / blockers
+- Down must visit each of several blank lines that are drawn as one gap.
+  The test over real files finds the cases a list would miss.
+- That test is slow if each step lays out the document again; it reuses one
+  layout and runs files in parallel.
+
+## Phase 03 - The Edit view
+
+Goal: a Markdown file opens in Edit, which can be read, moved through, clicked, selected, searched and typed in.
+
+### Tasks
+- [ ] The switch shows `Edit │ Source │ Diff` for Markdown; the command, menu
+      and help names follow. Other files are unchanged.
+- [ ] Nothing is open until a click or key places the cursor.
+- [ ] Drawing with `line.current`, the selection and matches on open and
+      formatted rows.
+- [ ] Keys go to the buffer as in Source, with motions by the rows drawn;
+      click, double, triple and Shift click, and drag.
+- [ ] Opening and closing keep the cursor's row on screen where it was.
+- [ ] Copy takes source, Copy as text the text shown. Find and Replace work
+      on the source; a match in hidden source opens its line.
+- [ ] Switching views keeps the cursor's character and the top line.
+- [ ] Read-only and non-UTF-8 files open nothing, and a typed key says why.
+
+### Acceptance criteria
+- Acceptance 3, and model tests for The Edit view and Moving and scrolling.
+- `tests/tui.rs` and `tests/editing.rs` follow the new switch; one end-to-end
+  test types in a paragraph, saves, and compares bytes.
+- A saved layout from before this phase restores in Edit.
+
+### Out of scope
+- Speed while typing (Phase 04), table cells, list and comment keys.
+
+### Risks / blockers
+- The largest phase. If it outgrows one review, selection, copy and Find
+  become a phase of their own.
+
+### Notes
+- Find in Preview matches the rendered text today, so
+  `editing/tests.rs:1314` and `:1979` change by design.
+
+## Phase 04 - Typing at speed, and changes from outside
+
+Goal: a typed character is drawn at once however long the document is, and the file changing on disk never loses the user's place.
+
+### Tasks
+- [ ] Edits since the last layout shift its ranges, and the open region is
+      drawn from the buffer.
+- [ ] Leaving an edited region before its new layout is ready formats that
+      block alone.
+- [ ] Rows and widths are kept per layout instead of made again several times
+      for each draw.
+- [ ] Undo, redo and Replace all, which edit away from the cursor, use the
+      same path or wait for a new layout.
+- [ ] Following file: the cursor stays on its text where that still exists. A
+      draft with a changed file goes to Review.
+
+### Acceptance criteria
+- Acceptance 6: the median time from key to finished draw is within 30 ms on
+  a generated 5,000-line document.
+- A test that holds back the layout job: typing, Enter, Backspace over a line
+  break, and leaving the region draw the right text throughout.
+- Random edits: after each, the shifted view equals a fresh layout outside
+  the edited block and those its meaning reaches.
+
+### Out of scope
+- Laying out a document in parts in the background.
+
+### Risks / blockers
+- An opening code fence changes everything below it; that part follows with
+  the next full layout, as the spec allows.
+- CI tests are debug builds on shared machines. If the time limit is not
+  steady there, the test also counts the blocks laid out before the draw.
+
+### Notes
+- A full layout of 5,000 lines (348 KB) took 16 ms in a release build on the
+  developer's Linux machine.
+
+## Phase 05 - Table cells and pictures
+
+Goal: a table stays drawn while one of its cells is edited, and pictures stay in view while their source is.
+
+### Tasks
+- [ ] The layout keeps each cell's source range, empty cells included.
+- [ ] The cursor's cell shows its raw text in place; its column widens as it
+      grows, and a wide table scrolls to keep the cursor in view.
+- [ ] Tab, Shift+Tab and Enter move between cells; Left and Right cross into
+      the next cell; `|` types `\|`; Backspace and Delete stop at the cell's
+      edges.
+- [ ] Pasted line breaks in a cell become spaces.
+- [ ] An image's or diagram's source opens above its picture, which is drawn
+      again when the cursor leaves.
+
+### Acceptance criteria
+- Model tests for each key at the first and last cell, in an empty cell, and
+  in a row with fewer cells than the head; the pipes and spacing around the
+  edited cell are unchanged.
+- Phase 02's test over real files passes with cells as regions.
+
+### Out of scope
+- Adding, moving and removing rows and columns.
+
+### Risks / blockers
+- A selection from inside a cell to outside the table is a selection of
+  source, and deleting it can break the table. It is one undo step.
+
+## Phase 06 - Lists, checkboxes and comments
+
+Goal: the keys and commands that make answering questions quick.
+
+### Tasks
+- [ ] Enter continues a list item or quote, and ends the list on an empty
+      item; Tab and Shift+Tab indent and outdent an item.
+- [ ] A click on a checkbox toggles it without moving the cursor; Space
+      toggles it on the marker and types elsewhere.
+- [ ] Add comment here and Reply to comment insert the quote with its label
+      selected; Tab changes the label until text is typed. `Decision:` comes
+      first in a file whose name contains `questions`.
+- [ ] The comment panel, its keys and its drawing are removed.
+
+### Acceptance criteria
+- Acceptance 4: each item in Editing, and lines added and deleted in every
+  kind of block, each undone in one step.
+- Acceptance 5, end to end on a temporary daemon, with a CRLF file too.
+
+### Out of scope
+- Renumbering lists; commands for bold and italics.
+
+### Risks / blockers
+- Enter inside a code block in a list must not start a new item; the block
+  decides, not the line's first characters.
+
+### Notes
+- Tests and capture script 11 of the comment panel change with its removal.
+
+## Phase 07 - Captures, documentation and the whole spec
+
+Goal: the finished editor is documented, captured and checked against every acceptance item.
+
+### Tasks
+- [ ] A new capture script with a paragraph, list item, table cell and code
+      block open, in the three themes; scripts that show Preview of Markdown
+      follow the new switch.
+- [ ] `docs/tui-walkthrough.md`, `docs/tui-design.md`,
+      `docs/requirements.md`, the glossary, in-app help and `TODO.md`.
+- [ ] Every acceptance item is matched to the test that holds it, in Evidence.
+
+### Acceptance criteria
+- Acceptance 7, and `tests/captures.rs` lists the new states.
+- No document says a Markdown file is shown in Preview.
+
+### Out of scope
+- Mermaid drawn as text or in the theme's colours.
+
+## Phase 08 - Fixes from the final review
+
+Goal: every finding of the final review is fixed, or deferred or declined with its reason.
+
+### Tasks
+- [ ] One item for each finding taken on, added from the final review.
+
+### Acceptance criteria
+- Each fixed bug has a regression test that failed first.
+- The final review marks every finding and has a Resolution section.
+
+### Out of scope
+- A second review round; what this phase leaves open is listed for the
+  developer.
+
+### Risks / blockers
+- A finding that needs a change to the spec is deferred to the developer.
+
+## Phase 09 - Developer observations
+
+- [ ] Typing in a long document feels immediate on the slowest daily machine,
+      over a remote desktop if used. Why by hand: CI does not run there.
+- [ ] Moving through a real questions file is not distracting as lines open
+      and close. Why by hand: a visual judgment.
