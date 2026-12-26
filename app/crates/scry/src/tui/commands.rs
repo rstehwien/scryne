@@ -799,7 +799,7 @@ impl Cmd {
                     Search,
                     'f',
                     Needs::Document,
-                    "The find bar on the text shown, from the selection; Enter and Shift+Enter move between matches",
+                    "The find bar on the document, from the selection; Enter and Shift+Enter move between matches",
                 )
             },
             Self::ReplaceInDocument => Meta {
@@ -1347,7 +1347,7 @@ impl Cmd {
                     Views,
                     'i',
                     Needs::Nothing,
-                    "Images and diagrams in Preview, or their text",
+                    "Images and diagrams as pictures, or their text",
                 )
             },
             Self::ToggleWrap => Meta {
@@ -2054,6 +2054,8 @@ mod tests {
             labels(Kind::Edit, &file)[..2],
             [vec!["Cut", "Copy", "Copy as text", "Paste"], vec!["Toggle checkbox", "Add comment here"]]
         );
+        // Past the eight a menu holds, in its More….
+        assert!(context_more(Kind::Edit, &file).contains(&Cmd::Reply));
         let data = Item::File { workspace: "alpha".into(), path: "/s/data.json".into() };
         assert_eq!(labels(Kind::Preview, &data)[0], ["Copy"]);
         // A Markdown file has Edit, any other Preview.

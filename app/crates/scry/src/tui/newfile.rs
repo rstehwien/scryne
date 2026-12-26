@@ -1,5 +1,6 @@
 //! New file here: a name typed for a folder, checked, then an empty draft
-//! in a Kept Source tab. Nothing is written until Save, whose first save
+//! in a Kept tab, a Markdown file's in Edit and any other's in Source.
+//! Nothing is written until Save, whose first save
 //! creates the file only if nothing has its name ([`super::editing`]).
 //!
 //! A name may hold folders: the name is checked here (not empty, nothing
@@ -21,7 +22,7 @@ use scryne_protocol::types::{Id, Location, Name};
 use super::app::{App, Effect, Hit, Overlay};
 use super::buffer::Buffer as TextBuffer;
 use super::commands::Target;
-use super::document::{Document, Presentation, State};
+use super::document::{self, Document, Format, Presentation, State};
 use super::editing::choice_dialog;
 use super::fetch::{FileCommand, Probed};
 use super::layout::Role;
@@ -213,7 +214,8 @@ impl App {
         self.open_draft(draft, taken, missing);
     }
 
-    /// An empty draft of the new file, in a Kept Source tab, focused.
+    /// An empty draft of the new file, in a Kept tab, focused, with its
+    /// cursor placed.
     fn open_draft(&mut self, draft: Draft, taken: bool, missing: bool) {
         let Draft { prompt, parts, file, path, folder } = draft;
         let workspace = prompt.workspace.clone();
@@ -242,8 +244,14 @@ impl App {
         doc.recheck = false;
         doc.watched = watched;
         doc.buffer = Some(TextBuffer::new(""));
+        doc.placed = true;
+        // Not what a document that was at this path last showed.
+        let presentation = match document::format_of(&key.1) {
+            Format::Markdown => Presentation::Preview,
+            _ => Presentation::Source,
+        };
         self.documents_mut().insert(key, doc);
-        self.panels_mut().presentation.insert(resource.key(), Presentation::Source);
+        self.panels_mut().presentation.insert(resource.key(), presentation);
         let home = prompt.project.map(|project| ProjectRef { workspace, project: project.as_str().to_string() });
         self.open_resource(resource, Role::Document, home, None);
         self.notify(if taken {

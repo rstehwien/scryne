@@ -10,7 +10,7 @@ use scryne_protocol::types::{Id, Location, Name};
 use super::*;
 use crate::tui::app::plain;
 use crate::tui::commands::{Cmd, Target};
-use crate::tui::document::{Presentation, State};
+use crate::tui::document::{Presentation, Showing, State};
 use crate::tui::docview::tests::{app, bytes, draw, reads, rows, segments, settle, tab_of, temporary, version};
 use crate::tui::fetch::Probed;
 use crate::tui::model::fixtures::id;
@@ -364,6 +364,16 @@ fn files_tabs_and_find_file_carry_file_type_icons() {
     }
 }
 
+/// A new file that is not Markdown starts in Source.
+#[test]
+fn a_new_file_that_is_not_markdown_opens_in_source() {
+    let mut app = app();
+    let (request, ..) = new_file(&mut app, "main.rs");
+    update(&mut app, Update::Probed { request, outcome: Probed::Free });
+    let resource = Resource::File { workspace: "alpha".into(), path: "/s/atlas/main.rs".into() };
+    assert_eq!(app.presentation_of(&resource), Presentation::Source);
+}
+
 /// Opens New file here on atlas's root and enters `name`; returns the
 /// folder check asked for.
 fn new_file(app: &mut App, name: &str) -> (u64, Location, Location) {
@@ -403,7 +413,7 @@ fn spec() -> crate::tui::document::DocKey {
 }
 
 /// A new file's draft: refused names, a missing folder, then an empty
-/// draft in a Kept Source tab whose first save creates the file and whose
+/// draft in a Kept tab, a Markdown one in Edit, whose first save creates the file and whose
 /// later saves replace it.
 #[test]
 fn new_file_here_checks_the_name_and_folder_then_creates_on_the_first_save() {
@@ -464,13 +474,16 @@ fn new_file_here_checks_the_name_and_folder_then_creates_on_the_first_save() {
     let doc = &app.docs()[&spec()];
     assert!(doc.new_file && doc.state == State::Editing && doc.editable().is_ok());
     let resource = Resource::File { workspace: "alpha".into(), path: SPEC.into() };
-    assert_eq!(app.presentation_of(&resource), Presentation::Source);
+    // A Markdown file, so in Edit (spec 024), ready to type in.
+    assert_eq!(Showing::of(app.presentation_of(&resource), SPEC), Showing::Edit);
     assert!(!temporary(&app, SPEC), "a Kept tab");
     assert_eq!(app.focused_resource(), Some(&resource));
     let shown = draw(&mut app);
     assert!(shown.contains("Editing draft · new file"), "{shown}");
     let effects = settle(&mut app);
     assert!(reads(&effects).is_empty(), "nothing to read: {effects:?}");
+    draw(&mut app);
+    assert!(app.cursor().is_some(), "its cursor shows where to type");
     assert!(!effects.iter().any(|effect| matches!(effect, Effect::Link(_, Command::Files(FileCommand::Watch(_))))));
 
     // The first save creates it only if absent.

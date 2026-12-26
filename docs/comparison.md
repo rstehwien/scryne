@@ -65,7 +65,7 @@ adapted with its notice; micro is Go.
 | Remote work | SSH (needs Python 3 on the host), devcontainer and Kubernetes "authorities"; a workspace binds to one. Remote terminals are `ssh -t` from the daemon's machine, re-spawned after reconnect. The alternative is running `fresh -a` on the host, which leaves it out of the local dock | Different shape. Scry connects to a `scryned` on each machine over private WSS, so remote agents do not depend on the client machine staying awake. Fresh has devcontainer lifecycle commands Scryne does not |
 | Native platforms | Linux, macOS and Windows (winget, a Windows terminal crate, named pipes). Fresh Desktop is Electron showing `fresh --web`, one project per window | Similar reach. Its Electron path matches the one the owner is weighing for the desktop |
 | Editing | Hot exit keeps unsaved buffers across quit, crash and detach; a second Fresh opening the same file gets it read-only; Save All and auto-save skip a file changed on disk. Multi-cursor, LSP, vi and Emacs keymaps, multi-gigabyte files | Fresh is the stronger code editor. Scry's Editing draft, three-way Review and create-if-absent are more explicit about concurrent writers; Fresh's byte preservation was not checked |
-| Markdown | Compose and dual mode, editable; Enter continues lists; Mermaid and math drawn by external commands (`termaid`, `utftex`); images through `kitten icat`, off by default | Scry renders Mermaid and images in process and edits comments, replies and checkboxes from Preview |
+| Markdown | Compose and dual mode, editable; Enter continues lists; Mermaid and math drawn by external commands (`termaid`, `utftex`); images through `kitten icat`, off by default | Scry renders Mermaid and images in process and edits a Markdown file formatted, the cursor's line as source; Enter continues lists there |
 | Git review | Review Diff over the working tree, a range or a stash; stage, unstage and discard by hunk or line; log, blame; line comments kept per repository, exported to Markdown or JSON | Ahead of Scry, which shows Diff from Git reads with no staging |
 | Interaction | Command palette, menu bar, mouse, no modes; keybinding editor; vi and Emacs keymaps optional | Matches the owner's [interaction style](tui-design.md#interaction-principles) |
 | Agent choice | Claude Code, Codex, opencode, aider or any command. Imports Claude and Codex transcripts and tmux panes, and lists Claude cloud and Desktop sessions | Comparable; no required vendor |
@@ -125,6 +125,6 @@ plan.
 - **Session import** (Fresh): scan a machine for Claude and Codex transcripts
   and tmux panes and offer to resume one.
 - **Markdown list continuation** (Fresh): Enter continues bullets, numbers and
-  checkboxes in Source.
+  checkboxes. `scry tui` does this in Edit.
 - **Plain editing keys** (micro): Ctrl+S, Ctrl+Z, double-click a word,
   triple-click a line, as a baseline for Source editing.

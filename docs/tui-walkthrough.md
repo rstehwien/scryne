@@ -509,15 +509,15 @@ Spec area: Terminals and file actions 1–4.
 
 Spec area: Documents and visual rendering 1–4.
 
-### 5.1 Preview, Source and Diff
+### 5.1 Edit, Source and Diff
 
 1. `scripts/tui-sandbox.sh --reset`.
 2. Expand `atlas` and open `README.md` from its Files (select it and press
    Enter).
 3. Scroll down with PageDown or the wheel to the diagram, then back up.
-4. Switch with the presentation row's `Source │ Preview │ Diff` control (point
-   at a segment, then click), or Edit › Source (Ctrl+K e s), Edit › Preview
-   (e p) and Git › Diff (Ctrl+K g d).
+4. Switch with the presentation row's `Edit │ Source │ Diff` control (point
+   at a segment, then click), or Edit › Source (Ctrl+K e s), Edit › Edit
+   (e e) and Git › Diff (Ctrl+K g d).
 5. Git › Diff against… (Ctrl+K g t): choose Staged changes, then Unstaged.
    Repeat on `docs/design.md`.
 6. Views › Toggle inline graphics (Ctrl+K w i), twice.
@@ -525,18 +525,22 @@ Spec area: Documents and visual rendering 1–4.
 
 **Expected:**
 - The tab reads `README.md` in italic (Temporary). Under it, the presentation
-  row reads `Source │ Preview │ Diff   Following file`, with `Markdown` at its
+  row reads `Edit │ Source │ Diff   Following file`, with `Markdown` at its
   right when the group is wide enough. The control reads as a button group,
   not as tabs: the active segment is filled in the accent colour, the one
   under the pointer is lit and named in the status line (`Click: show Diff`),
   and an unavailable one is greyed and says why when pointed at or clicked.
-- Preview draws the checkerboard PNG, the SVG and the Mermaid flowchart as
+- Edit shows the file formatted, with nothing open until a click or a key
+  places the cursor. It draws the checkerboard PNG, the SVG and the Mermaid flowchart as
   pictures: Kitty or Sixel graphics where the terminal supports them, half
   blocks otherwise when `COLORTERM` reports truecolor. Without either, each
   shows its text and a reason (`the terminal has no graphics protocol and
   does not report truecolor`). The external image shows its alt text and a
   reason, and is never fetched. Code blocks are highlighted.
-- Source shows numbered lines. Switching views keeps your place.
+- Source shows numbered lines. Switching views keeps the cursor on its
+  character and the line at the top.
+- An image file or a data file has `Source │ Preview │ Diff` instead (5.4,
+  Scenario 18).
 - Diff reads `Diff · Saved working tree vs HEAD · read only`, with the patch
   from the daemon's Git. Staged and unstaged targets change it, and
   `docs/design.md` has a staged change.
@@ -597,49 +601,76 @@ letter: Files and Find file open any file.
 
 **Expected:** each opens in Source with numbered lines and Rust or Python
 syntax colours (keywords, strings, comments). Preview is dim: it renders
-Markdown, images and data files, and the status line says so. Diff is available, though
+images and data files, and the status line says so. Diff is available, though
 the files are unchanged. Typing edits them as in 6.1.
 
 ## 6. Editing and saving
 
 Spec area: Editing and saving 1–3.
 
-### 6.1 Preview edits, Source edits and shared undo
+### 6.1 Editing in Edit and in Source, and shared undo
 
 1. `scripts/tui-sandbox.sh --reset`. Expand `atlas` and open `README.md`
    from its Files.
-2. In Preview, put the cursor in the task `Open this file in Preview` (click
-   it, or move there with ↑↓) and press Space (or Edit › Toggle checkbox,
-   Ctrl+K e x). Then right-click the task `Toggle this checkbox from
-   Preview` › Toggle checkbox.
-3. Click in the paragraph under `# Atlas` and press Enter (or Edit › Add
-   comment here, Ctrl+K e c). Press Tab to cycle the label (Note, Question,
-   Decision, Reply), type a line, and press Esc.
-4. Click in the `Question` quote and press Enter (Edit › Reply to comment,
-   Ctrl+K e a). Type a reply.
-5. Switch to Source (Ctrl+K e s) and type a few characters. Undo (Ctrl+Z, or
-   Edit › Undo) back through every change, from Source and from Preview. Redo
+2. In Edit, click in the paragraph under `# Atlas`. Press ↓ until the cursor
+   is past it, then ↑ back. Type a few words.
+3. Scroll to Tasks. Click the box `[ ]` of `Open this file in Edit`. Click in
+   the text of `Toggle this checkbox from Edit`, press Home, then → twice, and
+   Space. Then right-click `Start two sandbox daemons` › Toggle checkbox
+   (Ctrl+K e x).
+4. Press End, then Enter, and type `One more`. Press Enter, Tab, Shift+Tab,
+   then Enter again.
+5. Click in the paragraph under `# Atlas` and choose Edit › Add comment here
+   (Ctrl+K e c). Press Tab to change the label (Note, Question, Decision,
+   Reply, none), then type a line.
+6. Click in the `Question` quote and choose Edit › Reply to comment
+   (Ctrl+K e a). Type a reply.
+7. Make a questions file with New file here, `docs/plan-questions.md`, type
+   `1. Which one?` and choose Add comment here.
+8. Open `docs/design.md`. In the Routes table click a cell, type, and press
+   Tab, Shift+Tab and Enter.
+9. Back in `README.md`, switch to Source (Ctrl+K e s) and type a few
+   characters. Undo (Ctrl+Z, or Edit › Undo) back through every change, from
+   Source and from Edit. Redo
    (Ctrl+Y or Ctrl+Shift+Z). Ctrl+Shift+Z redoes only where the terminal
    delivers it apart from Ctrl+Z. Scry asks for that through the kitty keyboard
    protocol (kitty, Ghostty, foot, WezTerm, recent Alacritty); `[keyboard]
    disambiguate = false` in `tui.toml` turns the request off.
-6. Save (Ctrl+S, or Files › Save).
+10. Save (Ctrl+S, or Files › Save).
 
 **Expected:**
-- Preview has a cursor, one cell on the `cursor` role, that ↑↓ and a click
-  move through the text shown; Space, Enter and their commands act on the
-  block it is in. Right-click moves the cursor to the block under the
-  pointer, so Toggle checkbox (and Add comment and Reply) act on it,
-  wherever the cursor was before.
-- Each change shows in both Source and Preview. The header changes to
+- Step 2: until the click, everything is formatted. The click opens the
+  paragraph: its source lines as written, the cursor's line on
+  `line.current`, the cursor on the character clicked. ↓ and ↑ move by the
+  rows drawn, keeping the column; what the cursor leaves is formatted again.
+  Typing goes into the source, and a heading, list item, quote or blank line
+  opens alone; a code block opens whole, with its fences.
+- Step 3: a click on a box toggles it and leaves the cursor where it was;
+  Space toggles it with the cursor on the box and types a space elsewhere.
+  Right-click moves the cursor to the block under the pointer, so the menu's
+  commands act on it.
+- Step 4: Enter starts the next item, unchecked; Tab puts an item under the
+  one above and Shift+Tab takes it out again; Enter on an empty item ends the
+  list. In a quote Enter goes on with its `>`.
+- Step 5: a quote with the cursor in it is added below the paragraph, with no
+  dialog, its label selected. The status line says `Tab changes the label`
+  until text is typed. The comment with its label is one undo step.
+- Step 6: the reply is a quote inside the comment's, starting `Reply: `.
+- Step 7: in a file whose name contains `questions` a comment starts with
+  `Decision: `; in any other it has no label.
+- Step 8: the cell shows its text as written, in place, and the rest of the
+  table stays drawn. Tab and Shift+Tab go to the next and previous cell, and
+  Enter to the row below. A typed `|` is written `\|`. Tab in the last cell
+  and Enter in the last row say that rows are added in Source.
+- Each change shows in both Source and Edit. The header changes to
   `Editing draft`, and a Temporary tab becomes Kept.
-- Comments and replies are typed straight into the text as quotes, from the
-  first character.
 - Undo and redo walk one shared history across both views.
 - After Save the header returns to `Following file`, the tab stays Kept, and
-  the file on disk has the edits (see Git › Diff).
+  the file on disk has the edits and no other change (see Git › Diff).
 - Right after the save, `Newer version available` may show briefly, until the
   hash-first read finds the same text.
+- Capture `46-edit` shows a paragraph, a list item, a table cell, a code
+  block, an image and a comment open.
 
 ### 6.2 A changed server file and Review
 
@@ -689,8 +720,8 @@ Spec area: Editing and saving 1–3.
   reconnecting. After the reconnect, the lookup settles it: either saved, or
   it never ran and Save works again. The draft is never lost, and typing goes
   on meanwhile.
-- Typing in `big.md` stays responsive while Preview lays it out again after
-  each edit.
+- Typing in `big.md` stays responsive in Edit too: only the blocks around
+  an edit are laid out before it is drawn.
 
 ### 6.4 Browse, find and create a file
 
@@ -729,7 +760,7 @@ draft-a-spec-then-hand-it-to-an-agent flow, with no outside editor.
   does not exist, so the draft opens saying Save makes `drafts` and creates
   the file; nothing is on disk until Save. `../x.md` and an empty name are
   refused with the reason before anything is sent.
-- Step 5: a Kept tab opens in Source with `Editing draft · new file` and an
+- Step 5: a Kept tab opens in Edit, as the file is Markdown, with `Editing draft · new file` and an
   empty text. Nothing is on disk until the first Save, which says `Created
   spec.md`. The header returns to `Following file`, and `spec.md` appears
   under `docs` in Files with `?`, untracked. The second Save replaces the
@@ -1351,7 +1382,7 @@ rows for 12.2 and 12.3; any size does elsewhere.
    Drag its thumb to the right, then use the horizontal wheel (or a sideways swipe on
    a trackpad) over the text.
 4. Click `Diff` in the presentation row and drag its bottom bar.
-5. Find file `design.md`, open it in Preview, and scroll down to `Routes`.
+5. Find file `design.md`, open it, and scroll down to `Routes`.
    Drag the bar right under the table.
 6. Start a shell in `atlas` (Ctrl+K a t), run `seq 1 2000`, and turn the
    wheel up over it. Then press Esc.
@@ -1817,11 +1848,12 @@ the status line, and right-click.
   More….
 - Step 5: the right-click focuses Documents first: its edges turn heavy and
   the menu acts on the README, its title naming the file under its project
-  (`alpha › atlas › README.md`), so the menu is as narrow as its rows. Preview text
-  offers Copy and Copy as Markdown, then Toggle checkbox and Add comment
-  here, then New file here, New agent here and New shell here. Source text
-  offers Cut, Copy and Paste, and Diff text Copy, each before the same last
-  three. With nothing selected, Copy, Cut and Copy as Markdown are greyed:
+  (`alpha › atlas › README.md`), so the menu is as narrow as its rows. Edit's text
+  offers Cut, Copy, Copy as text and Paste, then Toggle checkbox and Add
+  comment here, then New agent here and New shell here; Reply to comment and
+  New file here are under More…. Source text
+  offers Cut, Copy and Paste, and Diff text Copy, each before New file here,
+  New agent here and New shell here. With nothing selected, Copy, Cut and Copy as text are greyed:
   pointed at, they say `select text first` (Scenario 15.1 selects).
 - Step 6: titled `alpha › atlas › README.md`, as in step 5: Close, Close
   others and Keep open; Split right, Split down and
@@ -2098,51 +2130,47 @@ selection.
   their keys (`Ctrl+K e t · Ctrl+X`), then New file here, New agent here and
   New shell here, and More….
 
-### 15.2 Preview and Diff: a cursor through the text shown
+### 15.2 Edit and Diff: the source, and the text shown
 
 1. `scripts/tui-sandbox.sh --reset -- --glyphs unicode`.
 2. Expand `atlas` and open `README.md` from its Files (select it and press
    Enter).
-3. In Preview, drag from `fixture` to the end of `repository` in the first
-   paragraph. Copy (Ctrl+C). Then right-click the selection › Copy as
-   Markdown.
-4. Cut (Ctrl+X), then Paste (Ctrl+V).
-5. Press PageDown. Click `Toggle this checkbox from Preview` in the Tasks
-   list and press Space. Undo (Ctrl+Z). Press Shift+↓ twice, then Copy.
+3. In Edit, drag from `fixture` to the end of `repository` in the first
+   paragraph. Copy (Ctrl+C). Then right-click the selection › Copy as text.
+4. Cut (Ctrl+X), then Undo (Ctrl+Z).
+5. Press PageDown twice. Click `Toggle this checkbox from Edit` in the Tasks
+   list. Press Shift+↓ twice, then Copy.
 6. Find file (Ctrl+P, Backspace) `design.md`, and open it. Press PageDown
-   twice, to the Routes table. Drag from `local` in its first row to
-   `daemon` in its second, then Copy.
+   until the Routes table shows. Drag from `the daemon` in its first row to
+   `another` in its second, Copy, then right-click › Copy as text.
 7. Click the `README.md` tab. Git › Diff (Ctrl+K g d), then Ctrl+End.
-   Triple-click `+An unstaged line.`, Copy, and right-click it.
+   Triple-click `+An unstaged line.`, Copy, and right-click it. Cut (Ctrl+X).
 
 **Expected:**
 - Step 3: the drag selects `fixture repository` on the selection's
-  background, between the cells pressed and released; Preview's cursor, a
-  cell on the `cursor` role, ends there. Copy says `Copied the selection
-  through the terminal (OSC 52)` (or to the clipboard); the copy is the
-  rendered text, without Markdown markers. The menu, titled `alpha › atlas ›
-  README.md`, starts with Copy and Copy as Markdown, then Toggle checkbox and
-  Add comment here; Copy as Markdown says `Copied the selection as Markdown`
-  and copies the whole source line behind the selection. The status line's
-  keys read `↑↓ move the cursor · Space checkbox · Enter comment or reply ·
-  Ctrl+Z undoes`.
-- Step 4: neither changes the text: `Cut: Preview and Diff are not edited
-  as text; use Source`, and the same for Paste.
-- Step 5: the click puts the cursor in that task, and Space toggles the
-  checkbox at the cursor: it reads `[x]` and the header `Editing draft`.
-  Undo clears it again; the document stays in Editing draft. Shift+↓
-  twice selects from the cursor down into the Question quote below, as
-  Source does.
-- Step 6: in a table a selection runs cell by cell in reading order: the
-  whole of `local`'s row from it on, then `wss` and the whole `Reaches` cell
-  of its row. The copy holds the cells separated by tabs, a row on each
-  line.
+  background; the paragraph opens as source, the cursor at the selection's
+  end. Copy says `Copied the selection
+  through the terminal (OSC 52)` (or to the clipboard) and takes the
+  Markdown source. The menu, titled `alpha › atlas ›
+  README.md`, lists Cut, Copy, Copy as text and Paste, then Toggle checkbox
+  and Add comment here, then New agent here and New shell here; Copy as text
+  says `Copied the selection as text` and copies the text as shown, without
+  Markdown markers. The status line's
+  keys read `type to edit · Ctrl+S saves · Ctrl+Z undoes`.
+- Step 4: Cut takes the text out and the header reads `Editing draft`; Undo
+  puts it back, and the document stays in Editing draft.
+- Step 5: Shift+↓ twice selects from the cursor down into the Question quote
+  below, as Source does. Only the line the selection's moving end is on is
+  open.
+- Step 6: Copy takes the table's source, pipes included; Copy as text the
+  text of the cells, separated by tabs, a row on each line.
 - Step 7: Diff's cursor goes to the patch's last line, and the status
   line's keys read `↑↓ move the cursor · Shift selects · Ctrl+C copies`, as
   for a read-only document. The triple-click
   selects the line; Copy copies it as shown, `+` included. Diff's menu
   starts with Copy alone, then New file here, New agent here and New shell
-  here.
+  here. Cut changes nothing: `Cut: Preview and Diff are not edited as text;
+  use Source`.
 
 ### 15.3 A terminal view: select, copy, and the history view's cursor
 
@@ -2223,13 +2251,14 @@ selection.
   the current match, on line 16, and moves to the next: `2 of 6`. Replace
   all says `Replaced 6 matches`. One Undo puts all six back; line 16 keeps
   `items`.
-- Step 7: in Preview the bar finds the rendered text: `1 of 2`, and Enter
-  scrolls to the code block holding the second. `▸` is greyed; clicked, it
-  says `Replace: Preview and Diff are not edited as text; Replace works in
-  Source`.
-- Step 8: with graphics off the flowchart is drawn as its text, which the
-  bar finds: `1 of 1`, the diagram selected whole and scrolled to. Drawn as
-  a picture it has no text to find: `No results`.
+- Step 7: in Edit the bar finds in the source: `1 of 2`, and Enter
+  scrolls to the code block holding the second, which opens. `▸` opens the
+  Replace row, as in Source. In Diff, and in the Preview of a data file, it
+  is greyed; clicked, it says `Replace: Preview and Diff are not edited as
+  text; Replace works in Source`.
+- Step 8: the bar finds the flowchart's source whether it is drawn as text
+  or as a picture: `1 of 3`, and the diagram opens as its source, a picture
+  staying drawn below it.
 
 ### 15.5 Indentation, Go to line, Set language and line numbers
 
@@ -2318,8 +2347,8 @@ selection.
   atlas  2`, `apart.md  extra  1`), then each hit as `line: text`, the match
   on `search.match`, cut at the left when it is far along the line.
 - Step 4: Enter opens `design.md` at the hit, keeping the results tab: in
-  Preview, scrolled to the Routes table that holds line 31, the cursor at
-  the start of its `wss` row.
+  Edit, scrolled to the Routes table that holds line 31, the cursor on the
+  match in its `wss` row, whose cell is open.
 - Step 5: from its tab the dialog opens with the same query and toggles.
   Alt+W switches the scope to `[x] Workspace alpha`, and the tab's results
   are replaced: `4 results in 3 files for “stale” in every folder of alpha`,

@@ -709,7 +709,7 @@ impl App {
                 } else if super::document::Showing::of(presentation, path).typed()
                     && doc.is_some_and(|doc| doc.labelling().is_some())
                 {
-                    "Tab changes the label · type to write the comment · Ctrl+Z undoes"
+                    "Tab changes the label"
                 } else if super::document::Showing::of(presentation, path).typed() {
                     "type to edit · Ctrl+S saves · Ctrl+Z undoes"
                 } else {

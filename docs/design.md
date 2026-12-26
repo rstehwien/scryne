@@ -181,7 +181,8 @@ pauses hidden media. Broader browser tab/layout behavior is separate work.
 
 A file is identified by its workspace location, never its cache path or inode. One panel
 per file is reused by default; explicit extra views share buffers. Source,
-Preview and Diff are presentations of that document. Opening starts in Following file;
+Preview and Diff are presentations of that document; a Markdown file has Edit,
+formatted with the cursor's line as source, in place of Preview. Opening starts in Following file;
 local changes enter Editing draft and protect draft/base recovery. Undo to identical
 bytes does not leave Editing draft. An explicit confirmed Save returns the current
 generation to Following file; failed/unknown saves and newer edits stay protected.
@@ -204,13 +205,12 @@ newer edit or navigation. Deletion keeps available bytes open, protects restorat
 content and offers Close or Save and restore. Create-if-absent cannot overwrite a
 competing recreation. Missing complete bytes disables restore with an explanation.
 
-Markdown comments are ordinary blockquotes under configurable labels such as
-Decision, Question, TODO, Note or none. Comment/Reply in Preview inserts text at
-the source block span as one undoable range edit; multiline comments prefix every
-line with `> `. Checkboxes likewise edit source ranges. Untouched bytes, encoding
-and line endings are preserved. No separate annotation store or full rendered
-editor is required. Styled source and preview-to-source positioning remain
-optional backlog work.
+Markdown comments are ordinary blockquotes labelled Decision, Question, Note or
+Reply, or not at all. Comment/Reply in Edit inserts the quote below the cursor's
+block, or in the comment, as one undoable range edit and leaves the cursor in
+it; Enter goes on with the `> `. Checkboxes likewise edit source ranges. Untouched bytes, encoding
+and line endings are preserved. No separate annotation store is required. The
+[TUI design](tui-design.md#editing-markdown-in-edit) says how `scry tui` does this.
 
 Links and embedded assets resolve from the source's workspace location. Navigation
 keeps locations/fragments/scroll history independently of cached bytes. Last-view

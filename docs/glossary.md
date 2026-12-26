@@ -17,7 +17,9 @@ name does not define the product's workspace identity.
 | Kept tab | A tab retained until explicitly closed; saving never makes it Temporary again. |
 | Following file | Client document state that follows validated saved bytes and can refresh external changes automatically; independent of presentation and tab lifetime. |
 | Component | Implementation registered to render a panel or other UI control. |
-| View mode | Source, Preview or Diff presentation of a resource; switching presentation does not discard edits. |
+| View mode | Source, Preview or Diff presentation of a resource, with Edit in place of Preview for a Markdown file; switching presentation does not discard edits. |
+| Edit | The presentation a Markdown file opens in: formatted, with what the cursor is in open as source to type in. |
+| Open line | The source line, or the paragraph, block or table cell, that Edit shows as written because the cursor is in it. |
 | Editing draft | Client document state entered by local changes and retained through undo/equal content until confirmed explicit Save or explicit close/discard. |
 | Document | Client-owned shared buffer, base, undo and recovery state, independent of its views. Authoritative saved bytes live in the daemon environment. |
 | Terminal session | Daemon-owned process interaction, canonical screen and lifecycle, independent of client visibility. |

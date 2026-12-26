@@ -12,4 +12,4 @@ wait "≡ Source │ ± Diff    Following file"
 drag "README.md" to "Agents is empty." +4,6
 drop
 wait "↳ "
-capture narrow-preview
+capture narrow-edit

@@ -160,6 +160,21 @@ fn tab_changes_the_label_until_text_is_typed_as_one_step() {
     assert_eq!(shown(&app, PLAN), "One.\n\n> Note: \t^\n", "a comment brought back is text");
 }
 
+/// The keys for the label are said whole beside the status line's buttons
+/// at 120 columns, and in place of the keys for typing.
+#[test]
+fn the_status_line_says_whole_that_tab_changes_the_label_at_120_columns() {
+    const README: &str = "/s/atlas/README.md";
+    let mut app = at(README, "One.^\n");
+    run(&mut app, Cmd::AddComment, README);
+    let mut terminal = Terminal::new(TestBackend::new(120, 32)).unwrap();
+    terminal.draw(|frame| app.render(frame)).unwrap();
+    let rows = text(terminal.backend().buffer());
+    let status = rows.last().unwrap();
+    assert!(status.contains("Palette"), "with its buttons: {status}");
+    assert!(status.contains("README.md · atlas · alpha (Tab changes the label)"), "{status}");
+}
+
 #[test]
 fn a_label_stays_when_text_is_pasted_or_the_line_broken_and_goes_by_backspace() {
     let labelled = || {

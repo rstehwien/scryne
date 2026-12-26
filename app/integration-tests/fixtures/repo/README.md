@@ -9,7 +9,7 @@ diagrams, comments, checkboxes, highlighted Rust and Python source
 
 ![The routing diagram, as SVG](images/routes.svg)
 
-An external image, which Preview never fetches by itself:
+An external image, which is never fetched:
 
 ![Remote badge](https://example.com/badge.png)
 
@@ -25,8 +25,8 @@ flowchart LR
 ## Tasks
 
 - [x] Start two sandbox daemons
-- [ ] Open this file in Preview
-- [ ] Toggle this checkbox from Preview
+- [ ] Open this file in Edit
+- [ ] Toggle this checkbox from Edit
 
 > **Question:** Should Changes list files by folder?
 >

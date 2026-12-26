@@ -9,7 +9,7 @@ key Enter
 wait "≡ Source │ ± Diff    Following file"
 click "A fixture repository"
 key Ctrl+K e c
-wait "Tab changes the label"
+wait "(Tab changes the label)"
 key Tab
 wait "> Note:"
 capture comment

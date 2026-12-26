@@ -25,7 +25,7 @@ scripts! {
     ctrl_k_menu => "03-ctrl-k-menu",
     context_menu => "04-context-menu",
     about => "05-about",
-    document_in_source_preview_and_diff => "06-document",
+    document_in_edit_source_and_diff => "06-document",
     terminal_panel => "07-terminal-panel",
     hover_over_a_control => "08-hover",
     tab_drag_in_progress => "09-tab-drag",
@@ -65,6 +65,7 @@ scripts! {
     about_and_keyboard_shortcuts_without_the_keyboard_protocol => "43-help",
     detect_profiles_in_the_no_profile_dialog_and_its_status_line => "44-detect",
     data_table_archive_pdf_video_and_audio_previews_and_the_fallback => "45-previews",
+    edit_with_each_kind_of_block_open => "46-edit",
 }
 
 #[test]
@@ -298,6 +299,7 @@ const WIDGETS: &[(&str, &[Shown])] = &[
         "Selection",
         &[
             ("in Source", "31-selection", "source"),
+            ("in Edit", "31-selection", "edit"),
             ("in Preview", "31-selection", "preview"),
             ("in Diff", "31-selection", "diff"),
             ("on a terminal's screen", "31-selection", "terminal"),
@@ -311,6 +313,7 @@ const WIDGETS: &[(&str, &[Shown])] = &[
             ("query, toggles, count and arrows", "32-find", "find"),
             ("with Replace", "32-find", "replace"),
             ("an invalid expression", "32-find", "invalid"),
+            ("in Edit", "32-find", "edit"),
             ("in Preview, Replace unavailable", "32-find", "preview"),
         ],
     ),
@@ -402,7 +405,7 @@ const ARRANGEMENT: &[(&str, &[Shown])] = &[
             ("a project's", "19-overlays", "context-hover"),
             ("an agent or shell's", "26-session-dialogs", "session-menu"),
             ("a tab's", "28-context-menus", "tab"),
-            ("Preview text's", "28-context-menus", "text"),
+            ("a Markdown file's text's", "28-context-menus", "text"),
             ("an empty panel area's", "28-context-menus", "empty-area"),
             ("More…, the palette on the target's commands", "28-context-menus", "more"),
             ("a disabled entry hovered", "28-context-menus", "disabled-hover"),
@@ -439,6 +442,7 @@ const EDITING: &[(&str, &[Shown])] = &[
         "A selection in each view",
         &[
             ("Source", "31-selection", "source"),
+            ("Edit", "31-selection", "edit"),
             ("Preview", "31-selection", "preview"),
             ("Diff", "31-selection", "diff"),
             ("a terminal's screen", "31-selection", "terminal"),
@@ -446,7 +450,10 @@ const EDITING: &[(&str, &[Shown])] = &[
         ],
     ),
     ("The history view's cursor", &[("shown", "31-selection", "history")]),
-    ("The find bar", &[("with Replace", "32-find", "replace"), ("in Preview", "32-find", "preview")]),
+    (
+        "The find bar",
+        &[("with Replace", "32-find", "replace"), ("in Edit", "32-find", "edit"), ("in Preview", "32-find", "preview")],
+    ),
     ("Line numbers", &[("on", "32-find", "find"), ("off", "32-find", "numbers-off")]),
     ("Go to line and language", &[("Go to line…", "32-find", "go-to-line"), ("Set language…", "32-find", "languages")]),
     ("Find in files", &[("the dialog", "33-find-in-files", "dialog"), ("results", "33-find-in-files", "results")]),
@@ -570,6 +577,19 @@ const PREVIEWS: &[(&str, &[Shown])] = &[
     ("Fallback", &[("a binary of no known type", "45-previews", "fallback")]),
 ];
 
+/// Each row of spec 024's Values table, and the other states of Edit its
+/// phases add, with the script and capture that show it.
+const EDIT: &[(&str, &[Shown])] = &[
+    ("Presentation switch", &[("a Markdown file's", "46-edit", "formatted")]),
+    ("Open line", &[("a list item", "46-edit", "list-item")]),
+    ("Opened paragraph", &[("of several source lines", "46-edit", "paragraph")]),
+    ("Opened block", &[("a code block, fences included", "46-edit", "code-block")]),
+    ("Table cell", &[("in the drawn table", "46-edit", "table-cell")]),
+    ("Image", &[("its source over its picture", "46-edit", "image")]),
+    ("List", &[("the next item, started with Enter", "46-edit", "next-item")]),
+    ("Comment", &[("its label Decision in a questions file", "46-edit", "decision")]),
+];
+
 /// States no screen draws today, so no capture can show them, with why;
 /// unit tests cover each.
 const NOT_DRAWN: &[(&str, &str, &str)] = &[("Button", "disabled", "no dialog has a button that cannot be chosen")];
@@ -688,6 +708,20 @@ fn each_preview_a_cut_short_table_and_a_fallback_have_review_captures() {
         assert!(shown.contains(&row.as_str()), "{row} of 023's Values table is mapped to its captures");
     }
     let missing = uncovered(PREVIEWS);
+    assert!(missing.is_empty(), "{}", missing.join("\n"));
+}
+
+/// Spec 024 acceptance 7: review captures show a document with a paragraph,
+/// a list item, a table cell and a code block open, in three themes, and
+/// each row of its Values table; each script's runs check no RGB colour is
+/// drawn under 16 colours and `NO_COLOR`.
+#[test]
+fn edit_with_a_paragraph_list_item_table_cell_and_code_block_open_has_review_captures() {
+    let shown: Vec<&str> = EDIT.iter().map(|(what, _)| *what).collect();
+    for row in values_table("024-markdown-spec.md", "| Element") {
+        assert!(shown.contains(&row.as_str()), "{row} of 024's Values table is mapped to its captures");
+    }
+    let missing = uncovered(EDIT);
     assert!(missing.is_empty(), "{}", missing.join("\n"));
 }
 

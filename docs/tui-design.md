@@ -20,7 +20,7 @@ The central guarantees are predictable panel placement, visible keyboard focus a
 
 - Closing or hiding a session view does not end its process.
 
-- Files use Source, Preview, and Diff presentations in the same panel by default.
+- Files use Source, Preview, and Diff presentations in the same panel by default; a Markdown file has Edit, formatted and editable, in place of Preview.
 
 - A user can operate the entire application without a mouse, and can discover actions without memorizing shortcuts.
 
@@ -193,7 +193,7 @@ Scry draws status, kind and tree markers from one table of named glyphs. The gly
 - `unicode` uses standard symbols present in common monospace fonts.
 - `ascii` uses the text forms of the adaptive summaries.
 
-On first start, and from Help › Glyph check, Scry shows a sample row in each set and offers to switch. A terminal cannot report its font, so Scry never guesses. Where Preview draws pictures (a graphics protocol, or half blocks under truecolor), the same dialog draws a small picture with the protocol detected and asks whether it shows; Does not show sets `[documents] inline-graphics = false`, which About's Turn on images undoes (spec 022). Every glyph is one cell under the Unicode width tables Scry measures with; the table contains no character with default emoji presentation and never appends a variation selector. Terminals configured to draw East Asian ambiguous-width characters double-wide use `ascii`, in which the navigator's disclosure marks are `>` and `v` and its selection mark `>`, not `▸`, `▾` and `›`; breadcrumbs separate with `>` and the status line reads `Input ->`.
+On first start, and from Help › Glyph check, Scry shows a sample row in each set and offers to switch. A terminal cannot report its font, so Scry never guesses. Where Edit and Preview draw pictures (a graphics protocol, or half blocks under truecolor), the same dialog draws a small picture with the protocol detected and asks whether it shows; Does not show sets `[documents] inline-graphics = false`, which About's Turn on images undoes (spec 022). Every glyph is one cell under the Unicode width tables Scry measures with; the table contains no character with default emoji presentation and never appends a variation selector. Terminals configured to draw East Asian ambiguous-width characters double-wide use `ascii`, in which the navigator's disclosure marks are `>` and `v` and its selection mark `>`, not `▸`, `▾` and `›`; breadcrumbs separate with `>` and the status line reads `Input ->`.
 
 Glyph shape carries the meaning and color reinforces it, so monochrome terminals and `NO_COLOR` lose nothing. Hovering a glyph, or the Help legend, names it. Users can override individual entries in client configuration. Profile `icon` values are glyph names from this table; an unknown name uses the profile kind's glyph.
 
@@ -277,13 +277,14 @@ A right-click selects its target and focuses its panel, as a click does, then op
 | Tab | Close, Close others, Keep open · Split right, Split down, Move panel to group · Copy path, Reveal in Files (a file's tab) · Discard scratch… (a scratch's tab) |
 | Source text | Cut, Copy, Paste · New file here, New agent here, New shell here |
 | Diff text | Copy · New file here, New agent here, New shell here |
-| Preview text | Copy, Copy as Markdown · Toggle checkbox, Add comment here · New file here, New agent here, New shell here |
+| Edit text (a Markdown file) | Cut, Copy, Copy as text, Paste · Toggle checkbox, Add comment here · New agent here, New shell here |
+| Preview text (any other file) | Copy · New file here, New agent here, New shell here |
 | Scratch row | Open · Discard scratch… |
 | Find in files hit | Open, Open to the side · Copy path, Reveal in Files |
 | Empty panel area | New file here, New agent here, New shell here · Layout… |
 | Filter bar | Show all files, Show changes, Show hidden files · New file here, New folder |
 
-Each menu ends in More…. A tab's More… adds Switch layout…, Join, Maximize and Reset layout and its resource's commands, Rename among them; a file's adds Copy to…, Duplicate, Copy relative path, Open in default app and Show in file manager. Cut, Copy, Paste and Copy as Markdown head the text and session menus (spec 020); with nothing selected they are greyed with `select text first`. New file here, New agent here and New shell here from a document, agent, shell or text act in that item's project and folder, and from an empty area in the active project's first folder; with no launch profile of the kind, New agent here or New shell here opens a dialog naming the settings file `daemon.settingsFile` gives for the workspace's host, with an example entry, offering Edit workspace settings… (Enter), Copy example (Y) and Close. New agent here and New shell here list the settings file's profiles first, then the detected ones, each detected row with `detected · PATH`; a profile row's menu (right-click, or Shift+F10 in the picker) offers Copy settings entry, which copies its whole `[profiles.ID]` entry, and Edit workspace settings….
+Each menu ends in More…. A tab's More… adds Switch layout…, Join, Maximize and Reset layout and its resource's commands, Rename among them; a file's adds Copy to…, Duplicate, Copy relative path, Open in default app and Show in file manager. Edit text's adds Reply to comment and New file here. Cut, Copy, Copy as text and Paste head the text and session menus (spec 020); with nothing selected they are greyed with `select text first`. New file here, New agent here and New shell here from a document, agent, shell or text act in that item's project and folder, and from an empty area in the active project's first folder; with no launch profile of the kind, New agent here or New shell here opens a dialog naming the settings file `daemon.settingsFile` gives for the workspace's host, with an example entry, offering Edit workspace settings… (Enter), Copy example (Y) and Close. New agent here and New shell here list the settings file's profiles first, then the detected ones, each detected row with `detected · PATH`; a profile row's menu (right-click, or Shift+F10 in the picker) offers Copy settings entry, which copies its whole `[profiles.ID]` entry, and Edit workspace settings….
 
 Right-click and keyboard Context actions open the same menu. Right-click captures a target without destroying editor selection; the menu explicitly identifies it. Never use a generic Delete label where Remove membership, Delete file, Close, or End have different consequences. Decision: defer general multi-selection in the Projects navigator; initial context commands target one resource. Allow explicit aggregate commands such as Close others and repository-scoped Git actions, with their scope clearly stated. They retain normal draft protection, process-lifetime rules, and per-target failure reporting. Future general batch actions must name counts and targets, expose only applicable operations, avoid silently skipping incompatible resources, and report partial failures.
 
@@ -334,7 +335,9 @@ These are proposed defaults for Scryne-owned widgets, subject to terminal compat
 | Set language… | a click on the language chip | Prefix e l |
 | Reveal in Files | — | Prefix f g |
 | Copy/cut/paste | Ctrl+C / Ctrl+X / Ctrl+V; in a terminal view Ctrl+C copies only a selection, Ctrl+Shift+C where delivered | Prefix e y / e t / e v |
-| Copy as Markdown | — | Prefix e m |
+| Copy as text (the text as shown, from Edit) | — | Prefix e m |
+| Edit / Source / Preview / Diff | a click on the presentation switch | Prefix e e / e s / e p / g d |
+| Add comment here / Reply to comment / Toggle checkbox | a click on a checkbox, or Space on it, toggles it | Prefix e c / e a / e x |
 | Undo/redo | Ctrl+Z / Ctrl+Y; Ctrl+Shift+Z alias | Edit group |
 | Select all | Ctrl+A | Edit group |
 | Extend selection | Shift+movement and Ctrl+Shift+Left/Right, where delivered | Mouse drag, double and triple click, Shift+click |
@@ -346,7 +349,7 @@ These are proposed defaults for Scryne-owned widgets, subject to terminal compat
 | Toggle Focus mode | — | Prefix p f |
 | Next item needing input | — | Prefix i n |
 
-Ctrl+N creates a scratch, not an implicitly located disk file. Ctrl+W closes a view, not a running process. Tab indents in Source and navigates controls in forms. Escape dismisses the nearest transient UI; it does not end sessions or close documents.
+Ctrl+N creates a scratch, not an implicitly located disk file. Ctrl+W closes a view, not a running process. Tab indents in Source, and in Edit indents a list item or goes to a table's next cell, and navigates controls in forms. Escape dismisses the nearest transient UI; it does not end sessions or close documents.
 
 Cmd equivalents can be configured where a terminal delivers or maps them. They are not the only access path. Keyboard diagnostics shows received events and binding resolution. Ctrl+P opens the palette with `>` typed, and deleting `>` turns it into Find file; Ctrl+Shift+P is an alias, so a terminal that sends it as Ctrl+P still opens the palette. Prefix / is the palette key that works in every terminal; on macOS, F1 needs Fn. A Ctrl+Shift chord is only ever an alias, never the sole binding, and terminal history scroll has a prefix path as well as Shift+PageUp/PageDown and the wheel (see below).
 
@@ -458,7 +461,33 @@ Temporary tab lifetime is separate from document presentation and edit state. De
 
 Document state is Following file / Editing draft, independently of Temporary / Kept tab lifetime and Source / Preview / Diff presentation. Source accepts typing immediately, including after saving. First local change enters Editing draft and protects draft and recovery base. Confirmed explicit Save of the current generation returns to Following file without changing presentation or making a kept tab temporary; newer edits and failed or uncertain saves remain protected. Undo to identical bytes or an external write matching the draft does not end Editing draft. These states belong to the shared client core, not the daemon: the daemon supplies file bytes, revisions and change notifications, while the client owns tab lifetime, drafts, recovery and merge. Preserve the normative behavior in [client-editing.md](client-editing.md) under the new terminology. While Following file, external changes may conditionally refresh the content only if location, revision, local generation and state still match. While Editing draft, show that the file changed externally and offer a base/local/remote merge preview; fetching a remote candidate never overwrites the draft. Apply merge is explicit and undoable even for non-overlapping changes; overlaps require resolution. New typing or a changed remote revision invalidates the merge preview. Applying a merge adopts the remote revision as the new base; Save remains a separate explicit, revision-checked action. Exact TUI merge controls remain an implementation detail and do not require direct editing in Diff view.
 
-Decision: the initial Markdown Preview supports links, Add comment here, replies to existing comment blockquotes, and checkbox toggles. Use a focused multiline input anchored to the selected block for comments and replies, with optional labels such as Decision, Question, or Note. Source and Preview are editing interfaces over one document buffer and one editing state machine, not independent copies. Comments and replies are ordinary Markdown blockquotes. The first typed character edits the shared buffer, enters Editing draft, protects the base and draft through normal recovery, and makes a Temporary tab Kept. Subsequent typing edits that same text; there is no separate submission or Apply comment lifecycle. Closing the comment editing surface leaves its edits in the document; Undo reverses edits through the shared undo history. Checkbox toggles are undoable source edits. Preserve unrelated source bytes. Opening Preview or its comment editing surface alone does not enter Editing draft or freeze refresh. Before applying any rendered edit, validate the document generation and source mapping; if a stale target cannot be mapped unambiguously, refresh the view and allow retry without applying the edit to another block. Once editing begins, normal Editing draft rules prevent server refresh from replacing the document; external changes use the existing merge flow. Save remains explicit. Offer Open source here for arbitrary edits. Block-level in-place editing is deferred to a later version; full WYSIWYG is not required for the initial release.
+## Editing Markdown in Edit
+
+Decision (spec 024): a Markdown file opens in Edit, which draws it formatted and is where it is read and edited. Its switch reads `Edit │ Source │ Diff`. Edit, Source and Diff share one buffer, one undo history and one draft; switching keeps the cursor on its character and the line at the top. Only what the user edits changes in the file: nothing is reformatted or renumbered. A read-only file, or one that is not UTF-8, opens nothing and says why when a key is typed.
+
+What the cursor is in is open, shown as source; the rest is formatted. Nothing is open until a click or a key places the cursor.
+
+| The cursor is in | Open |
+| --- | --- |
+| A heading, list item or quote of one source line, or a blank line | That line, with its marker |
+| A paragraph of several source lines | All of them, as written |
+| A fenced code block, front matter or HTML | The block, fences included |
+| A table | The cell; the rest stays drawn |
+| An image or a Mermaid diagram | Its source, with the picture kept below and drawn again when the cursor leaves |
+
+Up and Down move by the rows drawn, keeping the column; Left and Right by source character. A click lands on the character clicked. Opening or closing a line keeps the cursor's row where it was on screen. A selection opens only the line its moving end is on. Copy takes the source, Copy as text the text shown, and Find and Replace work on the source.
+
+| Key or command | Does |
+| --- | --- |
+| Enter in a list item or quote | Starts the next item, with the same bullet, the next number or an unchecked box; ends the list on an empty item; goes on with the `>` of a quote |
+| Tab, Shift+Tab in a list item | Puts the item under the one above, or takes it out |
+| Tab, Shift+Tab, Enter in a table | The next cell, the previous one, the row below; a typed `\|` is escaped. Rows and columns are added, moved and removed in Source |
+| A click on a checkbox, Space on it | Toggles it; a click leaves the cursor where it was |
+| Add comment here, Reply to comment | Insert an ordinary blockquote below the cursor's block, or inside the comment, and leave the cursor in it with its label selected; Tab changes the label (Note, Question, Decision, Reply, none) until text is typed. A new comment starts with `Decision:` in a file whose name contains `questions`, and with no label elsewhere |
+
+Each is one undo step, and the first change enters Editing draft. A typed character lays out only the blocks around it before it is drawn; the whole follows in the background.
+
+## Diff, external changes and pictures
 
 Decision: initial Diff text is read-only, with a clearly labeled comparison target such as saved working tree, staged changes, HEAD, or a named range. Edit in Source here switches the same panel to the corresponding working-document location while preserving the comparison target, selected hunk, and scroll position for returning to Diff. Reuse the document buffer and undo history. Where historical or deleted content has no working-file location, explain that rather than implicitly creating or restoring a file. Initial Git support is read-only: status, diffs, history and worktree listing. Stage, unstage, commit and other Git mutations are deferred to a future coordinated client/server protocol revision. Do not substitute client-side Git commands or injected terminal input. Marking reviewed is separate review metadata, not a Git mutation. Future Git writes remain explicit actions separate from text editing. Distinguish a comparison against an unsaved draft from Git’s saved working-tree changes; staging must not silently save or operate on content different from the reviewed target. Direct editing of the working-document side is deferred; historical and index sides remain read-only.
 
@@ -501,9 +530,8 @@ Candidates and references, not selected dependencies:
 - [markdown-reader](https://github.com/leboiko/markdown-reader) and
   [md-tui](https://github.com/henriklovhaug/md-tui) as rendering/integration references.
 - [edamame](https://github.com/mijowi/edamame) as inspiration for hybrid editing:
-  render inactive content and reveal source on the active line. Evaluate this
-  approach for later block-level editing; initial comments/replies/checkbox scope
-  remains unchanged until evaluation establishes the cost and coverage.
+  render inactive content and reveal source on the active line, as
+  [Edit](#editing-markdown-in-edit) does with Scry's own renderer.
 
 Verify exact versions, dependency licenses, maintenance, embedding suitability,
 image protocols, source mapping and cancellation/resource limits during evaluation.
@@ -614,7 +642,7 @@ Every interactive or stateful element, the states it draws, and the reference to
 | --- | --- | --- | --- |
 | Panel title row | navigator and Attention; a tab group's tab strip is its title | normal, focused, stale | no box; the focused group's dividers are heavy and in the accent |
 | Tab strip | groups | tab normal, hover, active (focused / unfocused group), temporary (italic), modified, dragging; close button hover and pressed; overflow arrows; a maximized group's restore mark | Fresh `view/shell/tabs.rs`: active tab on its own background, `×` with a hover pill, `‹` `›` scroll caps, shortest unique names; a middle click closes a tab; a maximized group's strip ends in `⊟` in `text.accent` |
-| Presentation switch | documents: Source, Preview, Diff | normal, hover, active, unavailable | a one-row segmented control (button group) with icons: clearly a control, unlike text, and unlike a tab, which can close and drag. Its row also holds the document's state and, at the right, the language chip, the encoding and line ending when not UTF-8 and LF, and Source's `line:column`; a narrow group drops those (the position first), then the icons, before the state |
+| Presentation switch | documents: Source, Preview, Diff; Edit, Source, Diff for a Markdown file | normal, hover, active, unavailable | a one-row segmented control (button group) with icons: clearly a control, unlike text, and unlike a tab, which can close and drag. Its row also holds the document's state and, at the right, the language chip, the encoding and line ending when not UTF-8 and LF, and the cursor's `line:column` in Source and Edit; a narrow group drops those (the position first), then the icons, before the state |
 | Divider | between groups and composite views | normal, hover, dragging | Fresh: one cell, accent on hover, live resize |
 | Drop zone | tab drag | edge (split), centre (move), tab strip (insert) | Fresh `app/tab_drag.rs`: bordered box and background wash; edge bands 25%; 3-cell drag threshold |
 | Scrollbar | documents, tree, lists, terminal history, a live terminal screen larger than its view | track, thumb, thumb hover, dragging | Fresh: background colours only (glyphs leave gaps between rows), a horizontal one the lower half of its row (`▄`; the whole row in ASCII or without colours), click jumps, thumb drags; shown on overflow, vertical and horizontal; on a live terminal drawn over its last column or row, never changing the size Fit asks for. The tree, menus, palette and pickers never scroll sideways: a row that does not fit ends in `…`, a path keeps its end (`…/src/tui/view.rs`), as does a path within a row or a breadcrumb (`Target: …/view.rs`), and hover names the whole row in the status line |
@@ -622,7 +650,8 @@ Every interactive or stateful element, the states it draws, and the reference to
 | Filter bar | under `FILES` | All, Changed, name filter; Show hidden files in its menu | replaces the separate Changes section |
 | Text view | Source, Diff, terminal history | cursor, selection, search match, gutter, current line | selection by drag, double and triple click, Shift+click; Source wraps a Markdown file's long lines at words (`word-wrap` in `[documents]`), other files scroll sideways, and Toggle word wrap switches the document shown |
 | Diff view | Diff | added, removed, changed-word, hunk header | background tints, not only foreground colour |
-| Preview | Markdown, images, diagrams; data files, tables, archives, PDF and media ([Previews](#previews)) | loading, fallback reason | |
+| Edit | Markdown | open line, paragraph, block or table cell on `line.current`, or a block on its own background; loading, fallback reason | [Editing Markdown in Edit](#editing-markdown-in-edit) |
+| Preview | images; data files, tables, archives, PDF and media ([Previews](#previews)) | loading, fallback reason | |
 | Menu | Ctrl+K, context menus, the Layout menu | item normal, hover, selected, disabled (reason in the status line); separator; More… | label and key only, the key in `text.muted`; a visible "Command palette  /" row at the Ctrl+K root; a context menu holds at most eight entries in groups divided by `text.muted` lines, then More… |
 | Palette and pickers | palette, Find file, Go to tab, Theme | input, scope chips, results with match highlight | Fresh's one palette: `>` for commands, no prefix for files; command rows are label and key only |
 | Dialog and prompt | confirm, New file, Review | buttons normal, hover, default, focused | buttons drawn as buttons |
@@ -659,7 +688,7 @@ Syntax colours come from the highlighter's theme, paired with each Scry theme (V
 - **User themes** are TOML files in `themes/` in the client configuration directory, one per theme, named by the file: `syntax`, `[roles]` and `[terminal]` as the built-in files in `tui/style/themes/` give them, and optionally `extends = "NAME"` to start from another theme. Without `extends` a theme starts from no roles, with `terminal`'s syntax theme and session colours. A file that does not parse, or names an unknown role, colour, syntax theme or theme to extend, is not applied: the notice names the file, its line and the problem, and Theme… lists it greyed with the problem. A problem in `[theme.roles]` drops only the overrides.
 - **Switching:** Views › Theme… (Ctrl+K w t) lists every theme and previews each as the selection moves; Enter keeps it and writes `theme` to `tui.toml`, changing no other line, Escape restores the theme in use. A theme never changes layout or text, only drawing.
 - **Session colours:** in an RGB theme a session's 16 ANSI colours and its default foreground and background draw in the theme's `[terminal]` palette; colours 16–255 and RGB pass through. `terminal` passes every colour through. Under `NO_COLOR` every theme draws with `terminal`'s modifiers and no colour.
-- **Images:** without a graphics protocol, Preview draws pictures as half blocks only when `COLORTERM` reports truecolor; otherwise it shows each picture's text and the reason (017 questions 03, question 3).
+- **Images:** without a graphics protocol, Edit and Preview draw pictures as half blocks only when `COLORTERM` reports truecolor; otherwise they show each picture's text and the reason (017 questions 03, question 3).
 
 ## Icons
 
@@ -673,8 +702,9 @@ Git status stays as letters (A M D R ? !) coloured by role (V5).
 
 ## Previews
 
-Preview shows Markdown, images and Mermaid, and since spec 023 more, each on
-any workspace:
+Preview shows images and, since spec 023, the files below, each on any
+workspace. Markdown and its diagrams show in
+[Edit](#editing-markdown-in-edit).
 
 | File | Preview | Opens in |
 | --- | --- | --- |
@@ -880,6 +910,8 @@ Zed provides contextual bindings and progressive key discovery; VS Code provides
 **Tradeoffs:** This delivers the review-and-annotate workflow sooner and preserves source fidelity, but ordinary prose edits initially require Source. Block editing offers more convenience with moderate complexity; full WYSIWYG requires substantially broader selection, editing, and round-trip behavior.
 
 > Decision: Accepted. Start with comments, replies, and checkboxes directly in Preview. Source and Preview share one document and one editing state machine; Preview editing directly changes the source buffer, with no separate comment submission lifecycle. Add block-level editing later.
+>
+> Superseded by spec 024: a Markdown file is edited in [Edit](#editing-markdown-in-edit), the cursor's line as source.
 
 ## Q11 Editable Diff in the initial release
 
@@ -1005,8 +1037,8 @@ Exact minimum dimensions, sizing schema fields, renderer coverage, rendering dep
 
 The six pre-plan review findings are resolved:
 
-1. Preview comments and Source use one document and editing state machine;
-   rendered edits validate generation and source mappings before mutation.
+1. Edit and Source use one document and editing state machine;
+   what Edit changes is found in a layout of the text as it is.
 2. Scratch Save as preserves newer generations and uncertain outcomes; existing
    destinations need explicit replacement and open destinations must be resolved.
 3. Exact matching protocol versions replace application capability negotiation;
@@ -1047,7 +1079,7 @@ These are implementation and evaluation tasks, not promises of completed feature
 
 10. Create a terminal grid with distinct sessions; opening an existing session reveals its one client view. Close one leaf and then the tab: sessions remain discoverable and running. After five idle seconds, a deliberate resize acquires a free lease. A second client displays the resulting size without sending a competing resize; occupied control requires explicit takeover. Refused sizes are not automatically retried when control becomes free.
 
-11. Open Source and Preview together: typing a comment or toggling a checkbox edits the same buffer and enters Editing draft with normal recovery. Closing the comment surface keeps those edits; undo and save are shared. A stale rendered target must be validated or rejected before mutation; an agent change cannot overwrite the draft or redirect a comment to another block.
+11. In Edit, typing, adding a comment or toggling a checkbox changes the buffer Source shows and enters Editing draft with normal recovery; undo and save are shared. An agent's change to a file being followed keeps the cursor on its text; it cannot overwrite a draft.
 
 12. Create a scratch, close it, restart the client, and recover it; Save as to a remote workspace identifies the destination explicitly. New destinations require no replacement prompt. Typing during Save as preserves newer edits after confirmation; unknown outcomes retain scratch recovery and are reconciled before retry. Existing destinations require explicit replacement, already-open destinations must first be resolved, and concurrent creation or revision changes cannot be silently overwritten.
 

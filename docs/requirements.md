@@ -92,8 +92,9 @@ directly where they belong. For example:
 > Decision: ...
 
 That comment is an ordinary blockquote saved in the Markdown file, not a private
-application annotation. Adding a comment from the Preview must not require
-switching to Source. Source mode remains readily available. Mermaid diagrams
+application annotation. A Markdown file is read and edited in one view, Edit:
+formatted, with the line at the cursor as source. Adding a comment or answering a
+question must not require switching to Source. Source mode remains readily available. Mermaid diagrams
 should render; graphical editing of Mermaid is low priority. Editing their
 fenced source in place is sufficient initially.
 
@@ -108,7 +109,7 @@ Use one open panel per file by default. Editing and diffing
 are modes of that panel, not reasons to open duplicate tabs.
 
 - Code documents open in Following file state with Source and Diff presentations available; local editing enters Editing draft.
-- Markdown documents have Source, Preview, and Diff modes.
+- Markdown documents have Edit, Source, and Diff modes, and open in Edit.
 - Diff presentation can be inline or side by side, with an explicit comparison
   target such as unstaged, staged, or branch changes.
 - Opening from the tree, a Git change entry, search, a terminal link, or an agent
@@ -309,8 +310,8 @@ alignment, background padding and scrolling, and never resize in response.
 
 The TUI inherits shared client resource limits and content-isolation policy.
 Renderer coverage is selected after library evaluation, with explicit fallbacks
-for unsupported or oversized content. Markdown Preview should make images and
+for unsupported or oversized content. Edit should make images and
 Mermaid diagrams visually understandable; source-only fallback is not the visual
 goal. Broad Mermaid syntax coverage is a target rather than an MVP guarantee.
-Hybrid source-on-active-line editing is an evaluation direction, not an expansion
-of the initial comments, replies and checkbox editing commitment.
+In Edit the line at the cursor is source and the rest stays formatted; adding,
+moving and removing table rows and columns is done in Source.

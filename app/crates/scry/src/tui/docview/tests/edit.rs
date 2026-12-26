@@ -338,6 +338,29 @@ fn the_selection_and_the_matches_are_drawn_on_open_and_formatted_rows() {
     assert!(on(&mut app, "one", SearchMatch) && !on(&mut app, "ne ", SearchMatch));
 }
 
+/// Moving and scrolling 1: Right and Left move by source character through
+/// what is open, so each mark of it can be reached.
+#[test]
+fn right_and_left_stop_at_every_character_of_the_source() {
+    let mut app = edit(MIXED);
+    press_with(&mut app, KeyCode::Home, CTRL);
+    let stops: Vec<usize> = MIXED.char_indices().map(|(at, _)| at).chain([MIXED.len()]).collect();
+    for (code, stops) in [(KeyCode::Right, stops.clone()), (KeyCode::Left, stops.into_iter().rev().collect())] {
+        for (n, stop) in stops.iter().enumerate() {
+            if n > 0 {
+                press(&mut app, code);
+            }
+            assert_eq!(cursor(&app), *stop, "{code:?}");
+            draw(&mut app);
+            // On the character itself, a mark or not.
+            let (x, y) = app.cursor().expect("in view");
+            if let Some(c) = MIXED[*stop..].chars().next().filter(|c| *c != '\n') {
+                assert_eq!(buffer(&mut app)[(x, y)].symbol(), c.to_string(), "{code:?} at {stop}");
+            }
+        }
+    }
+}
+
 /// Moving and scrolling 1 to 4. Each paragraph is three source lines drawn
 /// as one row, so opening and closing one moves what is around it.
 #[test]

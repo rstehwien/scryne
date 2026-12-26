@@ -7,7 +7,7 @@ click "README.md"
 key Enter
 wait "≡ Source │ ± Diff    Following file"
 wait "A fixture repository for the Scry TUI"
-capture preview
+capture edit
 key Ctrl+K e s
 wait " 1 # Atlas"
 capture source

@@ -2,11 +2,13 @@
 # over README.md's Source, its query matched and counted, with line
 # numbers in the gutter; the bar with Replace's second row; an invalid
 # regular expression saying why; find in Edit, a match's line
-# open as source; Go to line… from the palette's `:`; Set language… from the
+# open as source; find in the formatted Preview of a YAML file, where
+# Replace is unavailable; Go to line… from the palette's `:`; Set language… from the
 # language chip; and, after a restart with `[documents] line-numbers =
 # false`, Source with no gutter.
 themes tokyo-night catppuccin-latte terminal
 size 172 40
+file "atlas/app.yaml" "settings: {name: sample, port: 8080, watch: true}"
 click "atlas"
 key Right
 # Its one folder's files are at the top of Files.
@@ -35,8 +37,22 @@ key Ctrl+K e e
 key Ctrl+F
 type "sample"
 wait " of 2"
+capture edit
+key Esc
+key Ctrl+P Backspace
+type "app.yaml"
+wait "› · app.yaml"
+key Enter
+wait "Following file"
+key Ctrl+K e p
+wait "formatted, read only"
+key Ctrl+F
+type "sample"
+wait "1 of 1"
 capture preview
 key Esc
+click "README.md ●"
+wait "Input → document README.md"
 key Ctrl+K e s
 key Ctrl+P :
 type "12"

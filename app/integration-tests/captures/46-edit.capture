@@ -1,0 +1,75 @@
+# Edit (spec 024): a Markdown file formatted, with what the cursor is in as
+# source. README.md with nothing open; its paragraph of several source
+# lines open; an image's source over its picture; a task open, and the next
+# item Enter starts from it; and its code block open, fences included. Then
+# a cell of the Routes table in docs/design.md; and a comment in a file
+# whose name contains `questions`, its label Decision selected. Pictures
+# are half blocks with truecolor; the 16-colour and terminal-theme checks
+# draw none and say why.
+themes tokyo-night catppuccin-latte terminal
+size 140 44
+env COLORTERM truecolor
+file "atlas/plan-questions.md" "1. Which *route* ships first?"
+click "atlas"
+key Right
+# Its one folder's files are at the top of Files.
+wait "· README.md"
+click "README.md"
+key Enter
+wait "◉ Edit │ ≡ Source │ ± Diff    Following file"
+click "⊞ Layout"
+click "Maximize"
+wait "Documents ⊟"
+wait "A fixture repository for the Scry TUI"
+gone "rendering…"
+capture formatted
+click "A fixture repository" +12,0
+wait "Every file here exists to exercise a part of the prototype"
+capture paragraph
+key Ctrl+P :
+type "8"
+key Enter
+wait "![A checkerboard](images/checker.png)"
+capture image
+key Ctrl+P :
+type "35"
+key Enter
+key Ctrl+P :
+type "29:7"
+key Enter
+wait "- [ ] Toggle this checkbox from Edit"
+capture list-item
+key End Enter
+wait "Editing draft"
+capture next-item
+key Ctrl+Z
+key Ctrl+P :
+type "43"
+key Enter
+key Ctrl+P :
+type "40"
+key Enter
+wait "```rust"
+capture code-block
+key Ctrl+P Backspace
+type "design.md"
+wait "› · docs/design.md"
+key Enter
+wait "Design notes"
+key Ctrl+P :
+type "35"
+key Enter
+key Ctrl+P :
+type "30:83"
+key Enter
+wait "Notes on reconnecting"
+capture table-cell
+key Ctrl+P Backspace
+type "plan-questions"
+wait "› · plan-questions.md"
+key Enter
+click "Which route"
+wait "1. Which *route* ships first?"
+key Ctrl+K e c
+wait "> Decision:"
+capture decision

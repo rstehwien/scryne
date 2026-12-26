@@ -34,15 +34,16 @@ See [configuration editing and defaults](tui-design.md#configuration-editing-and
 
 ## Document state machine
 
-Tab lifetime is **Temporary / Kept**; presentation is **Source / Preview / Diff**;
+Tab lifetime is **Temporary / Kept**; presentation is **Source / Preview / Diff**, with **Edit** in place of Preview for a
+Markdown file;
 document state is **Following file / Editing draft**. These are independent.
 Following file replaces the former document-state term “preview”; Editing draft
 replaces “edit mode.” Rendered Preview, merge previews and the protocol `preview`
 client profile retain their meanings. Saving does not make a Kept tab Temporary
 or switch its presentation. See the [TUI design](tui-design.md).
 
-Source and editable Preview use the same document buffer, editing state, undo
-and recovery. Preview comments, replies and checkbox changes are plain-text
+Source and Edit, the formatted view of a Markdown file, use the same document buffer, editing state, undo
+and recovery. What is typed in Edit, its comments, replies and checkbox changes are plain-text
 source edits, not a separate submission lifecycle. The first change from either
 interface protects the base and draft. Opening an editing surface alone does
 not change document state. Rendered edits must validate their document generation

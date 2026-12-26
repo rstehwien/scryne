@@ -23,6 +23,7 @@ history.
 | [021 protocol 0.3](specs/021-protocol-next-plan.md) | Phases 01–15 complete (2026-12-11); Phase 16 deferred by the developer until the daily driver is ready |
 | [022 getting started](specs/022-getting-started-plan.md) | Phases 01–13 complete (2026-12-11); Phase 14 deferred by the developer until the daily driver is ready |
 | [023 previews](specs/023-previews-plan.md) | Phases 01–08 complete (2026-12-19); Phase 09 deferred by the developer until the daily driver is ready |
+| [024 Markdown editing](specs/024-markdown-plan.md) | Phases 01–07 complete (2026-12-26); Phase 08, fixes from the final review, is next, and Phase 09 is the developer's |
 | GPUI desktop client | Not built since 013; protocol 0.1 and the client are in the commit tagged `gpui-protocol-0.1-final`. Its backlog is [frozen](#frozen-with-the-gpui-01-client) |
 
 ## Toward daily use of `scry`, in order
@@ -111,12 +112,13 @@ it), then `generate-plan` and `implement-spec`.
    [walkthrough](docs/tui-walkthrough.md), and its findings fixed); Phase
    14, developer testing, waits.
 10. [ ] Hand testing, then daily use: the [By hand](docs/platform-testing.md#by-hand)
-    rows, 016 Phase 07 and the By hand rows 017–023 add (022's are H21–H26:
+    rows, 016 Phase 07 and the By hand rows 017–024 add (022's are H21–H26:
     a real install and update, the login service after a reboot, the
     keyboard notice and keys in each terminal, the image check, the 022
     captures, and the getting-started guide on the owner's machines; 023's
     are H27 and H28: PDF pages and video frames in each terminal, and the
-    `45-previews` captures), each
+    `45-previews` captures; 024's is H29: lines opening and closing in a
+    real questions file), each
     naming the terminal or platform only a person can check, on Linux,
     macOS and Windows. Fixes found go to a short follow-up spec, not back into a
     closed one.
@@ -127,6 +129,13 @@ it), then `generate-plan` and `implement-spec`.
     Questions 01 are folded; nothing is open. Phases 01–08 are done
     (Scenario 18 of the [walkthrough](docs/tui-walkthrough.md)); Phase 09,
     developer testing, waits.
+12. [ ] [024 Markdown editing](specs/024-markdown-spec.md)
+    ([questions](specs/024-markdown-questions-01.md)): Edit in place of
+    Preview for a Markdown file, formatted with the cursor's line, paragraph,
+    block or table cell as source; lists, checkboxes and comments typed in
+    place. Phases 01–07 are done (Scenarios 6.1 and 15.2 of the
+    [walkthrough](docs/tui-walkthrough.md)); Phase 08, fixes from the final
+    review, and Phase 09, developer testing, wait.
 
 ## Findings from the 016–022 run, waiting for a spec
 
@@ -296,12 +305,12 @@ neither scheduled nor approved.
 - [ ] Terminal scrollback search.
 - [ ] Decide Clear Terminal in alternate-screen programs; clearing their screen
   cannot expose shell scrollback behind it.
-- [ ] Review marks, stage/unstage/revert, commit and Markdown Preview comments
-  as ordinary source text. Preserve developer delivery gates.
+- [ ] Review marks, stage/unstage/revert and commit. Preserve developer delivery
+  gates.
 - [ ] Decide a context rail for focused-session cwd, branch, worktree and changes.
 - [ ] Candidate: audit find/replace, go-to-line, undo/redo, save/reload and
   external changes on real files before expanding the editor. LSP, debugging,
-  authoritative autosave and a rendered editor need separate decisions.
+  and authoritative autosave need separate decisions.
 - [ ] Candidate: send file/line/selection or image context to a selected agent,
   respecting its CLI's quoting and attachment rules.
 - [ ] Candidate: collect batch diff notes for explicit delivery to an agent,
@@ -313,8 +322,9 @@ neither scheduled nor approved.
   --wait`. It shows and drives nothing.
 - [ ] Candidate: Save All skips files changed on disk and reports which were
   skipped and why (Fresh).
-- [ ] Candidate: Enter continues Markdown bullets, numbers and checkboxes in
-  Source (Fresh).
+- [ ] Candidate: add, move and remove a table's rows and columns in Edit,
+  which edits the text of cells only.
+- [ ] Candidate: Mermaid diagrams drawn as text, or in the theme's colours.
 - [ ] Define derived asset context (schema, extracted text, media metadata/time
   ranges) separately from rendering; label extraction and unavailable content.
 - [ ] Candidate previews: standalone Mermaid, fonts, notebooks, SQLite, 3D and

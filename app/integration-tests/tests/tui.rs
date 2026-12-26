@@ -2135,7 +2135,7 @@ fn a_right_click_on_a_task_in_edit_focuses_documents_and_toggles_that_task() {
     let sandbox = Sandbox::new();
     let tty = sandbox.started(120, 32);
     open_readme(&tty);
-    let task = "Toggle this checkbox from Preview";
+    let task = "Toggle this checkbox from Edit";
     // One notch at a time, each once Edit has drawn it and its pictures:
     // a picture that arrives late changes the rows below it.
     for _ in 0..40 {
@@ -2159,8 +2159,8 @@ fn a_right_click_on_a_task_in_edit_focuses_documents_and_toggles_that_task() {
     tty.key(Key::Ctrl('s'));
     tty.wait_for("Saved README.md");
     let saved = std::fs::read_to_string(sandbox.alpha.work.join("atlas").join("README.md")).unwrap();
-    assert!(saved.contains("- [x] Toggle this checkbox from Preview"), "{saved}");
-    assert!(saved.contains("- [ ] Open this file in Preview"), "only that task: {saved}");
+    assert!(saved.contains("- [x] Toggle this checkbox from Edit"), "{saved}");
+    assert!(saved.contains("- [ ] Open this file in Edit"), "only that task: {saved}");
 }
 
 /// Spec 024 Phase 01: a Markdown file's front matter is drawn as written,

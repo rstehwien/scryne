@@ -12,7 +12,7 @@ programs from a checkout, and `scryned service` starts the daemon at login;
 on their own projects. Build and run instructions are in
 [app/README](../app/README.md). [Spec 013](../specs/013-scryned-spec.md) and
 its [plan](../specs/013-scryned-plan.md) record the daemon's implementation,
-its evidence and the platform runs still awaited; specs 014–023 record
+its evidence and the platform runs still awaited; specs 014–024 record
 `scry tui`'s. No desktop client is built on 0.4 yet; the desktop application
 that used protocol 0.1 is in the commit tagged `gpui-protocol-0.1-final`.
 
@@ -52,7 +52,9 @@ runs the [TUI design](tui-design.md) against live daemons. Specs 016–021
 (file operations and draft recovery, visual design, navigator, arrangement,
 editing, protocol 0.3) are implemented, each with its scenarios in the
 [walkthrough](tui-walkthrough.md), and so are 022 (getting started), with
-Scenario 17, and 023 (previews, protocol 0.4), with Scenario 18. Next is
+Scenario 17, 023 (previews, protocol 0.4), with Scenario 18, and
+[024](../specs/024-markdown-spec.md) (Markdown edited while it stays formatted),
+with Scenarios 6.1 and 15.2. Next is
 the developer's hand testing on their own machines, then daily use, as listed in [TODO](../TODO.md). Editing and previews follow
 [client editing](client-editing.md).
 

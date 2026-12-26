@@ -1350,7 +1350,7 @@ mod tests {
         assert!(shown.iter().any(|line| line.contains("https://example.com/badge.png")), "{shown:#?}");
         assert!(shown.iter().any(|line| line.starts_with("<visual Mermaid")), "{shown:#?}");
         assert!(shown.contains(&"• [x] Start two sandbox daemons".to_string()), "{shown:#?}");
-        assert!(shown.contains(&"• [ ] Open this file in Preview".to_string()), "{shown:#?}");
+        assert!(shown.contains(&"• [ ] Open this file in Edit".to_string()), "{shown:#?}");
         assert!(shown.iter().any(|line| line.starts_with("│ │ Reply: Flat for now")), "{shown:#?}");
         assert!(shown.contains(&"  fn main() {".to_string()), "{shown:#?}");
         assert!(shown.iter().all(|line| cells(line) <= 60 || line.starts_with("<visual")), "{shown:#?}");

@@ -656,12 +656,12 @@ Choices the spec leaves open, and limits:
 Goal: the finished editor is documented, captured and checked against every acceptance item.
 
 ### Tasks
-- [ ] A new capture script with a paragraph, list item, table cell and code
+- [x] A new capture script with a paragraph, list item, table cell and code
       block open, in the three themes; scripts that show Preview of Markdown
       follow the new switch.
-- [ ] `docs/tui-walkthrough.md`, `docs/tui-design.md`,
+- [x] `docs/tui-walkthrough.md`, `docs/tui-design.md`,
       `docs/requirements.md`, the glossary, in-app help and `TODO.md`.
-- [ ] Every acceptance item is matched to the test that holds it, in Evidence.
+- [x] Every acceptance item is matched to the test that holds it, in Evidence.
 
 ### Acceptance criteria
 - Acceptance 7, and `tests/captures.rs` lists the new states.
@@ -669,6 +669,109 @@ Goal: the finished editor is documented, captured and checked against every acce
 
 ### Out of scope
 - Mermaid drawn as text or in the theme's colours.
+
+### Evidence
+
+Changed:
+- New capture script `46-edit`, in the three themes: README.md with nothing
+  open; a paragraph, an image, a task, the item Enter starts from it and a
+  code block open; a cell of a table; and a comment in a questions file with
+  `Decision:` selected. `tests/captures.rs` maps each row of this spec's
+  Values table to its capture.
+- Captures of Markdown in scripts 06, 13, 21, 31 and 32 are named and labeled
+  Edit. 31 and 32 also show the selection and the find bar in a real Preview,
+  of a YAML file, where Replace is unavailable.
+- Documents: the walkthrough (5.1, 6.1, 6.3, 6.4, 12.4, 14.1, 15.2, 15.4,
+  15.6), `tui-design.md` (a section on Edit in place of the decision on
+  Preview's comments), `requirements.md`, `glossary.md`, `design.md`,
+  `client-editing.md`, `platform-testing.md` (H10, H12, H17, new H29),
+  `comparison.md`, `handoff.md`, `TODO.md`. The steps and texts of 6.1, 15.2,
+  15.4 and 15.6 were run through a temporary capture script. Q10 of
+  `tui-design.md` stays as the record of its time, marked superseded.
+- In-app help: Find in document and Toggle inline graphics no longer speak of
+  Preview. The fixture README's tasks say Edit, and `tests/tui.rs` with them.
+
+Defects fixed, each with its test failing first:
+- The status line's keys for a comment's label were cut at 120 columns; it
+  says `Tab changes the label`.
+  `the_status_line_says_whole_that_tab_changes_the_label_at_120_columns`.
+- A new Markdown file from New file here opened in Source, against The Edit
+  view 1. It opens in Edit with its cursor placed; other files keep Source.
+  `new_file_here_checks_the_name_and_folder_then_creates_on_the_first_save`
+  (changed, as it expected Source) and
+  `a_new_file_that_is_not_markdown_opens_in_source`.
+
+Tests written because nothing held the statement; both passed as written:
+- `right_and_left_stop_at_every_character_of_the_source` (Moving 1).
+- Reply to comment in the menu's More…, in `commands.rs` (Editing 5).
+
+Acceptance, by the test that holds it (in `docview/` unless named):
+1. What opens, per kind of block: `live/tests.rs`
+   `a_heading_list_item_or_quote_opens_its_one_line`,
+   `a_paragraph_over_several_lines_opens_whole_wherever_it_is`,
+   `a_code_block_or_html_opens_whole` (front matter too),
+   `a_tables_cell_opens_in_its_row_and_the_rest_stays_drawn`,
+   `an_image_or_diagram_opens_with_its_picture_below`,
+   `a_blank_line_opens_as_an_empty_row_and_each_of_several_has_one`. Bytes
+   unchanged: the test of 2, and `only_what_is_typed_changes_the_text`.
+2. `down_and_up_through_every_document_opens_each_line_once_and_loses_no_row`.
+3. `a_click_puts_the_cursor_on_the_character_clicked`; tabs, links and wide
+   characters also `a_character_drawn_is_the_one_written_and_the_other_way`.
+4. `tests/lists.rs` whole, `tests/comments.rs` whole, `cell.rs` and
+   `tests/cells.rs`; adding and deleting lines
+   `lines_are_added_and_deleted_in_every_kind_of_block`.
+5. `integration-tests/tests/editing.rs`
+   `a_question_answered_with_add_comment_here_changes_the_file_only_there`.
+6. `a_typed_character_in_a_document_of_5000_lines_is_drawn_within_30_ms`.
+7. `tests/captures.rs`
+   `edit_with_a_paragraph_list_item_table_cell_and_code_block_open_has_review_captures`
+   and `edit_with_each_kind_of_block_open`.
+
+Statements, by the test that holds them:
+
+| Statement | Test |
+| --- | --- |
+| Values: switch | `a_markdown_file_opens_in_edit_and_other_files_keep_source_preview_and_diff` |
+| Values: open line, paragraph, block | `the_cursors_line_is_on_line_current_and_a_block_on_its_own_background`, `an_open_line_wraps_and_is_highlighted_as_in_source` |
+| Values: table cell | `a_cell_opens_where_it_is_drawn_on_line_current_and_the_table_stays` |
+| Edit view 1 | the switch's test, `clicks_and_drags_select_the_source_and_open_the_moving_ends_line`, `copy_takes_the_source_and_copy_as_text_the_text_shown`, `find_and_replace_work_on_the_source_and_a_match_not_drawn_opens_its_line` |
+| Edit view 2 | `switching_views_keeps_the_cursor_and_the_line_at_the_top`, `only_what_is_typed_changes_the_text` (undone from Source) |
+| Edit view 3 | `only_what_is_typed_changes_the_text`; on disk `typing_in_a_formatted_paragraph_saves_only_what_was_typed` |
+| Edit view 4 | `a_file_that_cannot_be_edited_opens_nothing_and_a_key_says_why` |
+| What opens 1 to 5 | Acceptance 1; keys and pipes `keys_go_from_cell_to_cell_and_write_nothing`, `what_is_typed_stays_in_the_cell_and_the_pipes_and_blanks_as_they_were`; pictures `a_diagram_typed_in_keeps_its_picture_and_is_drawn_again_when_the_cursor_leaves`, `an_images_path_is_read_when_the_cursor_leaves_its_line_or_its_cell` |
+| What opens 6 | the tests of dragging and of Copy above |
+| What opens 7 | `nothing_is_open_until_a_key_or_a_click_places_the_cursor` |
+| Moving 1 | `up_and_down_keep_the_column_over_open_and_formatted_rows`, `right_and_left_stop_at_every_character_of_the_source` |
+| Moving 2 | Acceptance 3 |
+| Moving 3, 4 | `opening_and_closing_keep_the_cursors_row_and_the_text_above_it` |
+| Editing 1 | `lines_are_added_and_deleted_in_every_kind_of_block`; formatted once left `what_is_drawn_is_right_while_the_layout_of_the_whole_is_held_back` |
+| Editing 2 | `enter_in_a_list_item_starts_the_next_with_its_bullet_number_or_an_unchecked_box`, `enter_on_an_empty_item_ends_the_list`, `enter_in_a_quote_continues_its_marks` |
+| Editing 3 | `tab_and_shift_tab_indent_and_outdent_an_item_with_what_is_in_it` |
+| Editing 4 | `a_click_on_a_checkbox_toggles_it_and_moves_nothing`, `space_on_a_checkbox_toggles_it_and_types_elsewhere` |
+| Editing 5 | `a_comment_goes_below_the_cursors_block_and_the_cursor_into_it`, `a_reply_goes_into_the_quote_one_level_deeper`, `tab_changes_the_label_until_text_is_typed_as_one_step` |
+| Editing 6 | `a_comments_label_is_decision_in_a_questions_file` |
+| Editing 7 | the undo in each test of Editing 1 to 6 |
+| Changes 1 | `a_file_changed_on_disk_keeps_the_cursor_on_its_text_and_its_row`; end to end `a_file_changed_on_its_host_keeps_the_cursor_on_its_text_in_edit` |
+| Changes 2 | `a_draft_in_edit_whose_file_changed_goes_to_review` |
+| Speed 1 | Acceptance 6; that only the blocks around an edit are laid out, the test that holds the whole layout back |
+
+Held by no test: that Speed 1 is met on the slowest daily machine (Phase 09).
+
+The captures, looked at in the three themes with the paragraph, list item,
+table cell and code block open: right in each. For the final review:
+- Reply to comment is in the context menu only under More…, as the menu holds
+  eight entries; Editing 5 names the context menu.
+- An open code block has no background of its own in any theme, as a drawn one
+  has none, so only its fences and lost indent show that it is open.
+- In the `terminal` theme `line.current` has no background, as in Source, so
+  an open line or cell shows only by its marks and the cursor.
+- In `catppuccin-latte` the selected `Decision:` is pale pink on grey.
+- Below a diagram drawn as half blocks there is a dark row, and pale marks
+  above it. `render.rs`, which makes the picture, is as it was before this spec.
+
+Checks: every command in AGENTS.md "Verification" passes; `cargo test
+--workspace` has 1543 passed, none failed or ignored; `cargo audit` 8 allowed
+warnings.
 
 ## Phase 08 - Fixes from the final review
 
