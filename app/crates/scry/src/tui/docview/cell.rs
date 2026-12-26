@@ -12,8 +12,9 @@ use std::ops::Range;
 use super::super::buffer::Buffer;
 use super::live::cells::{OpenCell, in_pipe};
 
-/// The selection, when the change to make is one of source.
-fn beyond(cell: &OpenCell, buffer: &Buffer) -> bool {
+/// Whether the selection reaches out of the cell, so that the change to make
+/// is one of source.
+pub fn beyond(cell: &OpenCell, buffer: &Buffer) -> bool {
     let within = &cell.written.within;
     buffer.selection().is_some_and(|range| range.start < within.start || range.end > within.end)
 }
@@ -67,12 +68,11 @@ fn escaped(text: &str, before: &str) -> String {
     out
 }
 
-/// Types or pastes text, its lines ending in LF, at the cursor; false when
-/// nothing changes. A blank typed before the cell's text is none of it, and
-/// is left out.
+/// Types or pastes text at the cursor; false when nothing changes. A blank
+/// typed before the cell's text is none of it, and is left out.
 pub fn insert(cell: &OpenCell, buffer: &mut Buffer, text: &str) -> bool {
     if beyond(cell, buffer) {
-        buffer.insert(&text.replace('\n', buffer.newline()));
+        buffer.insert(text);
         return true;
     }
     let selected = buffer.selection();

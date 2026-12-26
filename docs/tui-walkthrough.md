@@ -623,10 +623,11 @@ Spec area: Editing and saving 1–3.
 5. Click in the paragraph under `# Atlas` and choose Edit › Add comment here
    (Ctrl+K e c). Press Tab to change the label (Note, Question, Decision,
    Reply, none), then type a line.
-6. Click in the `Question` quote and choose Edit › Reply to comment
-   (Ctrl+K e a). Type a reply.
+6. Right-click in the `Question` quote and choose Reply to comment
+   (Ctrl+K e a, or the Edit menu). Type a reply.
 7. Make a questions file with New file here, `docs/plan-questions.md`, type
-   `1. Which one?` and choose Add comment here.
+   `1. Which one?` and choose Add comment here. Paste several lines, a blank
+   one among them, with the terminal's paste.
 8. Open `docs/design.md`. In the Routes table click a cell, type, and press
    Tab, Shift+Tab and Enter.
 9. Back in `README.md`, switch to Source (Ctrl+K e s) and type a few
@@ -655,9 +656,12 @@ Spec area: Editing and saving 1–3.
 - Step 5: a quote with the cursor in it is added below the paragraph, with no
   dialog, its label selected. The status line says `Tab changes the label`
   until text is typed. The comment with its label is one undo step.
-- Step 6: the reply is a quote inside the comment's, starting `Reply: `.
+- Step 6: in a quote the menu has Reply to comment in place of Add comment
+  here. The reply is a quote inside the comment's, starting `Reply: `.
 - Step 7: in a file whose name contains `questions` a comment starts with
-  `Decision: `; in any other it has no label.
+  `Decision: `; in any other it has no label. Every line pasted is in the
+  quote, and one undo takes them all out. The file fits in the view, so its
+  first row stays at the top throughout.
 - Step 8: the cell shows its text as written, in place, and the rest of the
   table stays drawn. Tab and Shift+Tab go to the next and previous cell, and
   Enter to the row below. A typed `|` is written `\|`. Tab in the last cell
@@ -1850,8 +1854,8 @@ the status line, and right-click.
   the menu acts on the README, its title naming the file under its project
   (`alpha › atlas › README.md`), so the menu is as narrow as its rows. Edit's text
   offers Cut, Copy, Copy as text and Paste, then Toggle checkbox and Add
-  comment here, then New agent here and New shell here; Reply to comment and
-  New file here are under More…. Source text
+  comment here (in a quote, Reply to comment in its place), then New agent
+  here and New shell here; New file here is under More…. Source text
   offers Cut, Copy and Paste, and Diff text Copy, each before New file here,
   New agent here and New shell here. With nothing selected, Copy, Cut and Copy as text are greyed:
   pointed at, they say `select text first` (Scenario 15.1 selects).

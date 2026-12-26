@@ -1214,7 +1214,13 @@ impl App {
     /// Context actions for a target of `kind`: its entries in groups, then
     /// More….
     pub fn open_context_as(&mut self, target: Target, kind: Kind, at: Option<(u16, u16)>) {
-        let groups = context(kind, &target.item);
+        let mut groups = context(kind, &target.item);
+        // In a comment a reply is what is wanted, in the one place there is.
+        if kind == Kind::Edit && self.in_quote(&target.item) {
+            for cmd in groups.iter_mut().flatten().filter(|cmd| **cmd == Cmd::AddComment) {
+                *cmd = Cmd::Reply;
+            }
+        }
         let at = at.unwrap_or_else(|| {
             let rect = self.arranged().rect(self.focus()).unwrap_or(self.panels_area());
             (rect.x + 2, rect.y + 2)

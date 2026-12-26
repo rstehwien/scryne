@@ -1,5 +1,5 @@
 //! What Enter, Tab, Space and the comment commands write in the lists and
-//! quotes of a Markdown text (024 Editing 2 to 6).
+//! quotes of a Markdown text (024 Editing 2 to 7).
 //!
 //! The layout's blocks say what the cursor is in, not the characters its
 //! line starts with: a `-` in a code block is code. Nothing is changed here;
@@ -388,7 +388,21 @@ impl Around<'_> {
             }
             return new(format!("{}{}", self.before(item), self.next(item)));
         }
-        // The line with the marks of the items that start on it as blanks.
+        let at = self.line(line);
+        let (written, quotes) = self.quoted(line, &containers);
+        if region.block.is_some_and(|block| verbatim(self.kind(block))) {
+            let quotes = quotes?;
+            let marks = &written[..quotes + blanks(&written[quotes..])];
+            return if from < at.start + marks.len() { None } else { new(marks.to_string()) };
+        }
+        // Before the mark a line is added above.
+        self.past_marks(from, &containers).then(|| new(self.within(innermost)))?
+    }
+
+    /// A line in `containers`, from the innermost, with the marks of the
+    /// items that start on it as blanks, and where it goes on after the
+    /// marks of the quotes; none where it goes on without them.
+    fn quoted(&self, line: usize, containers: &[usize]) -> (String, Option<usize>) {
         let at = self.line(line);
         let mut written = self.text[at.clone()].to_string();
         for item in containers.iter().filter(|item| *self.kind(**item) != Kind::Quote) {
@@ -397,18 +411,31 @@ impl Around<'_> {
                 written.replace_range(mark.clone(), &" ".repeat(mark.len()));
             }
         }
-        let quotes = past_quotes(&written, self.depth(innermost));
-        if region.block.is_some_and(|block| verbatim(self.kind(block))) {
-            let quotes = quotes?;
-            let marks = &written[..quotes + blanks(&written[quotes..])];
-            return if from < at.start + marks.len() { None } else { new(marks.to_string()) };
-        }
-        // Before the mark a line is added above.
+        let depth = containers.first().map_or(0, |innermost| self.depth(*innermost));
+        let quotes = past_quotes(&written, depth);
+        (written, quotes)
+    }
+
+    /// Whether a place is after the quote marks its line starts with, and
+    /// not where the line itself does.
+    fn past_marks(&self, from: usize, containers: &[usize]) -> bool {
+        let line = self.line_of(from);
+        let (written, quotes) = self.quoted(line, containers);
         let marked = quotes.map_or(0, |quotes| written[..quotes].trim_end().len());
-        if from < at.start + marked || from == at.start {
-            return None;
-        }
-        new(self.within(innermost))
+        let start = self.line(line).start;
+        from >= start + marked && from != start
+    }
+
+    /// See [`quote_marks`].
+    fn quote_marks(&self) -> Option<String> {
+        let from = self.buffer.selection().map_or(self.buffer.cursor(), |range| range.start);
+        let region = self.region(from)?;
+        let containers = self.containers_of(region);
+        let quote = *containers.iter().find(|at| *self.kind(**at) == Kind::Quote)?;
+        // Code in an item of the quote ends where a line is not indented.
+        let code = region.block.is_some_and(|block| verbatim(self.kind(block)));
+        let within = if code { *containers.first()? } else { quote };
+        self.past_marks(from, &containers).then(|| self.within(within))
     }
 
     /// The number an item is written with once it moves, where that is not
@@ -538,10 +565,15 @@ impl Around<'_> {
         Some(self.comment(Some(line), ("", &format!("{start}> ")), label))
     }
 
+    /// The innermost quote the cursor is in.
+    fn quote(&self) -> Option<usize> {
+        let containers = self.containers_of(self.region(self.buffer.cursor())?);
+        containers.into_iter().find(|at| *self.kind(*at) == Kind::Quote)
+    }
+
     /// See [`comment`].
     fn reply(&self, label: usize) -> Option<Comment> {
-        let containers = self.containers_of(self.region(self.buffer.cursor())?);
-        let quote = containers.into_iter().find(|at| *self.kind(*at) == Kind::Quote)?;
+        let quote = self.quote()?;
         let within = self.within(quote);
         Some(self.comment(Some(self.last_line(quote)), (within.trim_end(), &format!("{within}> ")), label))
     }
@@ -561,6 +593,19 @@ impl Around<'_> {
 pub fn enter(doc: &Document) -> Option<Edit> {
     let (edit, stand_in) = in_list(doc, |around| around.enter())?;
     Some(Edit { range: without(edit.range, stand_in), ..edit })
+}
+
+/// What starts each further line pasted at the cursor or over the selection
+/// when that starts in a quote: the quote's marks, as Enter goes on with
+/// them, and no bullet. None elsewhere, and where the marks themselves are
+/// selected or come after the cursor, as there source is pasted.
+pub fn quote_marks(doc: &Document) -> Option<String> {
+    around(doc, |around| around.quote_marks())
+}
+
+/// Whether the cursor is in a quote, which a reply can go into.
+pub fn in_quote(doc: &Document) -> bool {
+    around(doc, |around| around.quote()).is_some()
 }
 
 /// The replacements that indent the item at the cursor, with all that is in

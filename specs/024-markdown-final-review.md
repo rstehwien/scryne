@@ -188,22 +188,26 @@ None.
   background, once open point 3 is settled. `TODO.md` lost the candidate for
   Enter in Source (open point 11). Read only.
   - Fixed in Phase 08; documents only, so no test holds it.
-- [-] **C6 Developer: a short document's first rows can scroll out of sight.**
+- [x] **C6 Developer: a short document's first rows can scroll out of sight.**
   `docview/edit.rs:118` (`put`). Shift+Tab on `2. c` in `- a⏎  1. b⏎  2. c`
   adds a gap above the cursor; to keep the cursor's row, `- a` is scrolled off
   although everything fits. Reproduced. Moving 3 asks for both "keeps the
   cursor's row" and "text above it does not move", which cannot both hold
   here. Recommended: when the whole document fits, keep its top. I6 is fixed
   without this.
-  - Not changed. Owner: the developer, who decides.
+  - The developer accepted the recommendation; done in Phase 09. Tests:
+    `a_document_that_fits_keeps_its_first_row_at_the_top`,
+    `the_cursor_stays_in_view_as_a_document_grows_past_the_view_and_shrinks_back`.
 
 ## Technical debt register
 
-- [-] **T1 Developer: Diff does not keep the top line.** The Edit view 2 names
+- [x] **T1 Developer: Diff does not keep the top line.** The Edit view 2 names
   Edit, Source and Diff. Coming back from Diff returns to the earlier line, but
   Diff opens at its own place. The plan records it. Recommended: say in the
   spec that Diff has its own top, as many lines have no row there. Read only.
-  - Not changed. Owner: the developer, who decides.
+  - The developer accepted the recommendation. The spec says so since Phase 09,
+    and the code did already. Test:
+    `diff_keeps_its_own_top_and_coming_back_returns_to_that_of_edit_or_source`.
 - [-] **T2 Table rows are split twice.** The parser splits a row, and
   `markdown/cells.rs` splits it again to find the bytes. They agreed in every
   case tried. A test that compares the two on random rows would catch a parser
@@ -232,7 +236,7 @@ None.
    menu, and More… is a part of it, so this is a narrow reading. The menu holds
    eight entries. Recommended: show Reply in place of Add comment here when the
    cursor is in a quote.
-   `[-]` Not changed in Phase 08. Owner: the developer, who decides.
+   `[x]` Accepted by the developer; done in Phase 09.
 3. **No background for an open code block: accept.** "The block's own
    background" is what a drawn block has, which is none. Correct the document
    (C5).
@@ -251,7 +255,7 @@ None.
    `1. Why?` leaves `two` at the margin, outside the quote and the list
    (reproduced). Recommended: a paste in a quote continues its marks, as Enter
    does. That needs a line in the spec.
-   `[-]` Not changed in Phase 08. Owner: the developer, who decides.
+   `[x]` Accepted by the developer; done in Phase 09, with the line in the spec.
 9. **A comment directly under its question: accept.** Lists were drawn without
    their blank lines before this spec, and the file has the blank line.
 10. **The dark row under diagrams: not from this change.** The same row, with
@@ -287,13 +291,14 @@ Phase 08 of [the plan](024-markdown-plan.md) was the one round of fixes; its
 Evidence has each fix. The commit is the one that completes Phase 08.
 
 - **Fixed:** I1 to I6 and C1 to C5. Each bug's test failed first.
-- **The developer's to decide, not changed:** C6, T1, and open points 2 (Reply
-  under More…) and 8 (`>` marks on pasted lines).
+- **Decided by the developer, and done in Phase 09:** C6, T1, and open points 2
+  (Reply in a quote's menu) and 8 (`>` marks on pasted lines), each as
+  recommended. Its Evidence names the tests.
 - **Not taken on:** T2, T3 and T4, for whoever next changes that code. Nothing
   is to be done for T5.
-- **Found while fixing, not changed:** at the end of a file, a comment with or
-  without a label, and Enter, scroll the first rows out of sight although all
-  fits. The plan's Evidence says why.
+- **Found while fixing, and fixed in Phase 09 with C6:** at the end of a file,
+  a comment with or without a label, and Enter, scrolled the first rows out of
+  sight although all fits.
 
 ## Not checked
 

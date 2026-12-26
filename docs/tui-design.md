@@ -277,14 +277,14 @@ A right-click selects its target and focuses its panel, as a click does, then op
 | Tab | Close, Close others, Keep open · Split right, Split down, Move panel to group · Copy path, Reveal in Files (a file's tab) · Discard scratch… (a scratch's tab) |
 | Source text | Cut, Copy, Paste · New file here, New agent here, New shell here |
 | Diff text | Copy · New file here, New agent here, New shell here |
-| Edit text (a Markdown file) | Cut, Copy, Copy as text, Paste · Toggle checkbox, Add comment here · New agent here, New shell here |
+| Edit text (a Markdown file) | Cut, Copy, Copy as text, Paste · Toggle checkbox, Add comment here (in a quote, Reply to comment in its place) · New agent here, New shell here |
 | Preview text (any other file) | Copy · New file here, New agent here, New shell here |
 | Scratch row | Open · Discard scratch… |
 | Find in files hit | Open, Open to the side · Copy path, Reveal in Files |
 | Empty panel area | New file here, New agent here, New shell here · Layout… |
 | Filter bar | Show all files, Show changes, Show hidden files · New file here, New folder |
 
-Each menu ends in More…. A tab's More… adds Switch layout…, Join, Maximize and Reset layout and its resource's commands, Rename among them; a file's adds Copy to…, Duplicate, Copy relative path, Open in default app and Show in file manager. Edit text's adds Reply to comment and New file here. Cut, Copy, Copy as text and Paste head the text and session menus (spec 020); with nothing selected they are greyed with `select text first`. New file here, New agent here and New shell here from a document, agent, shell or text act in that item's project and folder, and from an empty area in the active project's first folder; with no launch profile of the kind, New agent here or New shell here opens a dialog naming the settings file `daemon.settingsFile` gives for the workspace's host, with an example entry, offering Edit workspace settings… (Enter), Copy example (Y) and Close. New agent here and New shell here list the settings file's profiles first, then the detected ones, each detected row with `detected · PATH`; a profile row's menu (right-click, or Shift+F10 in the picker) offers Copy settings entry, which copies its whole `[profiles.ID]` entry, and Edit workspace settings….
+Each menu ends in More…. A tab's More… adds Switch layout…, Join, Maximize and Reset layout and its resource's commands, Rename among them; a file's adds Copy to…, Duplicate, Copy relative path, Open in default app and Show in file manager. Edit text's adds New file here, and lists both Add comment here and Reply to comment. Cut, Copy, Copy as text and Paste head the text and session menus (spec 020); with nothing selected they are greyed with `select text first`. New file here, New agent here and New shell here from a document, agent, shell or text act in that item's project and folder, and from an empty area in the active project's first folder; with no launch profile of the kind, New agent here or New shell here opens a dialog naming the settings file `daemon.settingsFile` gives for the workspace's host, with an example entry, offering Edit workspace settings… (Enter), Copy example (Y) and Close. New agent here and New shell here list the settings file's profiles first, then the detected ones, each detected row with `detected · PATH`; a profile row's menu (right-click, or Shift+F10 in the picker) offers Copy settings entry, which copies its whole `[profiles.ID]` entry, and Edit workspace settings….
 
 Right-click and keyboard Context actions open the same menu. Right-click captures a target without destroying editor selection; the menu explicitly identifies it. Never use a generic Delete label where Remove membership, Delete file, Close, or End have different consequences. Decision: defer general multi-selection in the Projects navigator; initial context commands target one resource. Allow explicit aggregate commands such as Close others and repository-scoped Git actions, with their scope clearly stated. They retain normal draft protection, process-lifetime rules, and per-target failure reporting. Future general batch actions must name counts and targets, expose only applicable operations, avoid silently skipping incompatible resources, and report partial failures.
 
@@ -463,7 +463,7 @@ Document state is Following file / Editing draft, independently of Temporary / K
 
 ## Editing Markdown in Edit
 
-Decision (spec 024): a Markdown file opens in Edit, which draws it formatted and is where it is read and edited. Its switch reads `Edit │ Source │ Diff`. Edit, Source and Diff share one buffer, one undo history and one draft; switching keeps the cursor on its character and the line at the top. Only what the user edits changes in the file: nothing is reformatted, and no item but the one Tab moves is renumbered. A read-only file, or one that is not UTF-8, opens nothing and says why when a key is typed.
+Decision (spec 024): a Markdown file opens in Edit, which draws it formatted and is where it is read and edited. Its switch reads `Edit │ Source │ Diff`. Edit, Source and Diff share one buffer, one undo history and one draft; switching keeps the cursor on its character. Edit and Source also keep the line at the top; Diff has its own top, and coming back from it returns to theirs. Only what the user edits changes in the file: nothing is reformatted, and no item but the one Tab moves is renumbered. A read-only file, or one that is not UTF-8, opens nothing and says why when a key is typed.
 
 What the cursor is in is open, shown as source; the rest is formatted. Nothing is open until a click or a key places the cursor.
 
@@ -475,7 +475,7 @@ What the cursor is in is open, shown as source; the rest is formatted. Nothing i
 | A table | The cell; the rest stays drawn |
 | An image or a Mermaid diagram | Its source, with the picture kept below and drawn again when the cursor leaves |
 
-Up and Down move by the rows drawn, keeping the column; Left and Right by source character. A click lands on the character clicked. Opening or closing a line keeps the cursor's row where it was on screen. A selection opens only the line its moving end is on. Copy takes the source, Copy as text the text shown, and Find and Replace work on the source.
+Up and Down move by the rows drawn, keeping the column; Left and Right by source character. A click lands on the character clicked. Opening or closing a line keeps the cursor's row where it was on screen; while the whole document fits in the view, its first row stays at the top instead. A selection opens only the line its moving end is on. Copy takes the source, Copy as text the text shown, and Find and Replace work on the source.
 
 | Key or command | Does |
 | --- | --- |
@@ -483,6 +483,7 @@ Up and Down move by the rows drawn, keeping the column; Left and Right by source
 | Tab, Shift+Tab in a list item | Puts the item under the one above, or takes it out. A number that starts a list right below text becomes 1, as Markdown takes any other for more of that text, and the first item of a numbered list taken out gets the number after the item it was in |
 | Tab, Shift+Tab, Enter in a table | The next cell, the previous one, the row below; a typed `\|` is escaped. A cell emptied in a row without outer pipes gets the pipe that keeps it a cell. Rows and columns are added, moved and removed in Source |
 | A click on a checkbox, Space on it | Toggles it; a click leaves the cursor where it was |
+| A paste of several lines in a quote | Each line, a blank one too, goes on with the quote's marks. Over the marks themselves, or outside a quote, the text goes in as it is, as it does in Source |
 | Add comment here, Reply to comment | Insert an ordinary blockquote below the cursor's block, or inside the comment, and leave the cursor in it with its label selected; Tab changes the label (Note, Question, Decision, Reply, none) until text is typed. A new comment starts with `Decision:` in a file whose name contains `questions`, and with no label elsewhere. In a footnote's definition the quote is a part of it. Below a block with no end, such as a code fence not closed, none is added, and a notice says why |
 
 Each is one undo step, and the first change enters Editing draft. A typed character lays out only the blocks around it before it is drawn; the whole follows in the background.

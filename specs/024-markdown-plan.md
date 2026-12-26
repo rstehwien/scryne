@@ -1,8 +1,7 @@
 # Plan 024-markdown
 
 Spec: [024-markdown-spec.md](024-markdown-spec.md).
-Status: Phases 01–08 complete; Phase 09 is next. Phase 10, the developer's
-observations, waits.
+Status: Phases 01–09 complete; Phase 10, the developer's observations, waits.
 
 ## Run rules
 
@@ -885,14 +884,14 @@ Deviations: none.
 Goal: the four points the final review left to the developer work as the spec now says.
 
 ### Tasks
-- [ ] C6: while the whole document fits in the view, its first row stays at
+- [x] C6: while the whole document fits in the view, its first row stays at
       the top, also when a comment or an Enter adds lines at its end.
-- [ ] T1: Diff keeps its own top line, and coming back from it returns to that
+- [x] T1: Diff keeps its own top line, and coming back from it returns to that
       of Edit or Source.
-- [ ] Open point 2: in a quote, the context menu shows Reply to comment in
+- [x] Open point 2: in a quote, the context menu shows Reply to comment in
       place of Add comment here.
-- [ ] Open point 8: each line pasted into a quote continues its marks.
-- [ ] The final review, `docs/` and `TODO.md` say what became of the four.
+- [x] Open point 8: each line pasted into a quote continues its marks.
+- [x] The final review, `docs/` and `TODO.md` say what became of the four.
 
 ### Acceptance criteria
 - Model tests for each, failing first where the behavior changes; Diff's holds
@@ -911,6 +910,75 @@ Goal: the four points the final review left to the developer work as the spec no
 ### Risks / blockers
 - A document near the view's height changes between the two rules of Moving 3
   as lines open; the cursor must stay in view through it.
+
+### Evidence
+
+Paths are under `app/crates/scry/src/tui/`.
+
+| Point | Change | Tests |
+| --- | --- | --- |
+| C6 | `docview/edit.rs`, `draw`: a document whose rows, the open ones included, fit in the view is not scrolled | `a_document_that_fits_keeps_its_first_row_at_the_top`, `the_cursor_stays_in_view_as_a_document_grows_past_the_view_and_shrinks_back` |
+| T1 | None: Diff did so already | `diff_keeps_its_own_top_and_coming_back_returns_to_that_of_edit_or_source` |
+| Open point 2 | `actions.rs`, `open_context_as`, with `lists::in_quote`, which finds the quote as Reply does | `in_a_quote_the_menu_shows_reply_to_comment_in_place_of_add_comment_here` |
+| Open point 8 | `docview/lists.rs`, `quote_marks`, from the parts of `enter`; `editing.rs`, `paste_source` | `lines_pasted_into_a_quote_continue_its_marks`, `a_paste_over_a_quotes_marks_or_outside_it_is_as_it_was_copied`, `a_paste_in_a_quotes_table_keeps_to_the_cell_or_the_quote` |
+
+All but the one for Diff, which passed as written, were seen failing first.
+They are in `docview/tests/edit.rs` and `docview/tests/lists.rs`. The paste tests run in LF and CRLF, with the
+line breaks a terminal sends, and undo each paste in one step.
+
+End to end, in `integration-tests/tests/editing.rs`:
+`several_lines_pasted_into_an_answer_are_all_in_its_quote`, an LF and a CRLF
+file, which also looks at the first row and at the menu. It was written after
+the code and seen failing with the old code put back.
+
+`any_order_of_keys_and_clicks_keeps_the_cursor_in_view_and_undoes` also pastes
+several lines, checks that a paste into a quote ends in one, and that the top
+is 0 whenever all fits. Its last seeds have a short text. It failed on the old
+code, and passed once with 150 seeds.
+
+What is left of `doc.over`: only a document that does not fit is scrolled past
+its end to keep a row, as before. The empty last line still has no row of its
+own there, so that a change at the end of a longer document scrolls as it did.
+
+Tests changed, as a short document no longer keeps the row clicked:
+`a_click_puts_the_cursor_on_the_character_clicked` and
+`clicks_and_drags_select_the_source_and_open_the_moving_ends_line` have a text
+longer than the view, and expect what they did.
+
+Choices the spec leaves open:
+- A pasted line gets the quote's marks and no indentation of a list item in
+  it, so a list pasted in an item goes on beside it. In a code block inside
+  such an item it gets that too, else the block would end there.
+- A blank pasted line is `> ` with its blank, as Enter leaves it.
+- A selection is judged by where it starts. From inside a quote, the lines
+  pasted are in the quote, wherever it ends. From outside, or from a line's
+  start or its marks, as a triple click selects, the marks are replaced too
+  and the text goes in as copied, as Enter there is plain.
+- A selection of more than a table's cell, inside a quote, is one in the quote.
+
+Limits: where a short document's rows move up as a paragraph above closes, the
+pointer is no longer on the row clicked, so a drag begun by that click selects
+from the row now under it. This follows from Moving 3.
+
+Documents: `docs/tui-design.md`, the walkthrough's 6.1 and its context menus,
+`TODO.md` and the final review. The in-app help and the capture scripts say
+nothing that changed.
+
+Found and not changed:
+- Enter in the indentation of a code line in a quote (`> ^  x`) adds a line
+  without the `>`, which ends the quote. It was there before this phase.
+- `sessions_take_signals_that_the_daemon_was_started_ignoring`
+  (`integration-tests/tests/lifecycle.rs`) failed in the first full run with
+  `Text file busy`. It writes a script and runs it at once; a process another
+  test starts in between can still hold the file open for writing. The test
+  is unchanged since before this branch's code.
+
+Checks: every command in AGENTS.md "Verification" passes; `cargo test
+--workspace` has 1562 passed, none failed or ignored, in the second full run,
+after the first stopped at the failure above; `cargo audit` 8 allowed
+warnings. `docview/tests/speed.rs` passes with its limit unchanged.
+
+Deviations: none.
 
 ## Phase 10 - Developer observations
 

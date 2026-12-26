@@ -560,6 +560,15 @@ impl App {
         }
     }
 
+    /// Whether Edit's cursor in an open document is in a quote, which Reply
+    /// to comment goes into.
+    pub(super) fn in_quote(&mut self, item: &Item) -> bool {
+        let Item::File { workspace, path } = item else { return false };
+        let key = (workspace.clone(), path.clone());
+        self.relaid(&key);
+        self.documents().get(&key).is_some_and(lists::in_quote)
+    }
+
     /// Notes the comment just added, whose label can still change.
     fn commented(&mut self, key: &DocKey, mut comment: Comment) {
         if let Some(doc) = self.documents_mut().get_mut(key) {
@@ -644,7 +653,8 @@ impl App {
 
     /// Pasted text for a document shown as Source or Edit, in place of its
     /// selection, in the file's own line breaks, as one undo step; in a
-    /// table's cell without them. False when it is shown otherwise.
+    /// table's cell without them, and in a quote in Edit with its marks on
+    /// each line. False when it is shown otherwise.
     pub(super) fn paste_source(&mut self, key: &DocKey, text: &str) -> bool {
         if self.paste_find(key, text) {
             return true;
@@ -655,14 +665,16 @@ impl App {
         }
         self.keep_label(key);
         let open = self.open_cell(key);
+        let doc = self.documents().get(key).filter(|_| self.showing(key) == Showing::Edit);
+        let marks = doc.and_then(lists::quote_marks).unwrap_or_default();
         self.change(key, |buffer| {
-            if let Some(open) = &open {
+            if let Some(open) = open.as_ref().filter(|open| !cell::beyond(open, buffer)) {
                 buffer.seal();
                 let changed = cell::insert(open, buffer, &text);
                 buffer.seal();
                 return changed;
             }
-            let pasted = if buffer.newline() == "\r\n" { text.replace('\n', "\r\n") } else { text.clone() };
+            let pasted = text.replace('\n', &format!("{}{marks}", buffer.newline()));
             // A paste is its own step, never part of the typing before it.
             buffer.seal();
             buffer.insert(&pasted);

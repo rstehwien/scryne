@@ -6,6 +6,7 @@
 use crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEventKind};
 
 use super::*;
+use crate::tui::app::Overlay;
 
 const PATH: &str = "/s/atlas/plan.md";
 pub(super) const NONE: KeyModifiers = KeyModifiers::NONE;
@@ -118,6 +119,11 @@ pub(super) fn on(app: &mut App, needle: &str, role: style::Role) -> bool {
     buffer(app)[at].bg == app.styles().of(role).bg.unwrap()
 }
 
+/// A text that goes on past the end of the view, so that it is scrolled.
+fn longer(text: &str) -> String {
+    format!("{text}{}", "\nFiller.\n".repeat(40))
+}
+
 const MIXED: &str = "# Notes\n\nSome **bold** text and\na [link](x.md) here.\n\n- [ ] one\n- two\n\n```rust\nlet a = 1;\n```\n\nLast.\n";
 
 #[test]
@@ -212,6 +218,7 @@ fn the_cursors_line_is_on_line_current_and_a_block_on_its_own_background() {
 #[test]
 fn a_click_puts_the_cursor_on_the_character_clicked() {
     let text = "# A *title* 語 tail\n\nOne **bold** `code` word, 語語 wide,\na [link](x.md) &amp; more\nof one paragraph.\n\n- item **one** end\n  1. nested here\n- [ ] a task\n\n> quoted ~~gone~~ said\n\n| Head | 語 two |\n| --- | --- |\n| cell | `x` y |\n\n```rust\nlet\ttab = 語;\n```\n\n<div>html</div>\n\nLast words.\n";
+    let text = &longer(text);
     // What is drawn, and the bytes of the source it is.
     let kinds = [
         ("title", "title"),
@@ -274,7 +281,7 @@ fn clicks_and_drags_select_the_source_and_open_the_moving_ends_line() {
         MouseEventKind::Drag(MouseButton::Left),
         MouseEventKind::Up(MouseButton::Left),
     );
-    let mut app = edit(MIXED);
+    let mut app = edit(&longer(MIXED));
     // A double-click where opening the line moves the word away.
     let at = cell_at(&mut app, "link (x.md)");
     let now = app.now() + Duration::from_secs(2);
@@ -516,6 +523,193 @@ fn switching_views_keeps_the_cursor_and_the_line_at_the_top() {
     }
 }
 
+/// The Edit view 2: Diff has a top of its own, which it keeps, and coming
+/// back from it returns to the one Edit or Source had.
+#[test]
+fn diff_keeps_its_own_top_and_coming_back_returns_to_that_of_edit_or_source() {
+    let text = (1..=80).map(|n| format!("Para **{n}** one\nmore {n}.\n")).collect::<Vec<_>>().join("\n");
+    let mut app = edit(&text);
+    // A draft, every other paragraph changed, so that Diff is long.
+    for n in (2..=80).step_by(2) {
+        let doc = app.documents_mut().get_mut(&key()).unwrap();
+        let at = doc.text().unwrap().find(&format!("more {n}.")).unwrap();
+        doc.edit(|buffer| buffer.replace(at..at, "much ", None).is_some()).unwrap();
+    }
+    app.invoke(Cmd::ShowDiff, target(&app, PATH));
+    settle(&mut app);
+    draw(&mut app);
+    app.scroll_document(&key(), 7);
+    let diff = view(&mut app);
+    let diff_top = app.docs()[&key()].scroll(Presentation::Diff);
+    assert_eq!(diff_top, 7);
+    for shows in ["doc.edit", "doc.source"] {
+        app.invoke(Cmd::by_id(shows).unwrap(), target(&app, PATH));
+        settle(&mut app);
+        draw(&mut app);
+        app.scroll_document(&key(), 40);
+        let was = view(&mut app);
+        assert_ne!(was[0], diff[0], "{shows}");
+        app.invoke(Cmd::ShowDiff, target(&app, PATH));
+        settle(&mut app);
+        assert_eq!(view(&mut app), diff, "{shows}: Diff is where it was left");
+        app.scroll_document(&key(), 3);
+        draw(&mut app);
+        app.scroll_document(&key(), -3);
+        app.invoke(Cmd::by_id(shows).unwrap(), target(&app, PATH));
+        settle(&mut app);
+        assert_eq!(view(&mut app), was, "{shows}: as before Diff");
+    }
+}
+
+/// The rows Edit draws, those of what is open included.
+fn total(app: &App) -> usize {
+    super::super::edit::with_live(&app.docs()[&key()], |live| live.total()).expect("laid out")
+}
+
+/// Edit with the cursor at the `^` of a text.
+fn edit_at(marked: &str) -> App {
+    let (before, after) = marked.split_once('^').expect("a cursor");
+    let mut app = edit(&format!("{before}{after}"));
+    let doc = app.documents_mut().get_mut(&key()).unwrap();
+    doc.buffer.as_mut().unwrap().set_cursor(before.len());
+    doc.placed = true;
+    app
+}
+
+/// Moving 3: while all of a document fits, its first row stays at the top,
+/// whatever opens, closes or is added, at its end too.
+#[test]
+fn a_document_that_fits_keeps_its_first_row_at_the_top() {
+    let (enter, tab, back_tab) = (KeyCode::Enter, KeyCode::Tab, KeyCode::BackTab);
+    for (text, first, keys) in [
+        // Review C6: taken out of the inner list, the item gets a gap above.
+        ("- a\n  1. b\n  2. c^", "a", vec![back_tab, tab, back_tab]),
+        ("- a\n- b\n- c^\n", "a", vec![tab, back_tab, tab]),
+        ("Why?\n\nEnd.^", "Why?", vec![enter, enter, enter]),
+        ("Why?\n\nEnd.^\n", "Why?", vec![enter, enter, enter]),
+        ("Why?^", "Why?", vec![enter, enter, KeyCode::Backspace, KeyCode::Up]),
+    ] {
+        for newline in ["\n", "\r\n"] {
+            let mut app = edit_at(&text.replace('\n', newline));
+            draw(&mut app);
+            for (n, code) in keys.iter().enumerate() {
+                press(&mut app, *code);
+                let shown = view(&mut app);
+                assert!(shown[0].contains(first), "{text:?}, key {n}: {shown:?}");
+                assert_eq!(top(&app), 0, "{text:?}, key {n}");
+                assert!(app.cursor().is_some(), "{text:?}, key {n}: the cursor is in view");
+            }
+        }
+    }
+    for text in ["Why?\n\nEnd.^", "Why?\n\nEnd.^\n", "Why?^\n", "Why?\n\n> End.^\n"] {
+        for (cmd, path) in [(Cmd::AddComment, PATH), (Cmd::Reply, PATH)] {
+            if cmd == Cmd::Reply && !text.contains('>') {
+                continue;
+            }
+            let mut app = edit_at(text);
+            draw(&mut app);
+            app.invoke(cmd, target(&app, path));
+            assert_eq!(view(&mut app)[0], "Why?", "{cmd:?} in {text:?}");
+            typed(&mut app, "x");
+            assert_eq!(view(&mut app)[0], "Why?", "{cmd:?} in {text:?}, typed in");
+            press_with(&mut app, KeyCode::Char('z'), CTRL);
+            assert_eq!(view(&mut app)[0], "Why?", "{cmd:?} in {text:?}, undone");
+            assert_eq!(top(&app), 0);
+        }
+    }
+    // A click on a line that moves as one above it closes.
+    let mut app = edit("One\ntwo\nthree\nfour\n\nFive.\n");
+    let at = cell_at(&mut app, "two");
+    click(&mut app, at);
+    let at = cell_at(&mut app, "Five.");
+    click(&mut app, at);
+    assert_eq!(view(&mut app)[..3], ["One two three four", "", "Five."]);
+    assert_eq!(app.cursor(), Some(cell_at(&mut app, "Five.")));
+}
+
+/// Moving 3 as a document grows past the view and shrinks back: the cursor
+/// is in view throughout, and the first row at the top again once all fits.
+#[test]
+fn the_cursor_stays_in_view_as_a_document_grows_past_the_view_and_shrinks_back() {
+    for text in ["# Top\n\nOne.\n\nEnd.^", "# Top\n\nOne.\n\nEnd.^\n", "# Top\n\nOne.^\n\nTwo\nthree.\n"] {
+        let mut app = edit_at(text);
+        draw(&mut app);
+        let height = usize::from(app.shown_documents()[0].area.height);
+        let check = |app: &mut App, what: &str| {
+            let shown = view(app);
+            assert!(app.cursor().is_some(), "{text:?}, {what}: the cursor is in view");
+            let fits = total(app) <= height;
+            if fits {
+                assert_eq!((top(app), shown[0].as_str()), (0, "Top"), "{text:?}, {what}: {} rows", total(app));
+            }
+            fits
+        };
+        let mut steps = 0;
+        while total(&app) < height + 6 {
+            press(&mut app, KeyCode::Enter);
+            typed(&mut app, "- x");
+            check(&mut app, &format!("grown {steps}"));
+            press(&mut app, KeyCode::Enter);
+            press(&mut app, KeyCode::Enter);
+            check(&mut app, &format!("grown {steps}, a gap"));
+            steps += 1;
+            assert!(steps < 100);
+        }
+        assert!(!check(&mut app, "grown"));
+        while app.docs()[&key()].buffer.as_ref().unwrap().can_undo() {
+            press_with(&mut app, KeyCode::Char('z'), CTRL);
+            check(&mut app, "undone");
+        }
+        assert!(check(&mut app, "shrunk"));
+    }
+}
+
+/// Where the open menu's More… is.
+fn cell_of_more(app: &mut App) -> (u16, u16) {
+    let drawn = text(&buffer(app));
+    let (y, row) = drawn.iter().enumerate().find(|(_, row)| row.contains("More…")).expect("a More…");
+    let x = row[..row.find("More…").unwrap()].chars().count();
+    (u16::try_from(x).unwrap(), u16::try_from(y).unwrap())
+}
+
+/// Editing 5: in a quote the menu shows Reply to comment in place of Add
+/// comment here, by where the right-click put the cursor. More… lists both.
+#[test]
+fn in_a_quote_the_menu_shows_reply_to_comment_in_place_of_add_comment_here() {
+    let text = "One.\n\n> said\n>\n> - item\n>\n> ```\n> code\n> ```\n\n1. Why?\n\n   > answer\n\nLast.\n";
+    let mut app = edit(text);
+    for (needle, reply) in [
+        ("said", true),
+        ("One.", false),
+        ("item", true),
+        ("Why?", false),
+        ("answer", true),
+        ("code", true),
+        ("Last.", false),
+    ] {
+        let at = cell_at(&mut app, needle);
+        mouse(&mut app, MouseEventKind::Down(MouseButton::Right), at);
+        let Some(Overlay::Context(menu)) = app.overlay() else { panic!("no menu") };
+        let commands = menu.commands();
+        let count = |cmd: Cmd| commands.iter().filter(|entry| **entry == cmd).count();
+        assert_eq!((count(Cmd::Reply), count(Cmd::AddComment)), if reply { (1, 0) } else { (0, 1) }, "{needle}");
+        assert_eq!(commands.len(), 8, "{needle}: {commands:?}");
+        let shown = draw(&mut app);
+        assert_eq!(shown.contains("Reply to comment"), reply, "{needle}: {shown}");
+        if needle == "said" {
+            let more = cell_of_more(&mut app);
+            click(&mut app, more);
+            let Some(Overlay::Picker(..)) = app.overlay() else { panic!("no More…") };
+            app.paste("comment");
+            let shown = draw(&mut app);
+            for entry in ["Reply to comment", "Add comment here"] {
+                assert_eq!(shown.matches(entry).count(), 1, "{entry}: {shown}");
+            }
+        }
+        press(&mut app, KeyCode::Esc);
+    }
+}
+
 #[test]
 fn a_file_that_cannot_be_edited_opens_nothing_and_a_key_says_why() {
     let mut app = edit(MIXED);
@@ -702,9 +896,11 @@ fn any_order_of_keys_and_clicks_keeps_the_cursor_in_view_and_undoes() {
         (KeyCode::Char('z'), CTRL),
         (KeyCode::Char('y'), CTRL),
     ];
-    let (mut cells, mut comments) = (0, 0);
-    for seed in 1..=6_usize {
-        let mut app = edit(&text);
+    let (mut cells, mut comments, mut quoted, mut fitted) = (0, 0, 0, 0);
+    for seed in 1..=10_usize {
+        // The last few are of a text that fits the view, or nearly.
+        let text = if seed > 7 { &text[..text.len() / 3] } else { &text };
+        let mut app = edit(text);
         press_with(&mut app, KeyCode::Home, CTRL);
         let area = app.shown_documents()[0].area;
         // Numbers from a fixed start, the same on every run.
@@ -714,7 +910,21 @@ fn any_order_of_keys_and_clicks_keeps_the_cursor_in_view_and_undoes() {
             (state / 65_536) % below
         };
         for step in 0..250 {
-            if next(8) == 0 {
+            if seed > 3 && next(16) == 0 {
+                app.relaid(&key());
+                let doc = &app.docs()[&key()];
+                let whole = doc.buffer.as_ref().unwrap().selection().is_none();
+                let marked = whole && super::super::lists::quote_marks(doc).is_some();
+                let was = text_now(&app);
+                app.paste(["one\n\ntwo", "- a\r\n- b\r\n", "x\ry"][next(3)]);
+                quoted += usize::from(marked);
+                let after = super::super::lists::in_quote(&app.docs()[&key()]);
+                assert!(
+                    !marked || after,
+                    "{seed}, {step}: what is pasted is in the quote\n{was}\n=====\n{}",
+                    text_now(&app)
+                );
+            } else if next(8) == 0 {
                 let x = area.x + u16::try_from(next(usize::from(area.width))).unwrap();
                 let y = area.y + u16::try_from(next(usize::from(area.height))).unwrap();
                 let (down, drag, up) = (
@@ -742,6 +952,10 @@ fn any_order_of_keys_and_clicks_keeps_the_cursor_in_view_and_undoes() {
                 assert_eq!(*doc.wide(), rendered.wide(), "{seed}, {step}");
                 assert_eq!(doc.laid_rows(), doc.rows(rendered), "{seed}, {step}");
                 cells += usize::from(doc.placed && super::super::edit::cell(doc).is_some());
+                if total(&app) <= usize::from(area.height) {
+                    assert_eq!(top(&app), 0, "{seed}, {step}: all of it fits");
+                    fitted += 1;
+                }
             }
         }
         while app.docs()[&key()].buffer.as_ref().unwrap().can_undo() {
@@ -751,6 +965,8 @@ fn any_order_of_keys_and_clicks_keeps_the_cursor_in_view_and_undoes() {
     }
     assert!(cells > 50, "a cell was open {cells} times");
     assert!(comments > 20, "a comment was added {comments} times");
+    assert!(quoted > 5, "a paste went into a quote {quoted} times");
+    assert!(fitted > 50, "all of it fitted {fitted} times");
 }
 
 /// Runs every job but the layout of the whole document, which stays wanted.

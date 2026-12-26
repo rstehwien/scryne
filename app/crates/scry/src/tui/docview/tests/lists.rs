@@ -138,6 +138,104 @@ fn enter_in_a_quote_continues_its_marks() {
 
 /// The block decides what Enter and Tab do, not the characters a line
 /// starts with.
+/// Pastes into each text, whose selection is from `^` to `$` where it has
+/// one, in an LF and a CRLF file and as terminals send it; then one undo
+/// gives the text as it was.
+fn pastes(cases: &[(&str, &str, &str)]) {
+    for (was, pasted, is) in cases {
+        for (newline, sent) in [("\n", "\n"), ("\n", "\r"), ("\r\n", "\r\n"), ("\r\n", "\r")] {
+            if newline == "\r\n" && !was.contains('\n') {
+                continue;
+            }
+            let ended = |text: &str| text.replace('\n', newline);
+            let end = ended(was).replace('^', "").find('$');
+            let mut app = at(&ended(was).replace('$', ""));
+            if let Some(end) = end {
+                let doc = app.documents_mut().get_mut(&key()).unwrap();
+                let start = ended(was).find('^').unwrap();
+                doc.buffer.as_mut().unwrap().select(start..end);
+            }
+            app.paste(&pasted.replace('\n', sent));
+            assert_eq!(shown(&app), ended(is), "{pasted:?} into {was:?}");
+            draw(&mut app);
+            assert!(app.cursor().is_some(), "{pasted:?} into {was:?}: the cursor is in view");
+            press_with(&mut app, KeyCode::Char('z'), CTRL);
+            assert_eq!(text_now(&app), ended(was).replace(['^', '$'], ""), "{pasted:?} into {was:?}, undone");
+        }
+    }
+}
+
+/// Editing 7: each line pasted into a quote goes on with its marks.
+#[test]
+fn lines_pasted_into_a_quote_continue_its_marks() {
+    pastes(&[
+        ("> ^\n\nEnd.\n", "one\ntwo", "> one\n> two^\n\nEnd.\n"),
+        ("> sa^id\n> more\n", "one\n\ntwo", "> saone\n> \n> two^id\n> more\n"),
+        ("> said^", "\none\n", "> said\n> one\n> ^"),
+        (">^\n", "one\ntwo", ">one\n> two^\n"),
+        // One line is only itself.
+        ("> sa^id\n", "one", "> saone^id\n"),
+        // The quote of an answer in a list item, and a quote in a quote.
+        (
+            "1. Why?\n\n   > Decision: ^\n\n2. How?\n",
+            "one\n\ntwo",
+            "1. Why?\n\n   > Decision: one\n   > \n   > two^\n\n2. How?\n",
+        ),
+        ("- > a^\n", "\nb", "- > a\n  > b^\n"),
+        ("> a\n>\n> > b^\n", "\nc\nd", "> a\n>\n> > b\n> > c\n> > d^\n"),
+        ("> a^\n>\n> > b\n", "\nc", "> a\n> c^\n>\n> > b\n"),
+        // On a line that goes on without the mark.
+        ("> a\nlazy^\n", "\nb", "> a\nlazy\n> b^\n"),
+        // Lists and quotes pasted stay what they are, one level deeper.
+        ("> ^\n", "- a\n  - b\n", "> - a\n>   - b\n> ^\n"),
+        ("> ^\n", "> a\n> b", "> > a\n> > b^\n"),
+        // The marks are the quote's: an item in it takes in no other line.
+        ("> - a^\n> - c\n", "\n- b", "> - a\n> - b^\n> - c\n"),
+        // Code is not read as a list, and stays in its block.
+        ("> ```\n> - a^\n> ```\n", "\n- b\n  c", "> ```\n> - a\n> - b\n>   c^\n> ```\n"),
+        ("> ```\n>   ^x\n> ```\n", "a\nb\n", "> ```\n>   a\n> b\n> ^x\n> ```\n"),
+        ("> ```\n> ^  x\n> ```\n", "a\nb\n", "> ```\n> a\n> b\n> ^  x\n> ```\n"),
+        ("> - ```\n>   a^\n>   ```\n", "\nb\n\nc", "> - ```\n>   a\n>   b\n>   \n>   c^\n>   ```\n"),
+        // Selected text in the quote is replaced.
+        ("> a^b\n> c$d\n", "1\n2", "> a1\n> 2^d\n"),
+    ]);
+}
+
+/// Where the marks themselves are replaced, or the place is not in the
+/// quote, what is pasted is source as it is; a selection that starts in the
+/// quote is replaced there, wherever it ends.
+#[test]
+fn a_paste_over_a_quotes_marks_or_outside_it_is_as_it_was_copied() {
+    pastes(&[
+        ("^> a\n> b\n", "> x\n> y\n", "> x\n> y\n^> a\n> b\n"),
+        ("> a\n^> b\n$> c\n", "> x\n> y\n", "> a\n> x\n> y\n^> c\n"),
+        ("O^ne.\n\n> a$b\n", "x\ny", "Ox\ny^b\n"),
+        ("> a^b\n\nE$nd.\n", "x\ny", "> ax\n> y^nd.\n"),
+        ("One.^\n\n> a\n", "\nx", "One.\nx^\n\n> a\n"),
+        ("- a^\n", "\nb", "- a\nb^\n"),
+        ("```\n> a^\n```\n", "\nb", "```\n> a\nb^\n```\n"),
+    ]);
+    // In Source it is the text pasted.
+    let mut app = at("> a^\n");
+    app.invoke(Cmd::ShowSource, target(&app, "/s/atlas/plan.md"));
+    app.paste("\nb");
+    assert_eq!(text_now(&app), "> a\nb\n");
+}
+
+/// A cell of a table in a quote takes a paste on its one line; one over
+/// more than the cell is of source, in the quote.
+#[test]
+fn a_paste_in_a_quotes_table_keeps_to_the_cell_or_the_quote() {
+    pastes(&[
+        ("> | a | b |\n> |---|---|\n> | 1^ | 2 |\n", "x\ny", "> | a | b |\n> |---|---|\n> | 1x y^ | 2 |\n"),
+        (
+            "> | a | b |\n> |---|---|\n> ^| 1 | 2 |$\n",
+            "| 3 | 4 |\n| 5 | 6 |",
+            "> | a | b |\n> |---|---|\n> | 3 | 4 |\n> | 5 | 6 |^\n",
+        ),
+    ]);
+}
+
 #[test]
 fn enter_and_tab_are_plain_where_no_list_or_quote_is() {
     each(

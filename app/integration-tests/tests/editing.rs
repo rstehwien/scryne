@@ -335,6 +335,45 @@ fn a_question_answered_with_add_comment_here_changes_the_file_only_there() {
     }
 }
 
+/// Spec 024 Editing 5 and 7 and Moving and scrolling 3 in the built `scry
+/// tui`: several lines pasted into an answer are all in its quote once
+/// saved, in a file with LF line breaks and in one with CRLF; the document
+/// fits, so its first row stays at the top; and a right-click in the answer
+/// offers a reply in place of another comment.
+#[test]
+fn several_lines_pasted_into_an_answer_are_all_in_its_quote() {
+    let sandbox = Sandbox::new();
+    let folder = sandbox.alpha.work.join("atlas");
+    let before = "# Questions\n\n1. Which one?\n\n1. And then?\n";
+    let files = [("001-lf-questions.md", "\n"), ("002-crlf-questions.md", "\r\n")];
+    for (name, ending) in files {
+        std::fs::write(folder.join(name), before.replace('\n', ending)).unwrap();
+    }
+    let tty = sandbox.started(170, 40);
+    tty.click(tty.shot().locate("atlas"));
+    tty.key(Key::Right);
+    for (name, ending) in files {
+        tty.click(tty.wait_for(&format!("· {name}")).locate(name));
+        tty.key(Key::Enter);
+        tty.wait_for(&format!("Input → document {name}"));
+        tty.click(tty.wait_for("And then?").locate("then?"));
+        tty.keys(&[Key::Ctrl('k'), Key::Char('e'), Key::Char('c')]);
+        tty.wait_for("Tab changes the label");
+        tty.paste("the first\n\n- as it is simpler");
+        let shot = tty.wait_for("> - as it is simpler");
+        assert!(shot.contains("Which one?"), "nothing is scrolled:\n{}", shot.text());
+        tty.right_click(shot.locate("as it is simpler"));
+        let shot = tty.wait_for("Reply to comment");
+        assert!(!shot.contains("Add comment here"), "{}", shot.text());
+        tty.key(Key::Esc);
+        tty.key(Key::Ctrl('s'));
+        tty.wait_for(&format!("Saved {name}"));
+        let answered = format!("{before}\n   > Decision: the first\n   > \n   > - as it is simpler\n");
+        let saved = std::fs::read_to_string(folder.join(name)).unwrap();
+        assert_eq!(saved, answered.replace('\n', ending), "{name}");
+    }
+}
+
 /// Spec 024 Changes from outside in the built `scry tui`: a file changed on
 /// its host while the cursor is in it is shown again with the cursor on the
 /// same text, and what is typed then lands there.

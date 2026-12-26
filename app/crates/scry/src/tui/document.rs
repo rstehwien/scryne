@@ -612,7 +612,8 @@ pub struct Document {
     /// click there act on: opening its line may have moved the text.
     pub pressed: Option<usize>,
     /// Edit's top row, when it is further down than the rows alone would
-    /// scroll, as it is to keep the cursor's row where it was.
+    /// scroll, as it is to keep the cursor's row where it was; never in a
+    /// document that fits in the view.
     pub over: usize,
     /// The server's text, read while editing, when it is not the base.
     pub server: Option<Content>,

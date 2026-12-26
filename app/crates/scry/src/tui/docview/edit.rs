@@ -16,7 +16,8 @@
 //! ([`before`]) and then scrolls so that the rows stay where they were:
 //! after a motion, the first row of what opens ([`moved`]); after a change,
 //! the row typed on ([`changed`]); after a click, the row under the pointer
-//! ([`hold`]).
+//! ([`hold`]). While all of the document fits in the view it is not scrolled
+//! at all, which drawing it sees to ([`draw`]).
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -369,11 +370,13 @@ pub(super) fn draw(
         *left = (*left).min(most);
         *left > 0
     });
-    // The end of the text is at the bottom at the least, unless that would
-    // move the row it was scrolled to keep.
+    // Where all of the text fits, its first row is at the top. Otherwise
+    // its end is at the bottom at the least, unless that would move the row
+    // it was scrolled to keep.
     let total = with_live(doc, |live| live.total()).unwrap_or(0);
     let least = total.saturating_sub(height);
-    let top = doc.scroll(Presentation::Preview).min(least.max(doc.over)).min(total.saturating_sub(1));
+    let most = if least == 0 { 0 } else { least.max(doc.over).min(total - 1) };
+    let top = doc.scroll(Presentation::Preview).min(most);
     doc.set_scroll(Presentation::Preview, top);
     doc.over = if top > least { top } else { 0 };
     let doc = &*doc;

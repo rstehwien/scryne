@@ -2054,7 +2054,8 @@ mod tests {
             labels(Kind::Edit, &file)[..2],
             [vec!["Cut", "Copy", "Copy as text", "Paste"], vec!["Toggle checkbox", "Add comment here"]]
         );
-        // Past the eight a menu holds, in its More….
+        // Past the eight a menu holds, in its More…; in a quote it is in
+        // place of Add comment here.
         assert!(context_more(Kind::Edit, &file).contains(&Cmd::Reply));
         let data = Item::File { workspace: "alpha".into(), path: "/s/data.json".into() };
         assert_eq!(labels(Kind::Preview, &data)[0], ["Copy"]);
