@@ -70,9 +70,14 @@ impl ChildDaemon {
 
     /// [`Self::spawn`] with another `scryned`, such as an installed one.
     pub fn spawn_program(world: &World, program: &Path) -> Self {
+        Self::spawn_command(world, Command::new(program))
+    }
+
+    /// [`Self::spawn`] with a command that runs `scryned` with the arguments
+    /// added to it.
+    fn spawn_command(world: &World, mut command: Command) -> Self {
         let log = world.root.join("scryned-serve.log");
         let stderr = std::fs::OpenOptions::new().create(true).append(true).open(&log).unwrap();
-        let mut command = Command::new(program);
         command.arg("serve");
         world.env(&mut command);
         command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(stderr);
@@ -89,7 +94,13 @@ impl ChildDaemon {
 
     /// [`Self::serve`] with another `scryned`, such as an installed one.
     pub fn serve_program(world: &World, program: &Path) -> Self {
-        let mut daemon = Self::spawn_program(world, program);
+        Self::serve_command(world, Command::new(program))
+    }
+
+    /// [`Self::serve`] with a command that runs `scryned` with the arguments
+    /// added to it, such as a shell that sets something up first.
+    pub fn serve_command(world: &World, command: Command) -> Self {
+        let mut daemon = Self::spawn_command(world, command);
         daemon.until_answering(world);
         daemon
     }

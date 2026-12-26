@@ -112,14 +112,13 @@ fn sigterm_ends_programs_that_ignore_the_hangup() {
 #[cfg(unix)]
 #[test]
 fn sessions_take_signals_that_the_daemon_was_started_ignoring() {
-    use std::os::unix::fs::PermissionsExt;
     let world = World::new();
-    let started = world.root.join("in-background");
-    let scryned = scryne_integration_tests::bin_dir().join("scryned");
-    std::fs::write(&started, format!("#!/bin/sh\ntrap '' INT QUIT HUP\nexec '{}' \"$@\"\n", scryned.display()))
-        .unwrap();
-    std::fs::set_permissions(&started, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let _daemon = ChildDaemon::serve_program(&world, &started);
+    // Not a script in a file: one just written can be busy, held open for
+    // writing by a process that another test is starting.
+    let mut started = std::process::Command::new("/bin/sh");
+    started.args(["-c", "trap '' INT QUIT HUP; exec \"$0\" \"$@\""]);
+    started.arg(scryne_integration_tests::bin_dir().join("scryned"));
+    let _daemon = ChildDaemon::serve_command(&world, started);
     login(&world);
     for signal in ["INT", "QUIT", "HUP"] {
         let survived = world.root.join(signal);
