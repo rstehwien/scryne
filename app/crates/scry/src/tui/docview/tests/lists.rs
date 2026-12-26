@@ -136,8 +136,6 @@ fn enter_in_a_quote_continues_its_marks() {
     );
 }
 
-/// The block decides what Enter and Tab do, not the characters a line
-/// starts with.
 /// Pastes into each text, whose selection is from `^` to `$` where it has
 /// one, in an LF and a CRLF file and as terminals send it; then one undo
 /// gives the text as it was.
@@ -236,6 +234,28 @@ fn a_paste_in_a_quotes_table_keeps_to_the_cell_or_the_quote() {
     ]);
 }
 
+/// Enter in the blanks a code line of a quote starts with goes on with the
+/// quote's marks, as further in the line.
+#[test]
+fn enter_in_the_indentation_of_quoted_code_stays_in_the_quote() {
+    each(
+        KeyCode::Enter,
+        &[
+            ("> ```\n> ^  x\n> ```\n", "> ```\n> \n> ^  x\n> ```\n"),
+            ("> ```\n>  ^ x\n> ```\n", "> ```\n>  \n>  ^ x\n> ```\n"),
+            ("> ```\n>^   x\n> ```\n", "> ```\n>\n>^   x\n> ```\n"),
+            ("> > ```\n> > ^  x\n> > ```\n", "> > ```\n> > \n> > ^  x\n> > ```\n"),
+            ("- > ```\n  > ^  x\n  > ```\n", "- > ```\n  > \n  > ^  x\n  > ```\n"),
+            // Among or before the marks a line is added as in Source.
+            ("> ```\n^>   x\n> ```\n", "> ```\n\n^>   x\n> ```\n"),
+            // Code in no quote.
+            ("```\n ^ x\n```\n", "```\n \n ^ x\n```\n"),
+        ],
+    );
+}
+
+/// The block decides what Enter and Tab do, not the characters a line
+/// starts with.
 #[test]
 fn enter_and_tab_are_plain_where_no_list_or_quote_is() {
     each(

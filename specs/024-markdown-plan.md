@@ -967,11 +967,16 @@ nothing that changed.
 Found and not changed:
 - Enter in the indentation of a code line in a quote (`> ^  x`) adds a line
   without the `>`, which ends the quote. It was there before this phase.
+  Fixed after it, in `docview/lists.rs` (`enter`), with
+  `enter_in_the_indentation_of_quoted_code_stays_in_the_quote`, which failed
+  first.
 - `sessions_take_signals_that_the_daemon_was_started_ignoring`
   (`integration-tests/tests/lifecycle.rs`) failed in the first full run with
   `Text file busy`. It writes a script and runs it at once; a process another
   test starts in between can still hold the file open for writing. The test
-  is unchanged since before this branch's code.
+  is unchanged since before this branch's code. Fixed after this phase: it
+  failed the same way once in 25 runs of `lifecycle.rs`, and now gives the
+  script to `/bin/sh` without a file.
 
 Checks: every command in AGENTS.md "Verification" passes; `cargo test
 --workspace` has 1562 passed, none failed or ignored, in the second full run,

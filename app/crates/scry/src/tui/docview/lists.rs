@@ -393,7 +393,12 @@ impl Around<'_> {
         if region.block.is_some_and(|block| verbatim(self.kind(block))) {
             let quotes = quotes?;
             let marks = &written[..quotes + blanks(&written[quotes..])];
-            return if from < at.start + marks.len() { None } else { new(marks.to_string()) };
+            let column = from - at.start;
+            // In a quote the blanks before the cursor go on, with its marks.
+            if column < marks.len() && (quotes == 0 || !self.past_marks(from, &containers)) {
+                return None;
+            }
+            return new(marks[..column.min(marks.len())].to_string());
         }
         // Before the mark a line is added above.
         self.past_marks(from, &containers).then(|| new(self.within(innermost)))?
