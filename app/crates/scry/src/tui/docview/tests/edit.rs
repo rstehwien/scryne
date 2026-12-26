@@ -707,6 +707,9 @@ fn any_order_of_keys_and_clicks_keeps_the_cursor_in_view_and_undoes() {
                 let doc = &app.docs()[&key()];
                 assert_eq!(doc.layout_generation(), Some(doc.generation), "{seed}, {step}");
                 assert!(app.cursor().is_some(), "{seed}, {step}: the cursor is in view: {:?}", doc.scroll);
+                let rendered = doc.rendered().unwrap();
+                assert_eq!(*doc.wide(), rendered.wide(), "{seed}, {step}");
+                assert_eq!(doc.laid_rows(), doc.rows(rendered), "{seed}, {step}");
             }
         }
         while app.docs()[&key()].buffer.as_ref().unwrap().can_undo() {
@@ -714,4 +717,231 @@ fn any_order_of_keys_and_clicks_keeps_the_cursor_in_view_and_undoes() {
         }
         assert_eq!(text_now(&app), text, "{seed}");
     }
+}
+
+/// Runs every job but the layout of the whole document, which stays wanted.
+/// False when none was asked for.
+fn hold_back(app: &mut App) -> bool {
+    let mut held = false;
+    for effect in app.reconcile() {
+        let Effect::Render(job) = effect else { continue };
+        if job.what == render::For::Preview {
+            held = true;
+            continue;
+        }
+        let outcome = render::run(job.work, &job.cancel, &Limits::default());
+        app.rendered(Done { doc: job.doc, what: job.what, stamp: job.stamp, outcome });
+    }
+    held
+}
+
+/// The view's cells as drawn.
+fn cells(app: &mut App) -> Vec<ratatui::buffer::Cell> {
+    let drawn = buffer(app);
+    let area = app.shown_documents()[0].area;
+    let xs = move |y| (area.x..area.right()).map(move |x| (x, y));
+    (area.y..area.bottom()).flat_map(xs).map(|at| drawn[at].clone()).collect()
+}
+
+/// The view of a document just opened with this one's text, cursor and top.
+fn as_opened(app: &App) -> App {
+    let mut other = edit(&text_now(app));
+    let from = &app.docs()[&key()];
+    let (cursor, top, over) = (cursor(app), top(app), from.over);
+    let doc = other.documents_mut().get_mut(&key()).unwrap();
+    doc.buffer.as_mut().unwrap().set_cursor(cursor);
+    doc.placed = true;
+    doc.set_scroll(Presentation::Preview, top);
+    doc.over = over;
+    other
+}
+
+/// 024 Speed: with the layout of the whole held back, what is drawn after
+/// each key is what a layout of the text draws, colours too: typing, Enter,
+/// Backspace over a line break, leaving what was edited, undo, redo and
+/// Replace all. When the whole arrives nothing moves.
+#[test]
+fn what_is_drawn_is_right_while_the_layout_of_the_whole_is_held_back() {
+    let text = format!("{MIXED}\nOne **more**.\n\n> said\n> again\n\n```rust\nlet b = \"two\";\n```\n\nEnd.\n");
+    let char = |c| (KeyCode::Char(c), NONE);
+    let down = (KeyCode::Down, NONE);
+    let enter = (KeyCode::Enter, NONE);
+    let back = (KeyCode::Backspace, NONE);
+    let (undo, redo) = ((KeyCode::Char('z'), CTRL), (KeyCode::Char('y'), CTRL));
+    let steps = [
+        ("typing in a paragraph", "text and", vec![char('*'), char('x'), char('*'), char(' '), undo, undo, redo]),
+        ("leaving it", "and\n", vec![char('`'), char('a'), char('`'), down, down, down, down]),
+        ("a paragraph split and joined", "text", vec![enter, enter, down, (KeyCode::Up, NONE), back, back]),
+        ("two blocks joined", "One **more", vec![back, back, down, down, undo]),
+        ("a new list item", "wo\n", vec![(KeyCode::End, NONE), enter, char('-'), char(' '), char('n'), down, down]),
+        ("a heading made and unmade", "Last.", vec![char('#'), char(' '), down, undo, undo]),
+        (
+            "code edited and left",
+            "a = 1",
+            vec![char('f'), enter, char('/'), char('/'), (KeyCode::Up, NONE), down, down, down, down],
+        ),
+        (
+            "a table begun",
+            "End.",
+            vec![char('|'), char('a'), char('|'), enter, char('|'), char('-'), char('|'), enter, enter],
+        ),
+    ];
+    for (name, needle, keys) in steps {
+        let mut app = edit(&text);
+        go(&mut app, needle);
+        draw(&mut app);
+        let mut held = false;
+        for (step, (code, modifiers)) in keys.into_iter().enumerate() {
+            press_with(&mut app, code, modifiers);
+            draw(&mut app);
+            held |= hold_back(&mut app);
+            let mut fresh = as_opened(&app);
+            assert_eq!(view(&mut app), view(&mut fresh), "{name}, step {step}");
+            assert!(cells(&mut app) == cells(&mut fresh), "{name}, step {step}: other colours");
+        }
+        assert!(held, "{name}: the layout of the whole was wanted, and never came");
+        let shown = cells(&mut app);
+        settle(&mut app);
+        assert!(cells(&mut app) == shown, "{name}: nothing moves when it comes");
+    }
+
+    // Replace all, changes far apart as one.
+    let mut app = edit(&text);
+    press_with(&mut app, KeyCode::Char('h'), CTRL);
+    typed(&mut app, "ore");
+    press(&mut app, KeyCode::Tab);
+    typed(&mut app, "o*r*e");
+    hold_back(&mut app);
+    press_with(&mut app, KeyCode::Char('a'), KeyModifiers::ALT);
+    assert!(text_now(&app).contains("One **mo*r*e**."), "{}", text_now(&app));
+    for undone in [false, true] {
+        if undone {
+            press(&mut app, KeyCode::Esc);
+            press_with(&mut app, KeyCode::Char('z'), CTRL);
+            assert_eq!(text_now(&app), text);
+        }
+        draw(&mut app);
+        hold_back(&mut app);
+        let shown = view(&mut app);
+        settle(&mut app);
+        assert_eq!(view(&mut app), shown);
+        assert_eq!(shown.iter().filter(|row| **row == "One **more**.").count(), usize::from(undone), "{shown:?}");
+    }
+}
+
+/// A read of the file, as after a change on disk, comes back with `text`.
+fn read_again(app: &mut App, text: &str, revision: &str) {
+    app.documents_mut().get_mut(&key()).unwrap().recheck = true;
+    draw(app);
+    let effects = app.reconcile();
+    let [(request, ..)] = reads(&effects)[..] else { panic!("a read") };
+    bytes(app, request, text, revision);
+}
+
+/// 024 Changes from outside: a file changed on disk is shown with the
+/// cursor on the text it was on and the row it was on, before its layout
+/// comes and after; with no cursor in view, the text at the top stays.
+#[test]
+fn a_file_changed_on_disk_keeps_the_cursor_on_its_text_and_its_row() {
+    let text = (1..=60).map(|n| format!("Para {n} of **many**.")).collect::<Vec<_>>().join("\n\n") + "\n";
+    let mut app = edit(&text);
+    go(&mut app, "30 of");
+    settle(&mut app);
+    let row = view(&mut app).iter().position(|row| row == "Para 30 of **many**.").unwrap();
+    let more = format!(
+        "# New\n\n- a\n- b\n\n{}",
+        text.replace("Para 25 of **many**.\n\n", "").replace("Para 40", "Para forty")
+    );
+    read_again(&mut app, &more, "rev2");
+    for _ in 0..2 {
+        assert_eq!(cursor(&app), more.find("30 of").unwrap());
+        assert_eq!(view(&mut app)[row], "Para 30 of **many**.");
+        assert_eq!(app.docs()[&key()].state, State::Following);
+        settle(&mut app);
+    }
+
+    // Its line changed: the cursor stays in it.
+    let other = more.replace("Para 30 of", "The paragraph 30 of");
+    read_again(&mut app, &other, "rev3");
+    assert_eq!(cursor(&app), other.find("30 of").unwrap());
+    assert_eq!(view(&mut app)[row], "The paragraph 30 of **many**.");
+    // Its line gone: near where it was.
+    let gone = other.replace("The paragraph 30 of **many**.\n\n", "");
+    read_again(&mut app, &gone, "rev4");
+    let near = app.docs()[&key()].buffer.as_ref().unwrap().position(cursor(&app)).0;
+    let line = gone.lines().position(|line| line.starts_with("Para 31")).unwrap();
+    assert!(near.abs_diff(line) <= 2, "{near} is not near {line}");
+
+    // The cursor scrolled out of view: the top stays.
+    settle(&mut app);
+    app.scroll_document(&key(), 40);
+    let first = view(&mut app)[0].clone();
+    assert!(!first.is_empty() || !view(&mut app)[1].is_empty());
+    let last = format!("Before all.\n\n{gone}");
+    let shown = view(&mut app);
+    read_again(&mut app, &last, "rev5");
+    assert_eq!(view(&mut app), shown);
+    settle(&mut app);
+    assert_eq!(view(&mut app), shown);
+}
+
+/// 024 Changes from outside: a draft is never changed by the file on disk;
+/// what changed is kept for Review.
+#[test]
+fn a_draft_in_edit_whose_file_changed_goes_to_review() {
+    let mut app = edit(MIXED);
+    go(&mut app, "bold");
+    typed(&mut app, "very ");
+    let (draft, at) = (text_now(&app), cursor(&app));
+    settle(&mut app);
+    let shown = view(&mut app);
+    read_again(&mut app, "# Notes\n\nOther.\n", "rev2");
+    settle(&mut app);
+    assert_eq!((text_now(&app), cursor(&app)), (draft, at));
+    assert_eq!(view(&mut app), shown);
+    assert_eq!(app.docs()[&key()].state, State::Editing);
+    assert!(draw(&mut app).contains("File changed on server · Review changes"));
+    app.invoke(Cmd::ReviewChanges, target(&app, PATH));
+    let review = draw(&mut app);
+    assert!(review.contains("nothing is merged") && review.contains("Other."), "{review}");
+    assert!(review.contains("**very bold**"), "{review}");
+}
+
+/// A block scrolled sideways stays so while blocks are added before it, and
+/// when the layout of the whole comes.
+#[test]
+fn typing_above_a_block_scrolled_sideways_leaves_it_where_it_is() {
+    let wide = (0..60).map(|n| format!("word{n:03}")).collect::<Vec<_>>().join(" ");
+    let mut app = edit(&format!("One two.\n\nThree.\n\nFour.\n\n```\n{wide}\n```\n\nLast.\n"));
+    let block = *app.docs()[&key()].wide().keys().next().expect("a wide block");
+    app.documents_mut().get_mut(&key()).unwrap().block_hscroll.insert(block, 18);
+    let code = view(&mut app).into_iter().find(|row| row.contains("word005")).unwrap();
+    assert!(!code.contains("word000"), "{code}");
+    go(&mut app, "two");
+    for enter in [false, true, true] {
+        if enter {
+            press(&mut app, KeyCode::Enter);
+        } else {
+            typed(&mut app, "x");
+        }
+        assert!(view(&mut app).contains(&code), "held back: {:?}", view(&mut app));
+        settle(&mut app);
+        assert!(view(&mut app).contains(&code), "the whole: {:?}", view(&mut app));
+    }
+}
+
+/// Source's top line stays the text it was when the file changes on disk.
+#[test]
+fn a_file_changed_on_disk_keeps_sources_top_line() {
+    let text = (1..=80).map(|n| format!("Line {n}.")).collect::<Vec<_>>().join("\n") + "\n";
+    let mut app = edit(&text);
+    app.invoke(Cmd::ShowSource, target(&app, PATH));
+    settle(&mut app);
+    app.scroll_document(&key(), 30);
+    let shown = view(&mut app);
+    assert!(shown[0].ends_with("Line 31."), "{shown:?}");
+    read_again(&mut app, &format!("New.\nNew too.\n{text}"), "rev2");
+    settle(&mut app);
+    let first = view(&mut app)[0].clone();
+    assert!(first.ends_with("33 Line 31."), "{first}");
 }

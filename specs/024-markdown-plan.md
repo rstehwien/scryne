@@ -319,15 +319,15 @@ Deviations and limits:
 Goal: a typed character is drawn at once however long the document is, and the file changing on disk never loses the user's place.
 
 ### Tasks
-- [ ] Edits since the last layout shift its ranges, and the open region is
+- [x] Edits since the last layout shift its ranges, and the open region is
       drawn from the buffer.
-- [ ] Leaving an edited region before its new layout is ready formats that
+- [x] Leaving an edited region before its new layout is ready formats that
       block alone.
-- [ ] Rows and widths are kept per layout instead of made again several times
+- [x] Rows and widths are kept per layout instead of made again several times
       for each draw.
-- [ ] Undo, redo and Replace all, which edit away from the cursor, use the
+- [x] Undo, redo and Replace all, which edit away from the cursor, use the
       same path or wait for a new layout.
-- [ ] Following file: the cursor stays on its text where that still exists. A
+- [x] Following file: the cursor stays on its text where that still exists. A
       draft with a changed file goes to Review.
 
 ### Acceptance criteria
@@ -350,6 +350,91 @@ Goal: a typed character is drawn at once however long the document is, and the f
 ### Notes
 - A full layout of 5,000 lines (348 KB) took 16 ms in a release build on the
   developer's Linux machine.
+
+### Evidence
+
+Modules changed:
+- New `tui/markdown/splice.rs`: `Rendered::follow` lays out the blocks around
+  a change alone and moves the rest by bytes, lines, pieces and blocks; where
+  that cannot be told it lays out all of them. Code is not highlighted there:
+  unchanged blocks keep their colours, and an edited one gets them when drawn
+  and no longer open.
+- New `tui/change.rs`: what changed between two texts, and where a place in
+  one is in the other.
+- `tui/markdown.rs`: `render` lays out a part of a document as well as the
+  whole; `Rendered` has its text, link definitions and uncoloured blocks.
+- `tui/document.rs`: rows, widths and the open region are kept per layout, so
+  `preview` and `pictures` change only through methods. `publish` maps the
+  cursor, Edit's top and Source's top to the new text.
+- `tui/docview/edit.rs`: `relay` follows the change in place of laying out the
+  whole, and stamps the result `partial`, so the job for the whole is still
+  asked for. Typing, undo, redo and Replace all go through it. `held` keeps
+  the cursor's row, or the top, when the whole arrives or the file changes.
+- `tui/docview.rs`, `docview/live.rs`, `docview/text.rs`, `editing.rs`: read
+  what is kept.
+
+Time from a key to the finished draw, median / worst of 20 keys (5 in debug
+before), layout jobs held back, on the developer's 32-thread Linux machine,
+which is not the slowest daily one:
+
+| Cursor in | Debug before | Debug after | Release before | Release after |
+| --- | --- | --- | --- | --- |
+| paragraph, top | 710.0 / 710.8 ms | 3.1 / 3.4 ms | 73.8 / 75.5 ms | 0.3 / 0.4 ms |
+| paragraph, middle | 712.9 / 719.6 ms | 3.5 / 3.5 ms | 74.0 / 74.8 ms | 0.3 / 0.3 ms |
+| list, middle | 710.5 / 718.8 ms | 3.3 / 3.4 ms | 73.8 / 75.4 ms | 0.3 / 0.3 ms |
+| table, middle | 711.6 / 712.7 ms | 2.9 / 2.9 ms | 72.7 / 74.5 ms | 0.2 / 0.3 ms |
+| code block of 300 lines | 722.6 / 723.0 ms | 6.6 / 6.7 ms | 73.2 / 76.2 ms | 0.5 / 0.6 ms |
+| end | 712.2 / 717.2 ms | 2.7 / 2.9 ms | 72.6 / 74.3 ms | 0.2 / 0.3 ms |
+
+The slowest place is 60 times under the 30 ms limit in release, and 4 times in
+debug. The limit was not loosened, and no count of blocks was needed beside
+it. Measured once, not kept as a test: a document that is one block of 5,000
+lines takes 5.6 / 6.7 ms (a list) and 2.2 / 3.7 ms (code) in release, and
+54.2 / 55.2 ms and 36.0 / 60.0 ms in debug.
+
+Tests added:
+- `docview/tests/speed.rs`,
+  `a_typed_character_in_a_document_of_5000_lines_is_drawn_within_30_ms`: seen
+  failing first, at the times above.
+- `docview/tests/edit.rs`:
+  `what_is_drawn_is_right_while_the_layout_of_the_whole_is_held_back`,
+  `a_file_changed_on_disk_keeps_the_cursor_on_its_text_and_its_row`,
+  `a_file_changed_on_disk_keeps_sources_top_line`,
+  `a_draft_in_edit_whose_file_changed_goes_to_review`,
+  `typing_above_a_block_scrolled_sideways_leaves_it_where_it_is`. The last was
+  seen failing and found a fault. The first two came after the code, and were
+  seen to fail with the part they hold taken out. The other two passed as
+  written; Review was already there.
+- `markdown/splice.rs`:
+  `after_any_edits_a_layout_is_that_of_the_text_but_where_their_meaning_reaches`
+  (24 fixed seeds of 50 edits; a failure prints seed, step, edit and text),
+  `a_layout_follows_an_edit_in_every_kind_of_block`,
+  `a_short_text_or_one_all_changed_is_laid_out_whole`,
+  `code_keeps_its_colours_and_edited_code_gets_them_when_asked`,
+  `code_too_long_to_highlight_while_drawing_stays_plain`. The first found
+  several faults, among them front matter closed far down, lists that end
+  before other text, and a removed link definition still in use. It was also
+  run once with 2,000 seeds, and passed.
+- `change.rs`: three on changes and following a place.
+- `integration-tests/tests/editing.rs`:
+  `a_file_changed_on_its_host_keeps_the_cursor_on_its_text_in_edit`.
+
+Tests changed: `any_order_of_keys_and_clicks_keeps_the_cursor_in_view_and_undoes`
+also checks that the kept rows and widths are those of the layout. No
+expectation changed.
+
+Checks: every command in AGENTS.md "Verification" passes; `cargo test
+--workspace` has 1503 passed, none failed or ignored.
+
+Deviations and limits:
+- Until the whole layout arrives, a code fence, HTML, or the definition of a
+  link or footnote affects only the blocks laid out again, as the spec allows.
+- The block after a change is laid out again too, since a list or paragraph
+  may join it. An undo or Replace all that touches both ends of a document
+  lays out nearly all of it before the draw.
+- An edited code block over 32 KiB stays uncoloured until the whole layout.
+- When the file changes, the cursor's row stays, so lines added above it are
+  scrolled past the top. A selection is dropped, as before.
 
 ## Phase 05 - Table cells and pictures
 

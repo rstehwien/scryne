@@ -267,6 +267,31 @@ fn typing_in_a_formatted_paragraph_saves_only_what_was_typed() {
     assert_eq!(saved, before.replace("** words", "** typed words").into_bytes());
 }
 
+/// Spec 024 Changes from outside in the built `scry tui`: a file changed on
+/// its host while the cursor is in it is shown again with the cursor on the
+/// same text, and what is typed then lands there.
+#[test]
+fn a_file_changed_on_its_host_keeps_the_cursor_on_its_text_in_edit() {
+    let sandbox = Sandbox::new();
+    let readme = sandbox.alpha.work.join("atlas").join("README.md");
+    let before = "A fixture repository for the Scry TUI\n\nSome **bold** words.\n\nlast\n";
+    std::fs::write(&readme, before).unwrap();
+    let tty = sandbox.started(120, 32);
+    open_readme(&tty);
+    tty.click(tty.wait_for("Some bold words.").locate("words."));
+    tty.wait_for("Some **bold** words.");
+    let after = before.replace("Some", "# Added elsewhere\n\n- one\n- two\n\nSome").replace("last", "the end");
+    std::fs::write(&readme, &after).unwrap();
+    // Its row stays, so what was added above is scrolled past the top.
+    let shot = tty.wait_for("the end");
+    assert!(shot.contains("Some **bold** words."), "its line is still open:\n{}", shot.text());
+    tty.type_text("typed ");
+    tty.wait_for("Some **bold** typed words.");
+    tty.key(Key::Ctrl('s'));
+    tty.wait_for("Saved README.md");
+    assert_eq!(std::fs::read_to_string(&readme).unwrap(), after.replace("** words", "** typed words"));
+}
+
 /// The rows of `shot` holding each of `entries`, one after another.
 fn consecutive(shot: &Shot, entries: &[&str]) -> bool {
     let lines = shot.lines();

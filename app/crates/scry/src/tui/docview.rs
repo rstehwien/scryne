@@ -257,7 +257,7 @@ impl Documents {
     pub(super) fn toggle_graphics(&mut self) -> bool {
         self.settings.graphics = !self.settings.graphics;
         for doc in self.docs.values_mut() {
-            doc.pictures.clear();
+            doc.clear_pictures();
             for (what, (_, cancel)) in &doc.jobs {
                 if matches!(what, For::Visual(_)) {
                     cancel.cancel();
@@ -572,12 +572,11 @@ impl App {
             Presentation::Diff => doc.diff_hscroll = doc.diff_hscroll.saturating_add_signed(delta),
             Presentation::Preview => {
                 let Some(rendered) = doc.rendered() else { return };
-                let rows = doc.rows(rendered);
                 let block = row
-                    .and_then(|row| rows.get(row))
+                    .and_then(|row| doc.laid_rows().get(row))
                     .and_then(|shown| rendered.pieces.get(shown.piece()))
                     .and_then(Piece::block)
-                    .filter(|block| rendered.wide().contains_key(block));
+                    .filter(|block| doc.wide().contains_key(block));
                 if let Some(block) = block {
                     let left = doc.block_hscroll.entry(block).or_insert(0);
                     *left = left.saturating_add_signed(delta);
@@ -801,7 +800,7 @@ impl App {
                     jobs.extend(highlight_job(doc, key, &text, &hint, &styles));
                 }
                 let stamp = edit::stamp(generation, width, &styles);
-                let made = doc.preview.as_ref().map(|made| made.stamp.clone());
+                let made = doc.preview().map(|made| made.stamp.clone());
                 jobs.extend(doc.job(key, For::Preview, &stamp, made.as_deref(), || Work::Markdown {
                     text,
                     width,
@@ -811,10 +810,10 @@ impl App {
                 for (embed, place) in embeds.into_iter().zip(places) {
                     let visual = visual_key(&embed);
                     if let Some(off) = off {
-                        doc.pictures.insert(visual, ("off".into(), Slot::Failed(off.to_string())));
+                        doc.set_picture(visual, "off".into(), Slot::Failed(off.to_string()));
                         continue;
                     }
-                    let made = doc.pictures.get(&visual).map(|(stamp, _)| stamp.clone());
+                    let made = doc.picture(&visual).map(|(stamp, _)| stamp.clone());
                     match embed {
                         Embed::Mermaid { source } => {
                             let picker = picker.clone();
@@ -827,14 +826,14 @@ impl App {
                         }
                         Embed::Image { .. } => match place {
                             Err(reason) => {
-                                doc.pictures.insert(visual, ("never".into(), Slot::Failed(reason)));
+                                doc.set_picture(visual, "never".into(), Slot::Failed(reason));
                             }
                             Ok((host, location)) => match doc.assets.get(&host) {
                                 None => reads.push((host, location)),
                                 Some(Asset::Reading(_)) => {}
                                 Some(Asset::Failed(reason)) => {
                                     let reason = reason.clone();
-                                    doc.pictures.insert(visual, ("never".into(), Slot::Failed(reason)));
+                                    doc.set_picture(visual, "never".into(), Slot::Failed(reason));
                                 }
                                 Some(Asset::Ready(bytes)) => {
                                     let (bytes, picker) = (bytes.clone(), picker.clone());
@@ -855,7 +854,7 @@ impl App {
                 {
                     let folds = data::stamp(&doc.folded);
                     let stamp = format!("{generation} {width} {folds} {ascii} {}", styles.stamp());
-                    let made = doc.preview.as_ref().map(|made| made.stamp.clone());
+                    let made = doc.preview().map(|made| made.stamp.clone());
                     let folded = doc.folded.clone();
                     jobs.extend(doc.job(key, For::Preview, &stamp, made.as_deref(), || Work::Data {
                         text,
@@ -873,7 +872,7 @@ impl App {
                     && text.len() <= data::FORMAT_LIMIT
                 {
                     let stamp = format!("{generation} {width} {ascii} {}", styles.stamp());
-                    let made = doc.preview.as_ref().map(|made| made.stamp.clone());
+                    let made = doc.preview().map(|made| made.stamp.clone());
                     jobs.extend(doc.job(key, For::Preview, &stamp, made.as_deref(), || Work::Table {
                         text,
                         delimiter,
@@ -888,7 +887,7 @@ impl App {
                     let folds = data::stamp(&doc.folded);
                     let set = glyphs.set();
                     let stamp = format!("{generation} {width} {folds} {set:?} {}", styles.stamp());
-                    let made = doc.preview.as_ref().map(|made| made.stamp.clone());
+                    let made = doc.preview().map(|made| made.stamp.clone());
                     let (listing, folded) = (listing.clone(), doc.folded.clone());
                     jobs.extend(doc.job(key, For::Preview, &stamp, made.as_deref(), || Work::Archive {
                         listing,
@@ -903,13 +902,13 @@ impl App {
                 // The daemon's image, fitted to the rows above the details.
                 let visual = "document".to_string();
                 if let Some(off) = off {
-                    doc.pictures.insert(visual, ("off".into(), Slot::Failed(off.to_string())));
+                    doc.set_picture(visual, "off".into(), Slot::Failed(off.to_string()));
                 } else if let Some(Remote::Preview(preview)) = &doc.remote
                     && let Some(png) = &preview.image
                 {
                     let rows = media::picture_rows(height, noted);
                     let stamp = format!("{generation} {width}x{rows} {protocol}");
-                    let made = doc.pictures.get(&visual).map(|(stamp, _)| stamp.clone());
+                    let made = doc.picture(&visual).map(|(stamp, _)| stamp.clone());
                     let bytes = png.clone();
                     jobs.extend(doc.job(key, For::Visual(visual), &stamp, made.as_deref(), || Work::Image {
                         bytes,
@@ -923,10 +922,10 @@ impl App {
             (Presentation::Preview, Format::Image { svg }) => {
                 let visual = "document".to_string();
                 if let Some(off) = off {
-                    doc.pictures.insert(visual, ("off".into(), Slot::Failed(off.to_string())));
+                    doc.set_picture(visual, "off".into(), Slot::Failed(off.to_string()));
                 } else {
                     let stamp = format!("{generation} {width}x{height} {protocol}");
-                    let made = doc.pictures.get(&visual).map(|(stamp, _)| stamp.clone());
+                    let made = doc.picture(&visual).map(|(stamp, _)| stamp.clone());
                     let bytes = content.map(|content| content.bytes).unwrap_or_default();
                     jobs.extend(doc.job(key, For::Visual(visual), &stamp, made.as_deref(), || Work::Image {
                         bytes,
@@ -1019,6 +1018,8 @@ impl App {
     pub(super) fn read_done(&mut self, request: u64, outcome: Result<Fetched, String>) {
         match self.documents_mut().reads.remove(&request) {
             Some(Pending::Document(key)) => {
+                let editing = self.showing(&key) == Showing::Edit;
+                let (styles, height) = (self.styles().clone(), self.view_height(&key));
                 let Some(doc) = self.documents_mut().get_mut(&key) else { return };
                 if doc.reading != Some(request) {
                     return;
@@ -1038,8 +1039,17 @@ impl App {
                     }
                     // Following file: the new text replaces the shown text.
                     Ok(Fetched::Bytes(version, bytes)) => {
-                        let top = top_of(doc, &key.1);
+                        if editing {
+                            edit::relay(doc, &styles);
+                        }
+                        let held = if editing { edit::held(doc, height) } else { None };
+                        let top = held.map(edit::Held::offset).or_else(|| top_of(doc, &key.1));
                         doc.publish(Content::new(version, bytes), top);
+                        if let Some(held) = held {
+                            let moved = doc.anchor.take();
+                            edit::relay(doc, &styles);
+                            held.keep(doc, moved);
+                        }
                     }
                     Ok(Fetched::TooLarge(version)) => {
                         doc.content = None;
@@ -1292,11 +1302,20 @@ impl App {
     pub fn rendered(&mut self, done: Done) {
         let key = done.doc.clone();
         let editing = document::format_of(&key.1) == Format::Markdown;
+        let height = self.view_height(&key);
         if let Some(doc) = self.documents_mut().get_mut(&key) {
-            // Laid out at another width, Edit keeps its top.
-            let top = if editing { edit::top(doc) } else { None };
+            // Laid out at another width, Edit keeps its top; at the same, as
+            // after typing, the cursor's row.
+            let width = |doc: &Document| doc.rendered().map(|rendered| rendered.width);
+            let (top, before) = (if editing { edit::top(doc) } else { None }, width(doc));
+            let held = if editing && doc.anchor.is_none() { edit::held(doc, height) } else { None };
             let laid_out = doc.finished(done);
-            if laid_out && doc.anchor.is_none() {
+            if laid_out
+                && width(doc) == before
+                && let Some(held) = held
+            {
+                held.keep(doc, None);
+            } else if laid_out && doc.anchor.is_none() {
                 doc.anchor = top;
             }
             settle(doc, editing);
@@ -1702,13 +1721,13 @@ impl App {
             (Presentation::Preview, Format::Data | Format::Table | Format::Archive) => {
                 let scrolled = draw_preview(doc, area, buf, (&styles, &matches), focused);
                 if let Some(rendered) = doc.rendered() {
-                    let rows = doc.rows(rendered);
+                    let rows = doc.laid_rows();
                     let top = doc.scroll(Presentation::Preview);
                     // The rows above a pinned bar sideways, when there is one.
-                    hits = (0..rows_area(rendered, area).height)
+                    hits = (0..rows_area(doc, area).height)
                         .map(|y| {
                             let row = top + usize::from(y);
-                            let source = Some((area.x, left_of(doc, rendered, &rows, row)));
+                            let source = Some((area.x, left_of(doc, rendered, rows, row)));
                             (Rect { y: area.y + y, height: 1, ..area }, Hit::Doc { tab, row, source })
                         })
                         .collect();
@@ -1795,7 +1814,7 @@ impl App {
             }
             let rows = media::picture_rows(area.height, noted).min(area.bottom().saturating_sub(y));
             let room = Rect { y, height: rows, ..area };
-            let said = match self.docs().get(key).and_then(|doc| doc.pictures.get("document")).map(|(_, slot)| slot) {
+            let said = match self.docs().get(key).and_then(|doc| doc.picture("document")).map(|(_, slot)| slot) {
                 Some(Slot::Ready(picture)) => {
                     SlicedImage::new(&picture.protocol, SignedPosition { x: 0, y: 0 }).render(room, buf);
                     y += picture.rows.min(rows);
@@ -1920,16 +1939,14 @@ fn top_of(doc: &Document, path: &str) -> Option<usize> {
 /// The source offset Preview shows at its top.
 fn preview_top(doc: &Document) -> Option<usize> {
     let rendered = doc.rendered()?;
-    let rows = doc.rows(rendered);
-    Document::row_offset(rendered, &rows, doc.scroll(Presentation::Preview))
+    Document::row_offset(rendered, doc.laid_rows(), doc.scroll(Presentation::Preview))
 }
 
 /// The view row of Preview's cursor and the source byte it is on.
 fn preview_cursor(doc: &Document) -> Option<(usize, usize)> {
     let rendered = doc.rendered()?;
     let buffer = text::current(doc, Showing::Preview)?;
-    let rows = doc.rows(rendered);
-    let row = text::row_of(&rows, buffer.position(buffer.cursor()).0)?;
+    let row = text::row_of(doc.laid_rows(), buffer.position(buffer.cursor()).0)?;
     Some((row, text::source_at(rendered, buffer, buffer.cursor())?))
 }
 
@@ -1950,12 +1967,11 @@ fn settle(doc: &mut Document, editing: bool) {
     }
     let current = format!("{} ", doc.generation);
     let Some(rendered) =
-        doc.preview.as_ref().filter(|made| made.stamp.starts_with(&current)).and_then(|made| made.value.as_ref().ok())
+        doc.preview().filter(|made| made.stamp.starts_with(&current)).and_then(|made| made.value.as_ref().ok())
     else {
         return;
     };
-    let rows = doc.rows(rendered);
-    let top = doc.anchor.map(|anchor| Document::row_at(rendered, &rows, anchor));
+    let top = doc.anchor.map(|anchor| Document::row_at(rendered, doc.laid_rows(), anchor));
     let pick = doc.pick.map(|pick| text::spot(rendered, pick));
     let kept = doc
         .recaret
@@ -2358,8 +2374,9 @@ fn draw_diff(
 /// The rows Preview draws its lines on: all of `area`, less the bottom row
 /// when a pinned block, a table, is wider than the view and has its bar
 /// sideways there.
-fn rows_area(rendered: &super::markdown::Rendered, area: Rect) -> Rect {
-    let pinned = rendered.pinned.is_some_and(|block| rendered.wide().contains_key(&block));
+fn rows_area(doc: &Document, area: Rect) -> Rect {
+    let pinned = doc.rendered().and_then(|rendered| rendered.pinned);
+    let pinned = pinned.is_some_and(|block| doc.wide().contains_key(&block));
     if pinned && area.height > 1 { Rect { height: area.height - 1, ..area } } else { area }
 }
 
@@ -2379,8 +2396,8 @@ fn draw_preview(
     (styles, matches): (&Styles, &[Range<usize>]),
     focused: bool,
 ) -> Scrolled {
-    let rows = match doc.preview.as_ref().map(|made| &made.value) {
-        Some(Ok(rendered)) => doc.rows(rendered),
+    let rows = match doc.preview().map(|made| &made.value) {
+        Some(Ok(_)) => doc.laid_rows().to_vec(),
         Some(Err(reason)) => {
             let text = format!("Preview could not lay it out ({reason}); Ctrl+K e s shows Source.");
             Paragraph::new(Line::styled(text, muted(styles))).wrap(Wrap { trim: false }).render(area, buf);
@@ -2394,9 +2411,9 @@ fn draw_preview(
     // Code blocks and tables wider than the view scroll sideways, each on
     // its own, kept within its widest line. A pinned block's bar is on the
     // bottom row, as Source's is, and the lines are drawn above it.
-    let wide = doc.rendered().map(super::markdown::Rendered::wide).unwrap_or_default();
+    let wide = doc.wide().clone();
     let full = area;
-    let area = doc.rendered().map_or(area, |rendered| rows_area(rendered, area));
+    let area = rows_area(doc, area);
     let pinned = doc.rendered().and_then(|rendered| rendered.pinned).filter(|_| area.height < full.height);
     let cursor = text::preview(doc).map(|buffer| buffer.position(buffer.cursor()));
     let cursor_row = cursor.and_then(|(line, _)| text::row_of(&rows, line));
@@ -2440,7 +2457,7 @@ fn draw_preview(
             scrolled.sideways.push((bar, Some(block)));
         }
     }
-    let Some(Ok(rendered)) = doc.preview.as_ref().map(|made| &made.value) else { return scrolled };
+    let Some(Ok(rendered)) = doc.preview().map(|made| &made.value) else { return scrolled };
     let caret = text::current(doc, Showing::Preview);
     let mut layer = Layer::new(doc, rendered, styles, &wide, area);
     for (row, shown) in rows.iter().enumerate().skip(top).take(usize::from(area.height)) {
@@ -2522,7 +2539,7 @@ impl<'a> Layer<'a> {
             }
             (Row::Picture { piece, row }, Some(Piece::Visual(visual))) => {
                 if self.pictured.insert(*piece)
-                    && let Some((_, Slot::Ready(picture))) = self.doc.pictures.get(&visual_key(&visual.embed))
+                    && let Some((_, Slot::Ready(picture))) = self.doc.picture(&visual_key(&visual.embed))
                 {
                     // Where the picture's first row is, above the area when scrolled.
                     let position = SignedPosition { x: 1, y: i16::try_from(at - i64::from(*row)).unwrap_or(i16::MIN) };
@@ -2546,11 +2563,11 @@ impl<'a> Layer<'a> {
 
 /// An image file's Preview: its picture, or why not.
 fn draw_picture(doc: &mut Document, area: Rect, buf: &mut Buffer, styles: &Styles) -> Scrolled {
-    match doc.pictures.get("document").map(|(_, slot)| slot) {
+    match doc.picture("document").map(|(_, slot)| slot) {
         Some(Slot::Ready(picture)) => {
             let rows = usize::from(picture.rows);
             let top = clamp(doc, Presentation::Preview, rows, area.height);
-            if let Some((_, Slot::Ready(picture))) = doc.pictures.get("document") {
+            if let Some((_, Slot::Ready(picture))) = doc.picture("document") {
                 let position = SignedPosition { x: 0, y: i16::try_from(-signed(top)).unwrap_or(i16::MIN) };
                 SlicedImage::new(&picture.protocol, position).render(area, buf);
             }

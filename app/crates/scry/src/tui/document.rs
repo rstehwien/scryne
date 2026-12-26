@@ -24,6 +24,7 @@
 //! [`Document::check`] refuses one the text has moved past, so a rendered
 //! edit can never land on another block.
 
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
@@ -35,8 +36,11 @@ use scryne_protocol::types::{FileVersion, Id, Location};
 use serde::{Deserialize, Serialize};
 
 use super::buffer::Buffer;
+use super::change;
+use super::docview::live::Kept;
 use super::markdown::{Embed, Kind, Piece, Rendered};
-use super::render::{Cancel, Done, For, Job, Output, Picture, Work};
+use super::render::{Cancel, Done, For, Job, Limits, Output, Picture, Work};
+use super::style::Styles;
 use super::wrap::Rows;
 
 /// A document's identity: the workspace's connection name and the file's
@@ -478,6 +482,16 @@ pub struct Made<T> {
     pub value: Result<T, String>,
 }
 
+/// What is worked out once from a layout and its pictures, and read many
+/// times for each key and draw.
+#[derive(Debug, Default)]
+struct Laid {
+    rows: Vec<Row>,
+    /// The blocks wider than the view, each with its widest line.
+    wide: BTreeMap<usize, usize>,
+    open: Kept,
+}
+
 /// One row of a Preview.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Row {
@@ -634,11 +648,15 @@ pub struct Document {
     /// A diff read in flight: request and stamp.
     pub diffing: Option<(u64, String)>,
     pub patch: Option<Made<Patch>>,
-    pub preview: Option<Made<Rendered>>,
+    /// The layout of Edit or Preview, changed only through
+    /// [`Document::lay`] and [`Document::follow`]: `laid` is made from it.
+    preview: Option<Made<Rendered>>,
+    laid: OnceCell<Laid>,
     pub source: Option<Made<Vec<Line<'static>>>>,
     pub diff: Option<Made<Vec<Line<'static>>>>,
     pub assets: BTreeMap<String, Asset>,
-    pub pictures: BTreeMap<String, (String, Slot)>,
+    /// The pictures shown, by [`visual_key`], with their stamps.
+    pictures: BTreeMap<String, (String, Slot)>,
     /// Jobs running, by what they are for: stamp and cancellation.
     pub jobs: BTreeMap<For, (String, Cancel)>,
     /// Top row of each presentation.
@@ -999,6 +1017,103 @@ impl Document {
         true
     }
 
+    /// The layout as last made, or why there is none.
+    pub fn preview(&self) -> Option<&Made<Rendered>> {
+        self.preview.as_ref()
+    }
+
+    /// Shows a new layout, or none.
+    pub fn lay(&mut self, made: Option<Made<Rendered>>) {
+        self.preview = made;
+        self.laid = OnceCell::new();
+    }
+
+    /// Makes a Markdown layout that of the text as it is now, at the same
+    /// width, by laying out only the blocks around what changed where that
+    /// can be told. `partial` is then its stamp, so that a job lays out the
+    /// whole. The blocks that did not change, or all when as many are there,
+    /// keep their places sideways.
+    pub fn follow(&mut self, styles: &Styles, partial: &str) {
+        let Some(text) = self.text().cloned() else { return };
+        let Some(Made { value: Ok(rendered), .. }) = &mut self.preview else { return };
+        if text.len() > Limits::default().text_bytes {
+            // Its job says why it is not laid out.
+            return self.lay(None);
+        }
+        let mut wide = self.laid.take().map(|laid| laid.wide);
+        let made = rendered.follow(&text, styles);
+        if let Some(wide) = &mut wide {
+            let new = rendered.wide_in(made.pieces.clone());
+            let kept = std::mem::take(wide).into_iter().filter(|(block, _)| !made.was.contains(block));
+            *wide = kept.filter_map(|(block, widest)| Some((made.block(block)?, widest))).chain(new).collect();
+        }
+        let lefts = std::mem::take(&mut self.block_hscroll).into_iter();
+        self.block_hscroll = lefts.filter_map(|(block, left)| Some((made.block(block)?, left))).collect();
+        if let Some(made) = &mut self.preview {
+            made.stamp = partial.to_string();
+        }
+        if let Some(wide) = wide
+            && let Some(rendered) = self.rendered()
+        {
+            let _ = self.laid.set(Laid { rows: self.rows_with(rendered, &wide), wide, open: Kept::default() });
+        }
+    }
+
+    /// Highlights the code blocks that were edited, but the one `open`.
+    pub fn highlight(&mut self, open: Option<usize>, styles: &Styles) {
+        if let Some(Made { value: Ok(rendered), .. }) = &mut self.preview {
+            rendered.highlight(open, styles);
+        }
+    }
+
+    /// A picture by its [`visual_key`], with its stamp.
+    pub fn picture(&self, visual: &str) -> Option<&(String, Slot)> {
+        self.pictures.get(visual)
+    }
+
+    /// Shows a picture, or why there is none.
+    pub fn set_picture(&mut self, visual: String, stamp: String, slot: Slot) {
+        if let (Some((had, Slot::Failed(shown))), Slot::Failed(reason)) = (self.pictures.get(&visual), &slot)
+            && *had == stamp
+            && shown == reason
+        {
+            return;
+        }
+        self.pictures.insert(visual, (stamp, slot));
+        self.laid = OnceCell::new();
+    }
+
+    /// Drops every picture.
+    pub fn clear_pictures(&mut self) {
+        self.pictures.clear();
+        self.laid = OnceCell::new();
+    }
+
+    fn laid(&self) -> Option<&Laid> {
+        let rendered = self.rendered()?;
+        Some(self.laid.get_or_init(|| {
+            let wide = rendered.wide();
+            Laid { rows: self.rows_with(rendered, &wide), wide, open: Kept::default() }
+        }))
+    }
+
+    /// The rows of the layout shown, as [`Document::rows`].
+    pub fn laid_rows(&self) -> &[Row] {
+        self.laid().map_or(&[], |laid| &laid.rows)
+    }
+
+    /// The blocks of the layout shown that are wider than it, as
+    /// [`Rendered::wide`].
+    pub fn wide(&self) -> &BTreeMap<usize, usize> {
+        static NONE: BTreeMap<usize, usize> = BTreeMap::new();
+        self.laid().map_or(&NONE, |laid| &laid.wide)
+    }
+
+    /// What was last open of the layout shown.
+    pub fn kept(&self) -> Option<&Kept> {
+        self.laid().map(|laid| &laid.open)
+    }
+
     /// Generation of the Preview layout, from its stamp.
     pub fn layout_generation(&self) -> Option<u64> {
         let made = self.preview.as_ref()?;
@@ -1008,9 +1123,16 @@ impl Document {
     /// Publishes newly read bytes: a new generation, the Preview position
     /// kept by source offset, stale renderings dropped when their jobs
     /// come back. `top` is Preview's top source offset before. The buffer
-    /// starts again from the new text, its cursor kept in bounds.
+    /// starts again from the new text. The cursor, Preview's top and
+    /// Source's stay at the text they were at, where that is still there.
     pub fn publish(&mut self, content: Content, top: Option<usize>) {
-        let cursor = self.buffer.as_ref().map_or(0, Buffer::cursor);
+        let was = self.text().cloned().unwrap_or_default();
+        let still = |offset: usize| change::follow(&was, &content.text, offset);
+        let cursor = still(self.buffer.as_ref().map_or(0, Buffer::cursor));
+        let top = top.map(still);
+        let scrolled = self.scroll(Presentation::Source) > 0
+            && self.wrapped.as_ref().is_none_or(|rows| rows.made.0 == self.generation);
+        let source = if scrolled { self.source_offset().map(still) } else { None };
         self.buffer = (!content.lossy && !content.binary()).then(|| {
             let mut buffer = Buffer::new(&content.text);
             buffer.set_cursor(cursor);
@@ -1029,6 +1151,9 @@ impl Document {
         // Pictures stay until their replacements are ready; assets are
         // read again in case they changed with the document.
         self.assets.clear();
+        if let Some(offset) = source {
+            self.show_source_offset(offset);
+        }
     }
 
     /// Cancels every job, as when the document closes.
@@ -1080,18 +1205,28 @@ impl Document {
                     let anchor = caret.selection().and_then(|_| caret.anchor()).and_then(at);
                     self.recaret = at(caret.cursor()).map(|cursor| (cursor, anchor));
                 }
-                self.preview = Some(Made { stamp, value: Ok(rendered) });
-                self.block_hscroll.clear();
+                // The whole of a layout that followed the text: what was
+                // scrolled sideways stays so.
+                let same = self.rendered().is_some_and(|shown| {
+                    !shown.text.is_empty()
+                        && shown.text == rendered.text
+                        && shown.width == rendered.width
+                        && shown.blocks.len() == rendered.blocks.len()
+                });
+                self.lay(Some(Made { stamp, value: Ok(rendered) }));
+                if !same {
+                    self.block_hscroll.clear();
+                }
                 return true;
             }
-            (For::Preview, Err(reason)) => self.preview = Some(Made { stamp, value: Err(reason) }),
+            (For::Preview, Err(reason)) => self.lay(Some(Made { stamp, value: Err(reason) })),
             (For::Source, outcome) => self.source = Some(Made { stamp, value: lines(outcome) }),
             (For::Diff, outcome) => self.diff = Some(Made { stamp, value: lines(outcome) }),
             (For::Visual(key), Ok(Output::Picture(picture))) => {
-                self.pictures.insert(key, (stamp, Slot::Ready(picture)));
+                self.set_picture(key, stamp, Slot::Ready(picture));
             }
             (For::Visual(key), Err(reason)) => {
-                self.pictures.insert(key, (stamp, Slot::Failed(reason)));
+                self.set_picture(key, stamp, Slot::Failed(reason));
             }
             (what, Ok(output)) => {
                 let _ = (what, output);
@@ -1108,8 +1243,12 @@ impl Document {
     /// The rows of a Preview: lines, picture rows, and for a visual with no
     /// picture, a note and the lines standing in for it.
     pub fn rows(&self, rendered: &Rendered) -> Vec<Row> {
-        let mut rows = Vec::new();
-        let wide = rendered.wide();
+        self.rows_with(rendered, &rendered.wide())
+    }
+
+    /// The rows, with the blocks of [`Rendered::wide`].
+    fn rows_with(&self, rendered: &Rendered, wide: &BTreeMap<usize, usize>) -> Vec<Row> {
+        let mut rows = Vec::with_capacity(rendered.pieces.len());
         for (index, piece) in rendered.pieces.iter().enumerate() {
             match piece {
                 Piece::Line(line) => {

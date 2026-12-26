@@ -47,10 +47,11 @@ pub fn diff_text(patch: &str) -> String {
 
 /// Preview's caret, made from the current layout when it changed.
 pub fn preview(doc: &mut Document) -> Option<&mut Buffer> {
-    let made = doc.preview.as_ref()?;
+    let made = doc.preview()?;
     let Ok(rendered) = &made.value else { return None };
     if doc.preview_caret.as_ref().is_none_or(|(stamp, _)| *stamp != made.stamp) {
-        doc.preview_caret = Some((made.stamp.clone(), Buffer::new(&preview_text(rendered))));
+        let caret = (made.stamp.clone(), Buffer::new(&preview_text(rendered)));
+        doc.preview_caret = Some(caret);
     }
     doc.preview_caret.as_mut().map(|(_, buffer)| buffer)
 }
@@ -83,7 +84,7 @@ pub fn current(doc: &Document, showing: Showing) -> Option<&Buffer> {
         Showing::Source => doc.buffer.as_ref(),
         Showing::Edit => doc.buffer.as_ref().or(doc.viewed.as_ref()),
         Showing::Preview => {
-            let stamp = &doc.preview.as_ref().filter(|made| made.value.is_ok())?.stamp;
+            let stamp = &doc.preview().filter(|made| made.value.is_ok())?.stamp;
             doc.preview_caret.as_ref().filter(|(made, _)| made == stamp).map(|(_, buffer)| buffer)
         }
         Showing::Diff => {

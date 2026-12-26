@@ -6,8 +6,10 @@
 //! is open before a key or a click places the cursor.
 //!
 //! A layout is read only while it is of the text as it is now. [`relay`]
-//! makes it again when the text has changed, before anything reads it, and
-//! what still finds an older one is given none.
+//! makes it so when the text has changed, before anything reads it: it lays
+//! out the blocks around the change and moves the rest
+//! ([`Document::follow`]), so typing waits for no layout of the whole, which
+//! a job makes meanwhile. What still finds an older one is given none.
 //!
 //! What opens takes more rows than it was drawn on, and what closes fewer.
 //! Whoever moves the cursor or changes the text notes how it was
@@ -25,6 +27,7 @@ use ratatui::text::Line;
 use ratatui::widgets::{Paragraph, Widget, Wrap};
 
 use super::super::buffer::Buffer;
+use super::super::change::Change;
 use super::super::document::{self, Document, Made, Presentation, Showing};
 use super::super::markdown::{self, Rendered};
 use super::super::render::{For, Limits};
@@ -39,29 +42,28 @@ pub fn stamp(generation: u64, width: u16, styles: &Styles) -> String {
     format!("{generation} {width} {}", styles.stamp())
 }
 
-/// Lays the text out again, at the width it was, when it has changed since:
-/// the layout every offset and row is read from is then of this text. The
-/// first layout of a document is left to its job.
+/// Makes the layout, at the width it was, that of the text when it has
+/// changed since: every offset and row read from it is then of this text.
+/// The first layout of a document is left to its job, as is the whole of one
+/// that only followed a change.
 pub fn relay(doc: &mut Document, styles: &Styles) {
     if doc.layout_generation() == Some(doc.generation) {
         return;
     }
-    let Some((width, blocks)) = doc.rendered().map(|rendered| (rendered.width, rendered.blocks.len())) else { return };
-    let Some(text) = doc.text().cloned() else { return };
+    let Some(width) = doc.rendered().map(|rendered| rendered.width) else { return };
     if let Some((_, job)) = doc.jobs.remove(&For::Preview) {
         job.cancel();
     }
-    if text.len() > Limits::default().text_bytes {
-        // Its job says why it is not laid out.
-        doc.preview = None;
+    let whole = stamp(doc.generation, width, styles);
+    let partial = format!("{whole} partial");
+    // Another theme's colours are not kept beside new ones.
+    let themed = doc.preview().is_some_and(|made| made.stamp.contains(&format!(" {width} {}", styles.stamp())));
+    if !themed && let Some(text) = doc.text().filter(|text| text.len() <= Limits::default().text_bytes) {
+        let value = Ok(markdown::render(text, width, styles));
+        doc.lay(Some(Made { stamp: whole, value }));
         return;
     }
-    let rendered = markdown::render(&text, width, styles);
-    // The same blocks keep their places sideways.
-    if rendered.blocks.len() != blocks {
-        doc.block_hscroll.clear();
-    }
-    doc.preview = Some(Made { stamp: stamp(doc.generation, width, styles), value: Ok(rendered) });
+    doc.follow(styles, &partial);
 }
 
 /// The document as Edit shows it, given to `read`; none without a layout
@@ -78,7 +80,11 @@ fn read_live<R>(
     opens: bool,
     read: impl FnOnce(&Live<'_>) -> R,
 ) -> R {
-    read(&Live::new(rendered, &doc.rows(rendered), buffer, usize::from(rendered.width), opens))
+    let how = (usize::from(rendered.width), opens);
+    match doc.kept() {
+        Some(kept) => read(&Live::keeping(kept, rendered, doc.laid_rows(), buffer, how)),
+        None => read(&Live::new(rendered, doc.laid_rows(), buffer, how.0, how.1)),
+    }
 }
 
 /// A document before its cursor moves or its text changes.
@@ -151,7 +157,7 @@ pub fn changed(doc: &mut Document, before: Option<Before>, styles: &Styles) {
     doc.placed = true;
     let wanted = before.and_then(|before| {
         let (was, is) = (before.buffer.text(), doc.text()?);
-        let same = was.bytes().zip(is.bytes()).take_while(|(was, is)| was == is).count();
+        let same = Change::between(was, is).map_or(was.len(), |change| change.was.start);
         let buffer = doc.buffer.as_ref()?;
         let first = before.buffer.position(same.min(buffer.cursor())).0;
         let row = row_before(doc, &before, |_| before.buffer.line_start(first))?;
@@ -163,6 +169,44 @@ pub fn changed(doc: &mut Document, before: Option<Before>, styles: &Styles) {
     relay(doc, styles);
     if let Some((cursor, row)) = wanted {
         put(doc, cursor, row);
+    }
+}
+
+/// What keeps its row of the view while the layout under it is replaced.
+#[derive(Clone, Copy, Debug)]
+pub struct Held {
+    /// The cursor, else the byte at the top.
+    cursor: bool,
+    offset: usize,
+    row: i64,
+}
+
+/// What a view `height` rows high holds on to: the cursor when it is in
+/// view, else the text at the top.
+pub fn held(doc: &Document, height: usize) -> Option<Held> {
+    let top = doc.scroll(Presentation::Preview);
+    let cursor = text::current(doc, Showing::Edit).filter(|_| doc.placed)?.cursor();
+    with_live(doc, |live| {
+        let row = live.place(cursor).0;
+        if (top..top + height).contains(&row) {
+            return Held { cursor: true, offset: cursor, row: signed(row) - signed(top) };
+        }
+        let offset = live.offset_at(top, 0);
+        Held { cursor: false, offset, row: signed(live.place(offset).0) - signed(top) }
+    })
+}
+
+impl Held {
+    /// The byte held on to.
+    pub fn offset(self) -> usize {
+        self.offset
+    }
+
+    /// Scrolls the layout that is there now so that what was held is on its
+    /// row again; `moved` is where the byte at the top is now.
+    pub fn keep(self, doc: &mut Document, moved: Option<usize>) {
+        let cursor = text::current(doc, Showing::Edit).map(Buffer::cursor).filter(|_| self.cursor);
+        put(doc, cursor.or(moved).unwrap_or(self.offset), self.row);
     }
 }
 
@@ -187,7 +231,7 @@ pub fn offset_at(doc: &Document, (row, column): (usize, usize)) -> Option<usize>
 /// is scrolled sideways by; none for an open row, which is wrapped.
 pub fn block(doc: &Document, row: usize) -> Option<(usize, usize)> {
     let block = with_live(doc, |live| live.block(row))??;
-    doc.rendered()?.wide().contains_key(&block).then(|| (block, doc.block_hscroll.get(&block).copied().unwrap_or(0)))
+    doc.wide().contains_key(&block).then(|| (block, doc.block_hscroll.get(&block).copied().unwrap_or(0)))
 }
 
 /// What drawing Edit found.
@@ -230,8 +274,8 @@ pub(super) fn draw(
     buf: &mut Cells,
     (styles, matches): (&Styles, &[Range<usize>]),
 ) -> Drawn {
-    let wide = match doc.preview.as_ref().map(|made| &made.value) {
-        Some(Ok(rendered)) => rendered.wide(),
+    let wide = match doc.preview().map(|made| &made.value) {
+        Some(Ok(_)) => doc.wide().clone(),
         Some(Err(reason)) => {
             let text = format!("Edit could not lay it out ({reason}); Ctrl+K e s shows Source.");
             Paragraph::new(Line::styled(text, muted(styles))).wrap(Wrap { trim: false }).render(area, buf);
@@ -242,6 +286,9 @@ pub(super) fn draw(
             return Drawn::default();
         }
     };
+    // Code edited is in its colours again once it no longer shows as source.
+    let open = with_live(doc, |live| live.opened().and_then(|(_, lines)| live.region_block(lines.start))).flatten();
+    doc.highlight(open, styles);
     if doc.reveal && doc.placed {
         reveal(doc, area, &wide);
     }

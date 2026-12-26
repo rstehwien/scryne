@@ -14,7 +14,9 @@
 //!
 //! [`Region`]: super::super::markdown::Region
 
+use std::cell::RefCell;
 use std::ops::Range;
+use std::sync::Arc;
 
 use ratatui::text::Line;
 
@@ -63,6 +65,11 @@ struct Open {
     kept: Vec<usize>,
 }
 
+/// What was last open of a layout, kept as wrapping a long block takes time
+/// and each key and draw read it several times.
+#[derive(Debug, Default)]
+pub struct Kept(RefCell<Option<(usize, Arc<Open>)>>);
+
 /// A document as Edit shows it, for one place of the cursor.
 #[derive(Debug)]
 pub struct Live<'a> {
@@ -70,7 +77,7 @@ pub struct Live<'a> {
     layout: &'a [document::Row],
     buffer: &'a Buffer,
     width: usize,
-    open: Option<Open>,
+    open: Option<Arc<Open>>,
 }
 
 impl<'a> Live<'a> {
@@ -85,9 +92,26 @@ impl<'a> Live<'a> {
         width: usize,
         opens: bool,
     ) -> Self {
+        Self::keeping(&Kept::default(), rendered, layout, buffer, (width, opens))
+    }
+
+    /// The same, with what was last open of the same layout, rows and width.
+    pub fn keeping(
+        kept: &Kept,
+        rendered: &'a Rendered,
+        layout: &'a [document::Row],
+        buffer: &'a Buffer,
+        (width, opens): (usize, bool),
+    ) -> Self {
         let mut live = Self { rendered, layout, buffer, width, open: None };
         if opens && let Some(place) = rendered.place_at(buffer.cursor()) {
-            live.open = Some(live.opening(place.region));
+            let mut kept = kept.0.borrow_mut();
+            let open = match kept.take() {
+                Some((region, open)) if region == place.region => open,
+                _ => Arc::new(live.opening(place.region)),
+            };
+            *kept = Some((place.region, open.clone()));
+            live.open = Some(open);
         }
         live
     }
@@ -143,6 +167,11 @@ impl<'a> Live<'a> {
     /// How much is open, and its source lines; none when nothing is.
     pub fn opened(&self) -> Option<(Opened, Range<usize>)> {
         self.open.as_ref().map(|open| (open.opened, open.lines.clone()))
+    }
+
+    /// The block of the layout that a source line is of.
+    pub fn region_block(&self, line: usize) -> Option<usize> {
+        self.rendered.regions[self.rendered.lines.get(line)?.region].block
     }
 
     /// How many rows there are.

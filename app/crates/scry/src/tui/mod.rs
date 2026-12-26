@@ -35,6 +35,7 @@
 //! | [`data`], [`table`] | JSON, YAML and TOML formatted with fold markers, and parse errors placed; CSV and TSV as a table of the first 1000 rows and the notice past them | 023/04, 023/05 |
 //! | [`archive`], [`media`] | An archive's entries as a tree with size and date columns; a PDF's, video's or audio file's picture rows, pixel size and details | 023/06 |
 //! | [`fetch`] | A worker's file reads, watches and Git diffs; a folder's subfolders on the host; the Files tree's folder watches; archive listings and previews from the daemon | 04, 020/09, 021/08, 021/12, 023/06 |
+//! | [`change`] | What changed between two versions of a text, and where a place in it is now | 024/04 |
 //! | [`buffer`], [`editing`] | The shared edit buffer and undo, selections and word motion; Source and Preview edits, Cut, Copy and Paste, comments, Review, close guards, closing several tabs; indentation; saving daemon settings; the no-profile dialog's Detect profiles | 05, 019/03, 020/01–03, 020/05, 020/06, 021/10, 022/09 |
 //! | [`find`] | A document view's find bar: the query, case and regular expressions, matches in the text shown, Replace and Replace all | 020/05 |
 //! | [`goto`] | Go to line, the palette's `:` mode, and Set language, kept per file; the presentation row's position and language chip | 020/06 |
@@ -79,6 +80,7 @@ pub mod attachments;
 pub mod attention;
 pub mod browse;
 pub mod buffer;
+pub mod change;
 pub mod chrome;
 pub mod commands;
 pub mod config;

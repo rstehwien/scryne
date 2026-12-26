@@ -8,13 +8,15 @@
 //! source and checked before it is applied. Images and Mermaid diagrams
 //! become [`Visual`]s, laid out later when their pictures are ready, each
 //! with the text that stands in for it. [`places`] adds where each source
-//! line is drawn. The text is only ever read: nothing here rewrites the
+//! line is drawn, and [`splice`] keeps a layout in step with a text being
+//! edited. The text is only ever read: nothing here rewrites the
 //! document.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
+use std::sync::Arc;
 
-use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, LinkType, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{BrokenLink, CodeBlockKind, Event, HeadingLevel, LinkType, Options, Parser, Tag, TagEnd};
 use ratatui::style::{Modifier, Style};
 
 use super::glyphs::width as cells;
@@ -22,9 +24,11 @@ use super::highlight;
 use super::style::{Role, Styles};
 
 mod places;
+mod splice;
 
 use places::Leaf;
 pub use places::{Place, Region};
+pub use splice::Spliced;
 
 /// Text with a style and the document bytes it stands for, when it does.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -172,6 +176,13 @@ pub struct Rendered {
     /// Where each source line is drawn, the lines being those of the
     /// document's [`Buffer`](super::buffer::Buffer).
     pub lines: Vec<Place>,
+    /// The Markdown it is of; empty for what is not Markdown.
+    pub text: Arc<str>,
+    /// Where each link definition of the text leads, by its label as links
+    /// find it ([`label`]).
+    pub references: BTreeMap<String, String>,
+    /// The code blocks not highlighted yet, as when they were just edited.
+    pub plain: BTreeSet<usize>,
     /// The width it was laid out at, in cells.
     pub width: u16,
     /// A data file's fold markers, by piece: the path each line's marker
@@ -187,8 +198,13 @@ impl Rendered {
     /// The code blocks, front matter and tables wider than the layout, which do not wrap
     /// but scroll sideways: each block's widest line, in cells.
     pub fn wide(&self) -> BTreeMap<usize, usize> {
+        self.wide_in(0..self.pieces.len())
+    }
+
+    /// Those of [`Rendered::wide`] that some pieces are of.
+    pub fn wide_in(&self, pieces: Range<usize>) -> BTreeMap<usize, usize> {
         let mut wide = BTreeMap::new();
-        for piece in &self.pieces {
+        for piece in &self.pieces[pieces] {
             let Piece::Line(line) = piece else { continue };
             let Some(block) = line.block else { continue };
             if !matches!(
@@ -331,6 +347,8 @@ struct Layout<'a> {
     leaves: Vec<Leaf>,
     /// The source position of lines drawn with no bytes of their own, by piece.
     leads: BTreeMap<usize, usize>,
+    /// Code blocks are highlighted, not listed as plain.
+    highlight: bool,
 }
 
 fn heading(level: HeadingLevel) -> u8 {
@@ -364,6 +382,7 @@ impl<'a> Layout<'a> {
             leaf: None,
             leaves: Vec::new(),
             leads: BTreeMap::new(),
+            highlight: true,
         }
     }
 
@@ -793,28 +812,20 @@ impl<'a> Layout<'a> {
     fn code_block(&mut self, code: &Code) {
         let block = code.block;
         let diagram = self.out.blocks[block].kind == Kind::Diagram;
-        let highlighted = if diagram || !self.roles.color() {
-            Vec::new()
-        } else {
-            highlight::lines(&code.text, &code.language, self.roles, &highlight::Stop::never())
-        };
         let mut lines = Vec::new();
         let mut start = 0;
-        for (index, raw) in code.text.split_inclusive('\n').enumerate() {
-            let text = bare(raw);
+        for raw in code.text.split_inclusive('\n') {
             let mut line = vec![Span::plain("  ", Style::new())];
-            let mut at = start;
-            match highlighted.get(index).filter(|line| !line.spans.is_empty()) {
-                Some(styled) => {
-                    for span in &styled.spans {
-                        code_spans(&mut line, code, at..at + span.content.len(), span.style);
-                        at += span.content.len();
-                    }
-                }
-                None => code_spans(&mut line, code, at..at + text.len(), self.roles.of(Role::TextSoft)),
-            }
+            code_spans(&mut line, code, start..start + bare(raw).len(), self.roles.of(Role::TextSoft));
             lines.push(Line { spans: line, block: Some(block) });
             start += raw.len();
+        }
+        if !diagram && self.roles.color() {
+            if self.highlight {
+                highlight_code(lines.iter_mut(), &code.language, self.roles);
+            } else {
+                self.out.plain.insert(block);
+            }
         }
         if diagram {
             self.separate();
@@ -952,6 +963,42 @@ fn code_spans(line: &mut Vec<Span>, code: &Code, range: Range<usize>, style: Sty
             break;
         }
     }
+}
+
+/// Highlights the lines of a code block in `language`, laid out without it:
+/// their text is that of the spans with a source.
+fn highlight_code<'l>(lines: impl Iterator<Item = &'l mut Line>, language: &str, roles: &Styles) {
+    let lines: Vec<&mut Line> = lines.collect();
+    let mut text = String::new();
+    for line in &lines {
+        text.extend(line.spans.iter().filter(|span| span.source.is_some()).map(|span| span.text.as_str()));
+        text.push('\n');
+    }
+    let highlighted = highlight::lines(&text, language, roles, &highlight::Stop::never());
+    for (line, styled) in lines.into_iter().zip(highlighted) {
+        let mut styled = styled.spans.iter().map(|span| (span.content.len(), span.style));
+        let mut now = styled.next();
+        for span in std::mem::take(&mut line.spans) {
+            let mut from = 0;
+            while let Some((left, style)) = now.filter(|_| span.source.is_some() && from < span.text.len()) {
+                let to = span.text.len().min(from + left);
+                line.spans.push(Span { style, ..span.part(from..to) });
+                now = if from + left > to { Some((from + left - to, style)) } else { styled.next() };
+                from = to;
+            }
+            if from == 0 {
+                line.spans.push(span);
+            } else if from < span.text.len() {
+                line.spans.push(span.part(from..span.text.len()));
+            }
+        }
+    }
+}
+
+/// A link's label as links find its definition: in any case, a run of
+/// blanks as one.
+fn label(written: &str) -> String {
+    written.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
 }
 
 /// A line without its line break.
@@ -1150,34 +1197,63 @@ fn merge(line: &mut Vec<Span>) {
 
 /// Lays `text` out at `width` cells, its spans in `styles`' roles.
 pub fn render(text: &str, width: u16, styles: &Styles) -> Rendered {
-    let options = Options::ENABLE_TABLES
-        | Options::ENABLE_TASKLISTS
-        | Options::ENABLE_STRIKETHROUGH
-        | Options::ENABLE_FOOTNOTES
-        | Options::ENABLE_GFM;
-    let mut layout = Layout::new(text, width, styles);
-    let front = front_matter(text);
-    let start = front.as_ref().map_or(0, |front| front.end);
-    if let Some(front) = front {
-        layout.front_matter(front);
+    let whole = Part { text, first: true, references: &BTreeMap::new(), highlight: true };
+    Rendered { text: Arc::from(text), ..whole.lay_out(width, styles) }
+}
+
+/// Blocks of a document to lay out: all of it, or some that follow one
+/// another, for a layout that has the rest.
+struct Part<'a> {
+    text: &'a str,
+    /// It starts the document, where front matter may be.
+    first: bool,
+    /// Definitions of links outside it.
+    references: &'a BTreeMap<String, String>,
+    /// Code blocks are highlighted, not listed as plain.
+    highlight: bool,
+}
+
+impl Part<'_> {
+    /// Its layout, counted from its own start and without its text.
+    fn lay_out(&self, width: u16, styles: &Styles) -> Rendered {
+        let options = Options::ENABLE_TABLES
+            | Options::ENABLE_TASKLISTS
+            | Options::ENABLE_STRIKETHROUGH
+            | Options::ENABLE_FOOTNOTES
+            | Options::ENABLE_GFM;
+        let text = self.text;
+        let mut layout = Layout::new(text, width, styles);
+        layout.highlight = self.highlight;
+        let front = front_matter(text).filter(|_| self.first);
+        let start = front.as_ref().map_or(0, |front| front.end);
+        if let Some(front) = front {
+            layout.front_matter(front);
+        }
+        let elsewhere = |link: BrokenLink<'_>| {
+            let dest = self.references.get(&label(&link.reference))?;
+            Some((dest.clone().into(), "".into()))
+        };
+        let events = Parser::new_with_broken_link_callback(&text[start..], options, Some(elsewhere)).into_offset_iter();
+        // Link definitions are not drawn, and may take several lines.
+        let mut leaves = Vec::new();
+        let mut references = BTreeMap::new();
+        for (name, found) in events.reference_definitions().iter() {
+            let source = start + found.span.start..start + found.span.end;
+            leaves.push(Leaf { block: None, source, pieces: 0..0 });
+            references.insert(label(name), found.dest.to_string());
+        }
+        for (event, range) in events {
+            layout.event(event, start + range.start..start + range.end);
+        }
+        layout.flush();
+        layout.finish();
+        let mut out = layout.out;
+        out.width = width;
+        out.references = references;
+        leaves.append(&mut layout.leaves);
+        places::find(text, leaves, &layout.leads, &mut out);
+        out
     }
-    let events = Parser::new_ext(&text[start..], options).into_offset_iter();
-    // Link definitions are not drawn, and may take several lines.
-    let mut leaves: Vec<Leaf> = events
-        .reference_definitions()
-        .iter()
-        .map(|(_, found)| Leaf { block: None, source: start + found.span.start..start + found.span.end, pieces: 0..0 })
-        .collect();
-    for (event, range) in events {
-        layout.event(event, start + range.start..start + range.end);
-    }
-    layout.flush();
-    layout.finish();
-    let mut out = layout.out;
-    out.width = width;
-    leaves.append(&mut layout.leaves);
-    places::find(text, leaves, &layout.leads, &mut out);
-    out
 }
 
 #[cfg(test)]

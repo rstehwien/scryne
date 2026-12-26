@@ -337,7 +337,7 @@ impl App {
         let laid_out = doc.rendered().is_some();
         match showing {
             Showing::Source if doc.buffer.is_some() => self.source_key(key, event),
-            Showing::Edit if doc.preview.as_ref().is_some_and(|made| made.value.is_err()) => {
+            Showing::Edit if doc.preview().is_some_and(|made| made.value.is_err()) => {
                 // The view says why it shows no text; none is typed unseen.
                 if matches!(event.code, KeyCode::Char(_) | KeyCode::Enter | KeyCode::Backspace | KeyCode::Delete) {
                     self.notify("Not edited: Edit could not lay it out; Source edits it");
@@ -419,7 +419,7 @@ impl App {
         doc.reveal = true;
     }
 
-    fn view_height(&self, key: &DocKey) -> usize {
+    pub(super) fn view_height(&self, key: &DocKey) -> usize {
         self.shown_documents()
             .into_iter()
             .find(|shown| shown.key == *key)
@@ -1696,9 +1696,11 @@ impl App {
             (Showing::Edit, _) => edit::block(doc, row).map_or(0, |(_, left)| left),
             (Showing::Diff, _) => doc.diff_hscroll,
             (Showing::Preview, Some(rendered)) => {
-                let rows = doc.rows(rendered);
-                let block =
-                    rows.get(row).and_then(|shown| rendered.pieces.get(shown.piece())).and_then(|piece| piece.block());
+                let block = doc
+                    .laid_rows()
+                    .get(row)
+                    .and_then(|shown| rendered.pieces.get(shown.piece()))
+                    .and_then(|piece| piece.block());
                 block.and_then(|block| doc.block_hscroll.get(&block)).copied().unwrap_or(0)
             }
             (Showing::Preview, None) => 0,
@@ -1777,7 +1779,7 @@ fn caret_offset(doc: &mut Document, showing: Showing, (row, column): (usize, usi
 /// Source's without word wrap, are their lines; Preview's show its pieces.
 fn caret_line(doc: &Document, showing: Showing, row: usize) -> usize {
     match (showing, doc.rendered()) {
-        (Showing::Preview, Some(rendered)) => text::line_of(&doc.rows(rendered), row),
+        (Showing::Preview, Some(_)) => text::line_of(doc.laid_rows(), row),
         _ => row,
     }
 }
