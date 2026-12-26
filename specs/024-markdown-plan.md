@@ -538,14 +538,14 @@ Choices the spec leaves open, and limits:
 Goal: the keys and commands that make answering questions quick.
 
 ### Tasks
-- [ ] Enter continues a list item or quote, and ends the list on an empty
+- [x] Enter continues a list item or quote, and ends the list on an empty
       item; Tab and Shift+Tab indent and outdent an item.
-- [ ] A click on a checkbox toggles it without moving the cursor; Space
+- [x] A click on a checkbox toggles it without moving the cursor; Space
       toggles it on the marker and types elsewhere.
-- [ ] Add comment here and Reply to comment insert the quote with its label
+- [x] Add comment here and Reply to comment insert the quote with its label
       selected; Tab changes the label until text is typed. `Decision:` comes
       first in a file whose name contains `questions`.
-- [ ] The comment panel, its keys and its drawing are removed.
+- [x] The comment panel, its keys and its drawing are removed.
 
 ### Acceptance criteria
 - Acceptance 4: each item in Editing, and lines added and deleted in every
@@ -561,6 +561,95 @@ Goal: the keys and commands that make answering questions quick.
 
 ### Notes
 - Tests and capture script 11 of the comment panel change with its removal.
+
+### Evidence
+
+Modules changed:
+- New `tui/docview/lists.rs`: what Enter, Tab, Shift+Tab and Space do in a
+  list, quote or checkbox, where a comment or reply goes, and its label. It
+  goes by the layout's blocks.
+- `tui/editing.rs`: `label_key`, `list_key` and `press_checkbox` call it;
+  `add_comment` takes the place of the comment panel, which is gone with its
+  keys, paste and drawing. `Overlay::Comment` is gone from `app/keys.rs` and
+  `screen.rs`, where the status line says that Tab changes the label.
+- `tui/document.rs`: `comment` and `labelling`. `Target`, `check`,
+  `target_at` and `target_of` are gone: only the panel and the old toggle
+  used them, and a layout is now always that of the text.
+- `docview/edit.rs`: a change away from the cursor, such as a checkbox
+  clicked, leaves the cursor's row where it was; before, it could scroll.
+- `tui/markdown.rs`: a list item or quote after a tab starts at its mark. The
+  parser put it up to two bytes early, on the line above.
+- `buffer.rs` (`reshape` is public), `change.rs`, `app/mouse.rs`.
+- The panel left nothing in configuration, key bindings or saved state.
+
+Tests added; all but the last two items were written first and seen failing:
+- `docview/tests/lists.rs`, most cases in LF and CRLF and each undone by one
+  Ctrl+Z:
+  `enter_in_a_list_item_starts_the_next_with_its_bullet_number_or_an_unchecked_box`,
+  `enter_on_an_empty_item_ends_the_list`,
+  `enter_in_a_quote_continues_its_marks`,
+  `enter_and_tab_are_plain_where_no_list_or_quote_is`,
+  `tab_and_shift_tab_indent_and_outdent_an_item_with_what_is_in_it`,
+  `a_click_on_a_checkbox_toggles_it_and_moves_nothing`,
+  `a_checkbox_on_an_open_line_and_presses_after_the_first_toggle_it`,
+  `a_click_on_a_checkbox_scrolls_nothing`,
+  `space_on_a_checkbox_toggles_it_and_types_elsewhere`,
+  `lines_are_added_and_deleted_in_every_kind_of_block`, and
+  `tab_with_several_lines_selected_indents_them_as_in_source`, which passed
+  on the old code, as that does not change.
+- `docview/tests/comments.rs`:
+  `a_comment_goes_below_the_cursors_block_and_the_cursor_into_it`,
+  `a_reply_goes_into_the_quote_one_level_deeper`,
+  `a_comments_label_is_decision_in_a_questions_file`,
+  `tab_changes_the_label_until_text_is_typed_as_one_step`,
+  `a_label_stays_when_text_is_pasted_or_the_line_broken_and_goes_by_backspace`.
+- Acceptance 5, `integration-tests/tests/editing.rs`:
+  `a_question_answered_with_add_comment_here_changes_the_file_only_there`, an
+  LF and a CRLF file. It came after the code, and was seen failing with LF
+  written into the CRLF file.
+- More steps in
+  `what_is_drawn_is_right_while_the_layout_of_the_whole_is_held_back` and, with
+  the comment commands,
+  `any_order_of_keys_and_clicks_keeps_the_cursor_in_view_and_undoes`, which
+  also passed once with 84 other seeds. Both came after the code.
+
+Tests changed, because what they describe changed:
+- `editing/tests.rs`: `comments_and_replies_are_blockquotes_typed_into_the_buffer`,
+  `right_click_selects_the_block_in_edit_so_its_menu_acts_on_it` and
+  `a_stale_rendered_target_never_edits_another_block` type a comment in the
+  text, with no panel and a label that is not bold.
+- `docview/tests/edit.rs`: in `only_what_is_typed_changes_the_text`, Enter in
+  a list item now writes the next number.
+- `document.rs`: `preview_rows_map_to_source` was
+  `preview_rows_map_to_source_and_stale_targets_are_refused`, without the
+  targets.
+- Capture script 11 waits for the label in place of the panel.
+
+Checks: every command in AGENTS.md "Verification" passes; `cargo test
+--workspace` has 1538 passed, none failed or ignored; `cargo audit` 8 allowed
+warnings.
+
+Choices the spec leaves open, and limits:
+- These keys are Edit's. In Source, Enter, Tab and Space type as before.
+- Enter and Tab act on the paragraph an item's mark is on. In its later
+  paragraphs Enter adds a line at their indent and Tab types a tab, so a
+  question's text is not made into a new question.
+- Enter on an empty item of a list inside an item makes it the next item of
+  the outer list; Enter again ends that one. Where the line above has text, a
+  blank line is left between, else what is typed next would join the item.
+- Enter in a quote always goes on with it, on an empty line too.
+- Tab puts an item, with all that is in it, under the one above. The first
+  item of a list has none, so it stays and a notice says so. Several selected
+  lines indent as in Source.
+- A label is written plain, `Decision: `, as in the spec and the questions
+  files; the panel wrote it bold. A reply starts with `Reply: ` in every file.
+- "Below the cursor's block" is below its paragraph, inside its list item;
+  below a whole table; below a quote, not in it; and from a blank line, below
+  the block above it. The panel put it after the whole list.
+- Text pasted into a comment is not given `>` marks, as Editing 1 has it.
+- An item of only `- `, right under the text of the item it is in, is read by
+  Markdown as a heading's line, and is drawn so until it has text. The list
+  keys treat it as the item it is.
 
 ## Phase 07 - Captures, documentation and the whole spec
 

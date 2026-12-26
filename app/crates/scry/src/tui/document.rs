@@ -20,14 +20,12 @@
 //! not yet applied.
 //!
 //! Preview rows map back to source bytes through the Markdown layout's
-//! blocks; a [`Target`] names a block by generation and range, and
-//! [`Document::check`] refuses one the text has moved past, so a rendered
-//! edit can never land on another block.
+//! pieces. A layout is read only while it is of the text as it is, so an
+//! edit made through it never lands on another block.
 
 use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::ops::Range;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -37,8 +35,9 @@ use serde::{Deserialize, Serialize};
 
 use super::buffer::Buffer;
 use super::change;
+use super::docview::lists::Comment;
 use super::docview::live::Kept;
-use super::markdown::{Embed, Kind, Piece, Rendered};
+use super::markdown::{Embed, Piece, Rendered};
 use super::render::{Cancel, Done, For, Job, Limits, Output, Picture, Work};
 use super::style::Styles;
 use super::wrap::Rows;
@@ -520,15 +519,6 @@ impl Row {
     }
 }
 
-/// A block a rendered edit would act on, as of one generation.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Target {
-    pub generation: u64,
-    pub block: usize,
-    pub source: Range<usize>,
-    pub kind: Kind,
-}
-
 /// The key a visual's picture is kept under: what it shows, not where.
 pub fn visual_key(embed: &Embed) -> String {
     match embed {
@@ -616,6 +606,8 @@ pub struct Document {
     pub viewed: Option<Buffer>,
     /// A key or a click has placed the cursor, so Edit opens its line.
     pub placed: bool,
+    /// The comment added last, whose label Tab changes until the text changes.
+    pub comment: Option<Comment>,
     /// The last place a click put Edit's cursor, which a second and third
     /// click there act on: opening its line may have moved the text.
     pub pressed: Option<usize>,
@@ -668,8 +660,7 @@ pub struct Document {
     /// laid out again.
     pub anchor: Option<usize>,
     /// Preview's cursor and selection through the text it shows, as
-    /// made from the layout of that stamp; rendered edits act on the
-    /// cursor's block.
+    /// made from the layout of that stamp.
     pub preview_caret: Option<(String, Buffer)>,
     /// Diff's cursor and selection through the patch of that stamp.
     pub diff_caret: Option<(String, Buffer)>,
@@ -934,6 +925,14 @@ impl Document {
     /// Whether Edit shows the cursor's line as source.
     pub fn opens(&self) -> bool {
         self.placed && self.editable().is_ok()
+    }
+
+    /// The comment just added while its label can change: no text was typed
+    /// since, and the cursor is on its line.
+    pub fn labelling(&self) -> Option<&Comment> {
+        let comment = self.comment.as_ref().filter(|comment| comment.generation == self.generation)?;
+        let buffer = self.buffer.as_ref()?;
+        (buffer.position(buffer.cursor()).0 == buffer.position(comment.label().start).0).then_some(comment)
     }
 
     /// Why the text cannot be edited, if it cannot.
@@ -1361,40 +1360,6 @@ impl Document {
         let Some(piece) = rendered.piece_at(offset) else { return rows.len().saturating_sub(1) };
         rows.iter().position(|row| row.piece() >= piece).unwrap_or(0)
     }
-
-    /// The block a Preview row shows, as a target for a rendered edit, as
-    /// of the generation the layout was made from.
-    pub fn target_at(&self, rendered: &Rendered, rows: &[Row], row: usize) -> Option<Target> {
-        let piece = rendered.pieces.get(rows.get(row)?.piece())?;
-        let block = piece.block()?;
-        target_of(rendered, block, self.layout_generation().unwrap_or(self.generation))
-    }
-
-    /// The bytes a target acts on, if the text is still the one it was
-    /// taken from: same generation, in bounds and, for a task, its marker
-    /// still there. Otherwise why not; nothing is applied elsewhere.
-    pub fn check(&self, target: &Target) -> Result<Range<usize>, String> {
-        let text = self.text().ok_or("the document has no text")?;
-        if target.generation != self.generation {
-            return Err("the document changed since this was shown; it was refreshed, try again".into());
-        }
-        text.get(target.source.clone()).ok_or("the block is no longer in the document")?;
-        if let Kind::Task { checked, marker } = &target.kind {
-            let mark = text.get(marker.clone()).ok_or("the checkbox is no longer in the document")?;
-            let expected: &[&str] = if *checked { &["[x]", "[X]"] } else { &["[ ]"] };
-            if !expected.contains(&mark) {
-                return Err("the checkbox is not where it was; try again".into());
-            }
-            return Ok(marker.clone());
-        }
-        Ok(target.source.clone())
-    }
-}
-
-/// A block of a layout as a target, as of `generation`.
-pub fn target_of(rendered: &Rendered, block: usize, generation: u64) -> Option<Target> {
-    let found = rendered.blocks.get(block)?;
-    Some(Target { generation, block, source: found.source.clone(), kind: found.kind.clone() })
 }
 
 fn lines(outcome: Result<Output, String>) -> Result<Vec<Line<'static>>, String> {
@@ -1534,7 +1499,7 @@ mod tests {
     }
 
     #[test]
-    fn preview_rows_map_to_source_and_stale_targets_are_refused() {
+    fn preview_rows_map_to_source() {
         let text = "# Notes\n\n- [ ] first\n- [x] second\n\n![pic](p.png)\n\nlast line\n";
         let mut doc = Document::new('/');
         doc.publish(Content::new(version(text.as_bytes()), text.as_bytes().to_vec()), None);
@@ -1544,14 +1509,10 @@ mod tests {
         assert!(rows.iter().any(|row| matches!(row, Row::Note { text, .. } if text == "rendering…")));
         let first = text.find("first").unwrap();
         let row = Document::row_at(&rendered, &rows, first);
-        let target = doc.target_at(&rendered, &rows, row).unwrap();
-        assert!(matches!(target.kind, Kind::Task { checked: false, .. }));
-        assert_eq!(doc.check(&target), Ok(text.find("[ ]").unwrap()..text.find("[ ]").unwrap() + 3));
-        assert!(Document::row_offset(&rendered, &rows, row).unwrap() <= first);
-        // The file changes: the old target is refused, not moved.
-        let moved = format!("# Notes\n\nnew paragraph\n\n{}", &text[9..]);
-        doc.publish(Content::new(version(moved.as_bytes()), moved.into_bytes()), None);
-        assert!(doc.check(&target).unwrap_err().contains("changed since"));
+        assert!(
+            matches!(&rows[row], Row::Line(piece) if matches!(&rendered.pieces[*piece], Piece::Line(line) if line.text() == "• [ ] first"))
+        );
+        assert_eq!(Document::row_offset(&rendered, &rows, row), Some(first));
         // A failed picture shows its reason and keeps its fallback.
         let key = visual_key(&Embed::Image { dest: "p.png".into(), alt: "pic".into() });
         doc.pictures.insert(key, ("s".into(), Slot::Failed("no such file".into())));

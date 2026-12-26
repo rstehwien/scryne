@@ -334,9 +334,9 @@ impl Buffer {
         self.reshape(&changes)
     }
 
-    /// Makes line-start changes as one step, the cursor and anchor moved
-    /// with the text around them; false when there are none.
-    fn reshape(&mut self, changes: &[(Range<usize>, String)]) -> bool {
+    /// Makes changes, in order and not overlapping, as one step, the cursor
+    /// and anchor moved with the text around them; false when there are none.
+    pub fn reshape(&mut self, changes: &[(Range<usize>, String)]) -> bool {
         if changes.is_empty() {
             return false;
         }

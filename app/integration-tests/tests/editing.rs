@@ -295,6 +295,46 @@ fn editing_a_tables_cells_saves_only_their_text() {
     assert_eq!(std::fs::read_to_string(&readme).unwrap(), after);
 }
 
+/// Spec 024 acceptance 5 in the built `scry tui`: a question in a questions
+/// file is answered with Add comment here, whose label is Decision there,
+/// and Save adds the answer below the question and changes nothing else, in
+/// a file with LF line breaks and in one with CRLF.
+#[test]
+fn a_question_answered_with_add_comment_here_changes_the_file_only_there() {
+    let sandbox = Sandbox::new();
+    let folder = sandbox.alpha.work.join("atlas");
+    // Bytes a formatter would tidy: a trailing space, `*` and `+` bullets,
+    // numbers out of order and no last line break.
+    let before = "# Questions \n\n1. Which one?\n\n   **Recommendation:** the first,\n   as it is *simpler*.\n\n1. And then?\n\n   **Recommendation:** nothing.\n\n   > Decision: agreed\n\n*  one\n+ two\n\nlast";
+    let files = [("001-lf-questions.md", "\n"), ("002-crlf-questions.md", "\r\n")];
+    for (name, ending) in files {
+        std::fs::write(folder.join(name), before.replace('\n', ending)).unwrap();
+    }
+    let tty = sandbox.started(170, 40);
+    tty.click(tty.shot().locate("atlas"));
+    tty.key(Key::Right);
+    for (name, ending) in files {
+        tty.click(tty.wait_for(&format!("· {name}")).locate(name));
+        tty.key(Key::Enter);
+        tty.wait_for(&format!("Input → document {name}"));
+        let shot = tty.wait_for("as it is simpler.");
+        tty.click(shot.locate("simpler"));
+        tty.wait_for("as it is *simpler*.");
+        tty.keys(&[Key::Ctrl('k'), Key::Char('e'), Key::Char('c')]);
+        tty.wait_for("Tab changes the label");
+        tty.type_text("yes, the first");
+        tty.wait_for("   > Decision: yes, the first");
+        tty.key(Key::Enter);
+        tty.type_text("for now");
+        tty.wait_for("   > for now");
+        tty.key(Key::Ctrl('s'));
+        tty.wait_for(&format!("Saved {name}"));
+        let answered = before.replace("*simpler*.\n", "*simpler*.\n\n   > Decision: yes, the first\n   > for now\n");
+        let saved = std::fs::read_to_string(folder.join(name)).unwrap();
+        assert_eq!(saved, answered.replace('\n', ending), "{name}");
+    }
+}
+
 /// Spec 024 Changes from outside in the built `scry tui`: a file changed on
 /// its host while the cursor is in it is shown again with the cursor on the
 /// same text, and what is typed then lands there.

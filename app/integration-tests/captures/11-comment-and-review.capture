@@ -9,12 +9,12 @@ key Enter
 wait "≡ Source │ ± Diff    Following file"
 click "A fixture repository"
 key Ctrl+K e c
-wait "Add comment here"
+wait "Tab changes the label"
 key Tab
-type "Is this the right fixture?"
+wait "> Note:"
 capture comment
-key Esc
-wait "> **Note:** Is this the right fixture?"
+type "Is this the right fixture?"
+wait "> Note: Is this the right fixture?"
 capture commented
 key Ctrl+K a t
 wait "control free"

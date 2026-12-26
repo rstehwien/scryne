@@ -152,11 +152,32 @@ pub fn moved(doc: &mut Document, before: Option<Before>) -> bool {
     true
 }
 
+/// The cursor's row before a change that was to other blocks than the one
+/// it is in, and left it on its text.
+fn row_unchanged(doc: &Document, before: &Before) -> Option<i64> {
+    let was = before.buffer.text();
+    let change = Change::between(was, doc.text()?)?;
+    let cursor = before.buffer.cursor();
+    let region = &doc.rendered()?.regions[doc.rendered()?.place_at(cursor)?.region].lines;
+    let line = |at: usize| before.buffer.position(at).0;
+    let away = line(change.was.end) < region.start || line(change.was.start) >= region.end;
+    let stays = change.after(cursor) == Some(doc.buffer.as_ref()?.cursor());
+    (away && stays).then(|| row_before(doc, before, |_| cursor))?
+}
+
 /// After the text changed: laid out again, the lines changed stay where
 /// they were, so the cursor is on the row it would be on had nothing around
-/// it been formatted or opened.
+/// it been formatted or opened. A change away from the cursor leaves the
+/// cursor's row where it was.
 pub fn changed(doc: &mut Document, before: Option<Before>, styles: &Styles) {
     doc.placed = true;
+    if let Some(row) = before.as_ref().and_then(|before| row_unchanged(doc, before)) {
+        relay(doc, styles);
+        if let Some(cursor) = doc.buffer.as_ref().map(Buffer::cursor) {
+            put(doc, cursor, row);
+        }
+        return;
+    }
     let wanted = before.and_then(|before| {
         let (was, is) = (before.buffer.text(), doc.text()?);
         let same = Change::between(was, is).map_or(was.len(), |change| change.was.start);
@@ -426,12 +447,4 @@ fn draw_rows(
         });
     }
     drawn
-}
-
-/// The block Edit's cursor is in, as a target of the layout of the text as
-/// it is now.
-pub fn target(doc: &Document) -> Option<document::Target> {
-    let rendered = doc.rendered().filter(|_| doc.layout_generation() == Some(doc.generation))?;
-    let place = rendered.place_at(text::current(doc, Showing::Edit)?.cursor())?;
-    document::target_of(rendered, rendered.regions[place.region].block?, doc.generation)
 }

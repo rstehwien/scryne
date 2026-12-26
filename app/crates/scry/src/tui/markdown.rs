@@ -4,13 +4,12 @@
 //! out at a width and keeps, for every span, the bytes of the document it
 //! came from, and for every line, the innermost block it belongs to. Blocks
 //! record their kind and source range (a task item also its `[ ]` marker),
-//! with their enclosing block, so a rendered edit can be mapped back to
-//! source and checked before it is applied. Images and Mermaid diagrams
-//! become [`Visual`]s, laid out later when their pictures are ready, each
-//! with the text that stands in for it. [`places`] adds where each source
-//! line is drawn, and [`splice`] keeps a layout in step with a text being
-//! edited. The text is only ever read: nothing here rewrites the
-//! document.
+//! with their enclosing block, so that what a key does can go by the block
+//! the cursor is in. Images and Mermaid diagrams become [`Visual`]s, laid
+//! out later when their pictures are ready, each with the text that stands
+//! in for it. [`places`] adds where each source line is drawn, and
+//! [`splice`] keeps a layout in step with a text being edited. The text is
+//! only ever read: nothing here rewrites the document.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
@@ -418,6 +417,15 @@ impl<'a> Layout<'a> {
         self.out.blocks.len() - 1
     }
 
+    /// A quote's or list item's range from its mark, past blanks and
+    /// `marks`: after a tab that is partly the indent of the block around
+    /// it, the parser starts it before the tab, or on the line above.
+    fn marked(&self, range: Range<usize>, marks: &[char]) -> Range<usize> {
+        let before = |c: char| c.is_whitespace() || marks.contains(&c);
+        let start = range.end - self.text[range.clone()].trim_start_matches(before).len();
+        if start < range.end { start..range.end } else { range }
+    }
+
     /// Inside a list item, a paragraph belongs to the item.
     fn in_item(&self) -> Option<usize> {
         match self.containers.last() {
@@ -646,7 +654,7 @@ impl<'a> Layout<'a> {
                 self.flush();
                 self.finish();
                 self.separate();
-                let block = self.open(Kind::Quote, range);
+                let block = self.open(Kind::Quote, self.marked(range, &[]));
                 self.block = Some(block);
                 self.containers.push(Container::Quote { block });
             }
@@ -687,7 +695,7 @@ impl<'a> Layout<'a> {
                     }
                     _ => "• ".to_string(),
                 };
-                let block = self.open(Kind::Item, range);
+                let block = self.open(Kind::Item, self.marked(range, &['>']));
                 self.block = Some(block);
                 let indent = cells(&bullet);
                 self.containers.push(Container::Item { block, bullet: Some(bullet), indent });
@@ -759,11 +767,12 @@ impl<'a> Layout<'a> {
                 // An item that ends before its first line still shows its bullet.
                 if let Some(Container::Item { bullet: Some(_), block, .. }) = self.containers.last() {
                     let block = *block;
+                    let start = self.out.blocks[block].source.start;
                     if self.leaf.is_none() {
-                        self.begin(Some(block), range.start..range.start);
+                        self.begin(Some(block), start..start);
                     }
                     self.emit(Vec::new(), Some(block));
-                    self.lead(range.start);
+                    self.lead(start);
                 }
                 self.finish();
                 self.containers.pop();

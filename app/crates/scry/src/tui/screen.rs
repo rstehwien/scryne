@@ -126,8 +126,7 @@ impl App {
         }
         // Menus, the palette and dialogs dim what is behind them.
         let menu_shown = self.menu().is_some_and(|menu| menu.hints_due(self.now()));
-        let dialog =
-            self.overlay().is_some_and(|overlay| !matches!(overlay, Overlay::Resize { .. } | Overlay::Comment(_)));
+        let dialog = self.overlay().is_some_and(|overlay| !matches!(overlay, Overlay::Resize { .. }));
         if menu_shown || dialog {
             self.styles().dim_behind(main, buf);
         }
@@ -707,6 +706,10 @@ impl App {
                     "↑↓ move the cursor · Enter or a click on a marker folds · Ctrl+C copies"
                 } else if !editable || table {
                     "↑↓ move the cursor · Shift selects · Ctrl+C copies"
+                } else if super::document::Showing::of(presentation, path).typed()
+                    && doc.is_some_and(|doc| doc.labelling().is_some())
+                {
+                    "Tab changes the label · type to write the comment · Ctrl+Z undoes"
                 } else if super::document::Showing::of(presentation, path).typed() {
                     "type to edit · Ctrl+S saves · Ctrl+Z undoes"
                 } else {
@@ -1080,7 +1083,6 @@ impl App {
                 let key = key.clone();
                 self.draw_review(&key, (top, left), area, buf);
             }
-            Overlay::Comment(comment) => self.draw_comment(comment, area, buf),
             Overlay::Ask(ask) => self.draw_ask(ask, area, buf),
             Overlay::Scripted(script) => self.draw_scripted(script, area, buf),
             Overlay::Prompt(prompt) => self.draw_prompt(prompt, area, buf),

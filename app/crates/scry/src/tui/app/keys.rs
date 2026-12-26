@@ -16,7 +16,7 @@ use super::{App, Effect, Point, nav_item};
 use crate::tui::attention;
 use crate::tui::commands::{Cmd, Item, Target};
 use crate::tui::document::DocKey;
-use crate::tui::editing::{Ask, Comment};
+use crate::tui::editing::Ask;
 use crate::tui::glyphs::GlyphSet;
 use crate::tui::host::Action;
 use crate::tui::layout::{Definition, Role};
@@ -74,8 +74,6 @@ pub enum Overlay {
         top: usize,
         left: usize,
     },
-    /// The comment surface, typing into the document.
-    Comment(Box<Comment>),
     /// A question, such as closing an unsaved draft.
     Ask(Box<Ask>),
     /// A scripted scenario's dialog.
@@ -115,8 +113,6 @@ impl Overlay {
             Self::Copy { .. } => "Copy",
             Self::Confirm { .. } => "Confirm",
             Self::Review { .. } => "Review changes",
-            Self::Comment(comment) if comment.reply => "Reply",
-            Self::Comment(_) => "Add comment here",
             Self::Ask(_) => "Question",
             Self::Scripted(_) => "Scripted scenario",
             Self::Prompt(_) => "New file here",
@@ -755,7 +751,6 @@ impl App {
                 Vec::new()
             }
             Overlay::Review { key: doc, top, left } => self.review_key(doc, (top, left), key.code),
-            Overlay::Comment(comment) => self.comment_key(*comment, key),
             Overlay::Ask(ask) => self.ask_key(*ask, key.code),
             Overlay::Scripted(script) => self.scripted_key(*script, key.code),
             Overlay::Prompt(prompt) => self.prompt_key(*prompt, key),

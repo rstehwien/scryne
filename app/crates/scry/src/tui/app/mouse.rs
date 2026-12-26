@@ -690,8 +690,8 @@ impl App {
                                 column: usize::from(x.saturating_sub(start)) + scrolled,
                                 below: usize::from(y.saturating_sub(area.map_or(y, |area| area.y))),
                             };
-                            self.source_press(tab, spot, self.pointing.clicks, shift);
-                            if let Some(area) = area {
+                            let selects = self.source_press(tab, spot, self.pointing.clicks, shift);
+                            if let Some(area) = area.filter(|_| selects) {
                                 self.pointing.drag = Some(Drag::Select { tab, area });
                             }
                         }

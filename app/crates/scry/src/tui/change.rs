@@ -46,6 +46,15 @@ impl Change {
         }
         Some(Self { was: start..was.len() - end, is: start..is.len() - end })
     }
+
+    /// Where a place of the earlier text is in the later; none within what
+    /// changed.
+    pub fn after(&self, offset: usize) -> Option<usize> {
+        if offset <= self.was.start {
+            return Some(offset);
+        }
+        Some(offset.checked_sub(self.was.end)? + self.is.end)
+    }
 }
 
 /// A text's lines, without their breaks, and the byte each starts at.

@@ -757,7 +757,7 @@ impl Cmd {
                     Edit,
                     'c',
                     Needs::Document,
-                    "A quoted comment after the block at Edit's cursor",
+                    "A quoted comment below the block at Edit's cursor",
                 )
             },
             Self::Reply => Meta {

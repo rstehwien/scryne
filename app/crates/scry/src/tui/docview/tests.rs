@@ -20,7 +20,9 @@ use crate::tui::model::{Link, Message, Update, Workspace};
 use crate::tui::render::{self, Done, Limits};
 
 mod cells;
+mod comments;
 mod edit;
+mod lists;
 mod pictures;
 mod speed;
 

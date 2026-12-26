@@ -555,7 +555,7 @@ fn only_what_is_typed_changes_the_text() {
     let at = cell_at(&mut app, "seven");
     click(&mut app, at);
     press(&mut app, KeyCode::Enter);
-    assert_eq!(text_now(&app), text.replace("and more", "x and more").replace("7. seven", "7. \r\nseven"));
+    assert_eq!(text_now(&app), text.replace("and more", "x and more").replace("7. seven", "7. \r\n8. seven"));
     // Undone from Source, the other view of the same text.
     app.invoke(Cmd::ShowSource, target(&app, PATH));
     press_with(&mut app, KeyCode::Char('z'), CTRL);
@@ -679,7 +679,7 @@ fn any_order_of_keys_and_clicks_keeps_the_cursor_in_view_and_undoes() {
         (KeyCode::Char('z'), CTRL),
         (KeyCode::Char('y'), CTRL),
     ];
-    let mut cells = 0;
+    let (mut cells, mut comments) = (0, 0);
     for seed in 1..=6_usize {
         let mut app = edit(&text);
         press_with(&mut app, KeyCode::Home, CTRL);
@@ -702,6 +702,10 @@ fn any_order_of_keys_and_clicks_keeps_the_cursor_in_view_and_undoes() {
                 mouse_with(&mut app, down, (x, y), next(3) == 0);
                 mouse_with(&mut app, drag, (x, y + 3), false);
                 mouse_with(&mut app, up, (x, y + 3), false);
+            } else if next(16) == 0 {
+                let commands = [Cmd::AddComment, Cmd::Reply, Cmd::ToggleCheckbox];
+                app.invoke(commands[next(commands.len())], target(&app, PATH));
+                comments += usize::from(app.docs()[&key()].labelling().is_some());
             } else {
                 let (code, modifiers) = keys[next(keys.len())];
                 press_with(&mut app, code, modifiers);
@@ -723,6 +727,7 @@ fn any_order_of_keys_and_clicks_keeps_the_cursor_in_view_and_undoes() {
         assert_eq!(text_now(&app), text, "{seed}");
     }
     assert!(cells > 50, "a cell was open {cells} times");
+    assert!(comments > 20, "a comment was added {comments} times");
 }
 
 /// Runs every job but the layout of the whole document, which stays wanted.
@@ -775,6 +780,7 @@ fn what_is_drawn_is_right_while_the_layout_of_the_whole_is_held_back() {
     let down = (KeyCode::Down, NONE);
     let enter = (KeyCode::Enter, NONE);
     let back = (KeyCode::Backspace, NONE);
+    let (tab, back_tab) = ((KeyCode::Tab, NONE), (KeyCode::BackTab, NONE));
     let (undo, redo) = ((KeyCode::Char('z'), CTRL), (KeyCode::Char('y'), CTRL));
     let steps = [
         ("typing in a paragraph", "text and", vec![char('*'), char('x'), char('*'), char(' '), undo, undo, redo]),
@@ -782,6 +788,39 @@ fn what_is_drawn_is_right_while_the_layout_of_the_whole_is_held_back() {
         ("a paragraph split and joined", "text", vec![enter, enter, down, (KeyCode::Up, NONE), back, back]),
         ("two blocks joined", "One **more", vec![back, back, down, down, undo]),
         ("a new list item", "wo\n", vec![(KeyCode::End, NONE), enter, char('-'), char(' '), char('n'), down, down]),
+        (
+            "a list's items made, nested and ended",
+            "wo\n",
+            vec![
+                enter,
+                tab,
+                back_tab,
+                char('n'),
+                enter,
+                tab,
+                char('*'),
+                char('m'),
+                char('*'),
+                enter,
+                enter,
+                enter,
+                down,
+            ],
+        ),
+        (
+            "a task made and checked",
+            "one\n",
+            vec![
+                enter,
+                char('a'),
+                (KeyCode::Home, NONE),
+                (KeyCode::Right, NONE),
+                (KeyCode::Right, NONE),
+                char(' '),
+                down,
+            ],
+        ),
+        ("a quote gone on with", "said", vec![enter, enter, char('a'), down, down]),
         ("a heading made and unmade", "Last.", vec![char('#'), char(' '), down, undo, undo]),
         (
             "code edited and left",
@@ -817,6 +856,29 @@ fn what_is_drawn_is_right_while_the_layout_of_the_whole_is_held_back() {
         settle(&mut app);
         assert!(cells(&mut app) == shown, "{name}: nothing moves when it comes");
     }
+
+    // A comment, its label turned, and a click far from the cursor.
+    let mut app = edit(&text);
+    go(&mut app, "two\n");
+    app.invoke(Cmd::AddComment, target(&app, PATH));
+    for step in 0..4 {
+        match step {
+            0 => {}
+            1 => press(&mut app, KeyCode::Tab),
+            2 => typed(&mut app, "x"),
+            _ => {
+                let at = cell_at(&mut app, "[ ] one");
+                click(&mut app, at);
+            }
+        }
+        draw(&mut app);
+        assert!(hold_back(&mut app), "comment, step {step}");
+        let mut fresh = as_opened(&app);
+        assert_eq!(view(&mut app), view(&mut fresh), "comment, step {step}");
+        // One just opened has no selection, as the label is.
+        assert!(selected(&app).is_some() || cells(&mut app) == cells(&mut fresh), "comment, step {step}: colours");
+    }
+    assert!(text_now(&app).contains("- [x] one\n- two\n\n  > Note: x\n"), "{}", text_now(&app));
 
     // Replace all, changes far apart as one.
     let mut app = edit(&text);

@@ -2591,6 +2591,7 @@ fn draw_picture(doc: &mut Document, area: Rect, buf: &mut Buffer, styles: &Style
 
 pub(super) mod cell;
 pub(super) mod edit;
+pub mod lists;
 pub mod live;
 pub(super) mod text;
 

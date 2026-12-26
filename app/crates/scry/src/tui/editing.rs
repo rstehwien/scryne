@@ -7,20 +7,18 @@
 //! Source and Edit edit one [`super::buffer::Buffer`] per document, with
 //! one cursor and one undo history; [`super::docview::edit`] keeps Edit's
 //! layout and rows in step with it.
-//! Rendered edits act on a [`Target`] taken from the layout and
-//! checked against the document's generation before anything changes; a
-//! stale one is refused and the view catches up, so an edit never lands on
+//! In Edit the keys of lists, quotes and checkboxes ([`super::docview::lists`])
+//! and of a table's cells ([`super::docview::cell`]) go by the blocks of the
+//! layout, brought up to date with the text first, so an edit never lands on
 //! another block. Comments and replies are ordinary Markdown blockquotes,
-//! typed straight into the buffer: the first character enters Editing
-//! draft, and closing the comment surface leaves the text where it is.
+//! put into the buffer with the cursor in them and typed as any text.
 
 use std::sync::Arc;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::Modifier;
-use ratatui::text::{Line, Span};
+use ratatui::text::Line;
 use ratatui::widgets::{Paragraph, Widget, Wrap};
 use scryne_protocol::types::Id;
 
@@ -28,13 +26,13 @@ use super::app::{App, Effect, Hit, Overlay, Scrolls};
 use super::buffer::{self, Motion};
 use super::chrome::{self, Pointer};
 use super::commands::{Cmd, Item, Target as CmdTarget};
-use super::document::{self, DocKey, Document, Format, Queued, Saving, Showing, State, Target};
+use super::document::{self, DocKey, Document, Format, Queued, Saving, Showing, State};
+use super::docview::lists::{self, Checkbox, Comment};
 use super::docview::live::cells::OpenCell;
 use super::docview::{self, cell, edit, text};
 use super::glyphs::GlyphSet;
 use super::host::Action;
 use super::link::Command;
-use super::markdown::{Kind, Rendered};
 use super::panels::Resource;
 use super::save::{SaveOutcome, SaveRequest, SettingsRequest};
 use super::scrollbar::{Bar, Extent};
@@ -43,25 +41,6 @@ use crate::run::wall_ms;
 
 /// How long the daemon may take over a save before it stops.
 pub const SAVE_DEADLINE_MS: u32 = 60_000;
-
-/// The labels a comment can start with; Tab cycles them before typing.
-pub const LABELS: [&str; 5] = ["", "Note", "Question", "Decision", "Reply"];
-
-/// A comment or reply being typed from Edit.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Comment {
-    pub key: DocKey,
-    /// The block it goes after, as of the layout it was opened on.
-    pub target: Target,
-    /// Quote depth of the new text: 1 for a comment, one deeper than the
-    /// quote replied to for a reply.
-    pub depth: usize,
-    pub reply: bool,
-    pub label: usize,
-    /// Once typing began: where its text starts, the cursor, and the
-    /// generation after its last keystroke.
-    pub typed: Option<(usize, usize, u64)>,
-}
 
 /// What an answer to a question does.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -159,53 +138,6 @@ fn motion_of(event: &KeyEvent, page: usize) -> Option<Motion> {
         KeyCode::End => Motion::End,
         _ => return None,
     })
-}
-
-/// The block's nearest enclosing block of a kind, itself included.
-fn enclosing(rendered: &Rendered, block: usize, wanted: impl Fn(&Kind) -> bool) -> Option<usize> {
-    let mut at = Some(block);
-    while let Some(index) = at {
-        let found = rendered.blocks.get(index)?;
-        if wanted(&found.kind) {
-            return Some(index);
-        }
-        at = found.parent;
-    }
-    None
-}
-
-/// The block's outermost enclosing block.
-fn outermost(rendered: &Rendered, block: usize) -> usize {
-    let mut at = block;
-    while let Some(parent) = rendered.blocks.get(at).and_then(|found| found.parent) {
-        at = parent;
-    }
-    at
-}
-
-/// How many quotes enclose a block, itself included.
-fn quote_depth(rendered: &Rendered, block: usize) -> usize {
-    let mut depth = 0;
-    let mut at = Some(block);
-    while let Some(index) = at {
-        let Some(found) = rendered.blocks.get(index) else { break };
-        if found.kind == Kind::Quote {
-            depth += 1;
-        }
-        at = found.parent;
-    }
-    depth
-}
-
-/// The prefix of a quoted line `depth` deep: `> `, `> > `.
-fn quote(depth: usize) -> String {
-    "> ".repeat(depth)
-}
-
-/// Where text after a block goes: the end of the block's last line.
-fn line_end(text: &str, after: usize) -> usize {
-    let from = after.saturating_sub(1).min(text.len());
-    text.get(from..).and_then(|rest| rest.find('\n')).map_or(text.len(), |at| from + at)
 }
 
 /// A dialog with lines and a row of choice buttons, raised over a dimmed
@@ -446,14 +378,19 @@ impl App {
         self.scroll_document(key, delta);
     }
 
-    /// Source and Edit: typed text goes in at the cursor, in place of a selection;
-    /// the cursor keys move it, by word with Ctrl, and with Shift extend
-    /// the selection; Ctrl+A selects all.
+    /// Source and Edit: typed text goes in at the cursor, in place of a
+    /// selection, but for the keys of a comment's label, a table's cell, a
+    /// list, a quote and a checkbox; the cursor keys move it, by word with
+    /// Ctrl, and with Shift extend the selection; Ctrl+A selects all.
     fn source_key(&mut self, key: &DocKey, event: KeyEvent) {
         if self.caret_key(key, self.showing(key), &event) {
             return;
         }
-        if event.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) || self.cell_key(key, event.code) {
+        if event.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+            || self.label_key(key, event.code)
+            || self.cell_key(key, event.code)
+            || self.list_key(key, event.code)
+        {
             return;
         }
         match event.code {
@@ -560,201 +497,138 @@ impl App {
         }
     }
 
-    /// The block at Edit's cursor, as a target of the text's layout.
-    fn selected_target(&mut self, key: &DocKey) -> Result<(Target, Rendered), String> {
-        self.relaid(key);
-        let doc = self.documents().get(key).ok_or("the document is not open")?;
-        let rendered = doc.rendered().ok_or("Edit is still laying it out")?;
-        let target = edit::target(doc).ok_or("the cursor is not in a block")?;
-        Ok((target, rendered.clone()))
-    }
-
-    /// Toggles the selected task's checkbox, checked against the text it
-    /// was shown from; a stale one is refused, never applied elsewhere.
+    /// Toggles the checkbox of the task at Edit's cursor.
     pub fn toggle_checkbox(&mut self, key: &DocKey) {
-        let found = self.selected_target(key).and_then(|(target, rendered)| {
-            let task = enclosing(&rendered, target.block, |kind| matches!(kind, Kind::Task { .. }))
-                .ok_or("the cursor is not on a task with a checkbox")?;
-            document::target_of(&rendered, task, target.generation).ok_or_else(|| "the task is gone".to_string())
-        });
-        let target = match found {
-            Ok(target) => target,
-            Err(reason) => {
-                self.notify(format!("Toggle checkbox: {reason}"));
-                return;
-            }
-        };
+        self.relaid(key);
+        let found = self.documents().get(key).map(lists::checkbox_around);
+        match found {
+            Some(Some(checkbox)) => self.toggle(key, &checkbox),
+            Some(None) => self.notify("Toggle checkbox: the cursor is not on a task with a checkbox"),
+            None => {}
+        }
+    }
+
+    /// Checks or unchecks a task; the cursor stays where it is.
+    fn toggle(&mut self, key: &DocKey, checkbox: &Checkbox) {
+        if self.change(key, |buffer| checkbox.toggle(buffer)) {
+            self.notify(if checkbox.checked { "Unchecked" } else { "Checked" });
+        }
+    }
+
+    /// A press on a checkbox Edit shows toggles it, and places no cursor;
+    /// false when there is none.
+    fn press_checkbox(&mut self, key: &DocKey, spot: Spot) -> bool {
+        let Some(doc) = self.documents_mut().get_mut(key) else { return false };
+        let Some(checkbox) = lists::checkbox_shown(doc, (spot.row, spot.column)) else { return false };
+        doc.pressed = None;
+        let placed = doc.placed;
+        self.toggle(key, &checkbox);
+        if let Some(doc) = self.documents_mut().get_mut(key) {
+            doc.placed = placed;
+            // The cursor may be out of view, and is not what was changed.
+            doc.reveal = false;
+        }
+        true
+    }
+
+    /// Add comment here, below the block at Edit's cursor, or a reply in the
+    /// quote it is in: the cursor goes into it, its label selected.
+    pub fn add_comment(&mut self, key: &DocKey, reply: bool) {
+        self.relaid(key);
         let Some(doc) = self.documents().get(key) else { return };
-        let range = match doc.check(&target) {
-            Ok(range) => range,
-            Err(reason) => {
-                self.notify(format!("Toggle checkbox: {reason}"));
-                return;
-            }
+        if doc.rendered().is_none() {
+            self.notify("Comment: Edit is still laying it out");
+            return;
+        }
+        let Some(comment) = lists::comment(doc, reply, name_of(&key.1)) else {
+            self.notify("Reply: put the cursor in a quoted comment to reply to");
+            return;
         };
-        let checked = matches!(target.kind, Kind::Task { checked: true, .. });
-        let mark = if checked { "[ ]" } else { "[x]" };
-        if self.change(key, |buffer| {
-            let cursor = buffer.cursor();
-            buffer.replace(range, mark, Some(cursor)).is_some()
-        }) {
-            self.notify(if checked { "Unchecked" } else { "Checked" });
+        if self.change(key, |buffer| comment.apply(buffer)) {
+            self.commented(key, comment);
         }
     }
 
-    /// Opens the comment surface on the selected block: a reply to its
-    /// quote, or a comment after its outermost block. Nothing changes
-    /// until the first character is typed.
-    pub fn open_comment(&mut self, key: &DocKey, reply: bool) {
-        let (target, rendered) = match self.selected_target(key) {
-            Ok(found) => found,
-            Err(reason) => {
-                self.notify(format!("Comment: {reason}"));
-                return;
-            }
-        };
-        let (anchor, depth) = if reply {
-            let Some(quote) = enclosing(&rendered, target.block, |kind| *kind == Kind::Quote) else {
-                self.notify("Reply: select a quoted comment to reply to");
-                return;
-            };
-            (quote, quote_depth(&rendered, quote) + 1)
-        } else {
-            (outermost(&rendered, target.block), 1)
-        };
-        let Some(target) = document::target_of(&rendered, anchor, target.generation) else { return };
-        let label = if reply { 4 } else { 0 };
-        self.open_overlay(Overlay::Comment(Box::new(Comment {
-            key: key.clone(),
-            target,
-            depth,
-            reply,
-            label,
-            typed: None,
-        })));
+    /// Notes the comment just added, whose label can still change.
+    fn commented(&mut self, key: &DocKey, mut comment: Comment) {
+        if let Some(doc) = self.documents_mut().get_mut(key) {
+            comment.generation = doc.generation;
+            doc.comment = Some(comment);
+        }
     }
 
-    /// Text typed into the comment surface; false when it closed.
-    fn comment_type(&mut self, comment: &mut Comment, text: &str) -> bool {
-        let Some(doc) = self.documents().get(&comment.key) else { return false };
-        let (at, insert) = match comment.typed {
-            None => {
-                // The first character: the block must still be where it was shown.
-                if let Err(reason) = doc.check(&comment.target) {
-                    self.notify(format!("Comment not added: {reason}"));
+    /// A key while a new comment's label can change: Tab and Shift+Tab
+    /// change it, still in the one undo step the comment was added in, and
+    /// true is returned. Before any text the label is kept, not replaced.
+    fn label_key(&mut self, key: &DocKey, code: KeyCode) -> bool {
+        match code {
+            KeyCode::Tab | KeyCode::BackTab => {
+                let Some(mut comment) = self.documents().get(key).and_then(Document::labelling).cloned() else {
                     return false;
-                }
-                let current = doc.text().cloned().unwrap_or_else(|| Arc::from(""));
-                let at = line_end(&current, comment.target.source.end);
-                let label = match LABELS[comment.label] {
-                    "" => String::new(),
-                    label => format!("**{label}:** "),
                 };
-                let head = if comment.reply {
-                    format!("\n{}\n{}{label}", quote(comment.depth - 1).trim_end(), quote(comment.depth))
-                } else {
-                    format!("\n\n{}{label}", quote(comment.depth))
-                };
-                (at, format!("{head}{text}"))
-            }
-            Some((_, cursor, generation)) => {
-                if doc.generation != generation {
-                    self.notify("The document changed under the comment; it is kept as typed");
-                    return false;
+                comment.turn(code == KeyCode::Tab);
+                if self.change(key, |buffer| buffer.undo() && comment.apply(buffer)) {
+                    self.commented(key, comment);
                 }
-                (cursor, text.to_string())
-            }
-        };
-        let started = comment.typed.is_none();
-        let changed = self.change(&comment.key, |buffer| {
-            buffer.set_cursor(at);
-            buffer.insert(&insert);
-            true
-        });
-        if !changed {
-            return false;
-        }
-        let Some(doc) = self.documents_mut().get_mut(&comment.key) else { return false };
-        let cursor = doc.buffer.as_ref().map_or(at, super::buffer::Buffer::cursor);
-        let start = if started { cursor - text.len() } else { comment.typed.map_or(at, |(start, ..)| start) };
-        comment.typed = Some((start, cursor, doc.generation));
-        true
-    }
-
-    /// Backspace in the comment surface: within the typed text only, a
-    /// continued line's quote prefix with its line break.
-    fn comment_backspace(&mut self, comment: &mut Comment) -> bool {
-        let Some((start, cursor, generation)) = comment.typed else { return true };
-        let Some(doc) = self.documents().get(&comment.key) else { return false };
-        if doc.generation != generation {
-            self.notify("The document changed under the comment; it is kept as typed");
-            return false;
-        }
-        if cursor <= start {
-            return true;
-        }
-        let text = doc.text().cloned().unwrap_or_else(|| Arc::from(""));
-        let continued = format!("\n{}", quote(comment.depth));
-        let before = text.get(..cursor).unwrap_or("");
-        let from = if before.ends_with(&continued) && cursor - continued.len() >= start {
-            cursor - continued.len()
-        } else {
-            before.char_indices().next_back().map_or(start, |(index, _)| index).max(start)
-        };
-        self.change(&comment.key, |buffer| buffer.replace(from..cursor, "", None).is_some());
-        if let Some(doc) = self.documents_mut().get_mut(&comment.key) {
-            comment.typed = Some((start, from, doc.generation));
-        }
-        true
-    }
-
-    /// A key for the comment surface. Control keys close it and act as
-    /// they would anywhere, so Ctrl+Z undoes and Ctrl+S saves.
-    pub(super) fn comment_key(&mut self, mut comment: Comment, event: KeyEvent) -> Vec<Effect> {
-        if event.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) {
-            return self.key(event);
-        }
-        let open = match event.code {
-            KeyCode::Esc => {
-                if comment.typed.is_some() {
-                    self.notify("The comment stays in the document; Ctrl+Z undoes it");
-                }
-                false
-            }
-            KeyCode::Tab if comment.typed.is_none() => {
-                comment.label = (comment.label + 1) % LABELS.len();
                 true
             }
-            KeyCode::Char(c) => self.comment_type(&mut comment, &c.to_string()),
-            KeyCode::Enter if comment.typed.is_some() => {
-                let newline = format!("\n{}", quote(comment.depth));
-                self.comment_type(&mut comment, &newline)
+            KeyCode::Char(_) | KeyCode::Enter => {
+                self.keep_label(key);
+                false
             }
-            KeyCode::Backspace => self.comment_backspace(&mut comment),
-            _ => true,
-        };
-        if open {
-            self.open_overlay(Overlay::Comment(Box::new(comment)));
+            _ => false,
         }
-        Vec::new()
     }
 
-    /// Pasted text for the comment surface or a focused Source or Edit, where it
-    /// replaces a selection; true when one took it. Terminals send a pasted line break as CR (xterm, VTE,
-    /// Windows Terminal) or as it was copied, so CR, LF and CR LF each
-    /// break a line.
-    pub(super) fn paste_document(&mut self, text: &str) -> bool {
-        let text = text.replace("\r\n", "\n").replace('\r', "\n");
-        if let Some(Overlay::Comment(comment)) = self.take_overlay() {
-            let mut comment = *comment;
-            let flat = text.replace('\n', &format!("\n{}", quote(comment.depth)));
-            if self.comment_type(&mut comment, &flat) {
-                self.open_overlay(Overlay::Comment(Box::new(comment)));
-            }
-            return true;
+    /// Lets go of a new comment's selected label, so that text goes after it.
+    fn keep_label(&mut self, key: &DocKey) {
+        let Some(doc) = self.documents_mut().get_mut(key) else { return };
+        let Some(label) = doc.labelling().map(Comment::label) else { return };
+        if let Some(buffer) = doc.buffer.as_mut().filter(|buffer| buffer.selection().as_ref() == Some(&label)) {
+            buffer.set_cursor(label.end);
         }
+    }
+
+    /// A key of a list, quote or checkbox in Edit: Enter goes on with the
+    /// list or quote, or ends it, Tab and Shift+Tab indent and outdent an
+    /// item, and Space toggles the checkbox the cursor is on. False where
+    /// the key types as in Source.
+    fn list_key(&mut self, key: &DocKey, code: KeyCode) -> bool {
+        let selected = |doc: &Document| doc.buffer.as_ref().is_some_and(|buffer| buffer.selection().is_some());
+        if self.showing(key) != Showing::Edit {
+            return false;
+        }
+        self.relaid(key);
+        let Some(doc) = self.documents().get(key) else { return false };
+        match code {
+            KeyCode::Char(' ') if !selected(doc) => {
+                let Some(checkbox) = lists::checkbox_at_cursor(doc) else { return false };
+                self.toggle(key, &checkbox);
+            }
+            KeyCode::Enter => {
+                let Some(edit) = lists::enter(doc) else { return false };
+                self.change(key, |buffer| edit.apply(buffer));
+            }
+            KeyCode::Tab | KeyCode::BackTab if !doc.buffer.as_ref().is_some_and(super::buffer::Buffer::spans_lines) => {
+                let Some(changes) = lists::shift(doc, code == KeyCode::Tab) else { return false };
+                if !self.change(key, |buffer| buffer.reshape(&changes)) && code == KeyCode::Tab {
+                    self.notify("Not indented: this item is the first of its list, with none above it to go under");
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    /// Pasted text for a focused Source or Edit, where it replaces a
+    /// selection; true when one took it. Terminals send a pasted line break
+    /// as CR (xterm, VTE, Windows Terminal) or as it was copied, so CR, LF
+    /// and CR LF each break a line.
+    pub(super) fn paste_document(&mut self, text: &str) -> bool {
+        // One that takes no paste closes for it.
+        self.take_overlay();
         let Some(Resource::File { workspace, path }) = self.focused_resource().cloned() else { return false };
-        self.paste_source(&(workspace, path), &text)
+        self.paste_source(&(workspace, path), text)
     }
 
     /// Pasted text for a document shown as Source or Edit, in place of its
@@ -768,6 +642,7 @@ impl App {
         if !self.showing(key).typed() {
             return false;
         }
+        self.keep_label(key);
         let open = self.open_cell(key);
         self.change(key, |buffer| {
             if let Some(open) = &open {
@@ -1299,44 +1174,6 @@ impl App {
         self.record_buttons(buttons);
     }
 
-    /// Draws the comment surface at the bottom of the panels.
-    pub(super) fn draw_comment(&mut self, comment: &Comment, area: Rect, buf: &mut Buffer) {
-        let height = 7.min(area.height);
-        let rect = Rect {
-            x: area.x + 1,
-            y: area.bottom().saturating_sub(height),
-            width: area.width.saturating_sub(2),
-            height,
-        };
-        let what = if comment.reply { "Reply" } else { "Add comment here" };
-        let title = format!("{what} · {}", name_of(&comment.key.1));
-        let inner = chrome::raised(buf, rect, area, (&title, ""), &self.styles().clone(), self.glyphs().set());
-        self.record([(rect, Hit::Overlay)]);
-        let typed = comment.typed.and_then(|(start, cursor, _)| {
-            let text = self.documents().get(&comment.key)?.text()?.clone();
-            text.get(start..cursor).map(|typed| typed.replace(&format!("\n{}", quote(comment.depth)), " ⏎ "))
-        });
-        let label = match LABELS[comment.label] {
-            "" => "none".to_string(),
-            label => label.to_string(),
-        };
-        let mut lines = Vec::new();
-        if comment.typed.is_none() {
-            lines
-                .push(Line::from(format!("Label: {label} (Tab changes it) · type to add it after the selected block")));
-        }
-        lines.push(Line::from(vec![
-            Span::raw("› "),
-            Span::raw(typed.unwrap_or_default()),
-            Span::styled("▏", self.styles().of(Role::Text).add_modifier(Modifier::SLOW_BLINK)),
-        ]));
-        lines.push(Line::styled(
-            "It goes into the document as you type · Enter new line · Esc closes, keeping it · Ctrl+Z undoes",
-            self.styles().of(Role::TextMuted),
-        ));
-        Paragraph::new(lines).wrap(Wrap { trim: false }).render(inner, buf);
-    }
-
     pub(super) fn ask_key(&mut self, ask: Ask, code: KeyCode) -> Vec<Effect> {
         let key = match code {
             KeyCode::Char(c) => c.to_ascii_lowercase(),
@@ -1641,8 +1478,8 @@ impl App {
                 return vec![Effect::Host(Action::Paste)];
             }
             Cmd::ToggleCheckbox => self.toggle_checkbox(&key),
-            Cmd::AddComment => self.open_comment(&key, false),
-            Cmd::Reply => self.open_comment(&key, true),
+            Cmd::AddComment => self.add_comment(&key, false),
+            Cmd::Reply => self.add_comment(&key, true),
             Cmd::ReviewChanges => self.review(&key),
             Cmd::ExportDraft => return self.export_draft(&key),
             Cmd::FindInDocument => self.open_find(&key, false),
@@ -1684,13 +1521,19 @@ impl App {
     /// A left press in a document's text: the `clicks`-th in a row puts
     /// the cursor there, selects the word, or selects the line, and the
     /// next after a line starts again; with Shift it extends the selection
-    /// to there. Every view alike (Selection 2 and 5).
-    pub(super) fn source_press(&mut self, tab: u64, spot: Spot, clicks: u8, shift: bool) {
-        let Some((key, showing)) = self.clicked_document(tab) else { return };
+    /// to there. Every view alike (Selection 2 and 5). On a checkbox in Edit
+    /// each press toggles it instead. False when a drag from there selects
+    /// nothing.
+    pub(super) fn source_press(&mut self, tab: u64, spot: Spot, clicks: u8, shift: bool) -> bool {
+        let Some((key, showing)) = self.clicked_document(tab) else { return true };
         let folds = document::format_of(&key.1).folds();
-        let Some(doc) = self.documents_mut().get_mut(&key) else { return };
+        let Some(doc) = self.documents_mut().get_mut(&key) else { return true };
         super::find::release(doc);
-        let Some((mut line, mut offset)) = caret_offset(doc, showing, (spot.row, spot.column)) else { return };
+        if showing == Showing::Edit && !shift && self.press_checkbox(&key, spot) {
+            return false;
+        }
+        let Some(doc) = self.documents_mut().get_mut(&key) else { return true };
+        let Some((mut line, mut offset)) = caret_offset(doc, showing, (spot.row, spot.column)) else { return true };
         // A data file's or archive's fold marker: a click folds or
         // unfolds, the cursor going to its line.
         let marker = folds && showing == Showing::Preview && on_marker(doc, line, spot.column) && !shift && clicks == 1;
@@ -1698,10 +1541,10 @@ impl App {
             if let Some(buffer) = text::caret(doc, showing) {
                 buffer.set_cursor(buffer.line_start(line));
             }
-            return;
+            return true;
         }
         let pressed = doc.pressed.take();
-        let Some(buffer) = text::caret(doc, showing) else { return };
+        let Some(buffer) = text::caret(doc, showing) else { return true };
         let click = clicks.saturating_sub(1) % 3;
         if shift {
             buffer.select_to(offset);
@@ -1729,6 +1572,7 @@ impl App {
             doc.pressed = Some(offset);
         }
         placed(doc, showing, spot.below);
+        true
     }
 
     /// A drag in a document's text to a cell, its text area being `area`:

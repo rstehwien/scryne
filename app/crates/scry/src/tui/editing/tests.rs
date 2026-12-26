@@ -1,5 +1,5 @@
 //! Editing on Ratatui's `TestBackend`: one buffer and undo for Source and
-//! Preview, rendered edits refused when stale, comments and replies,
+//! Preview, edits through a layout that find the text as it is, comments and replies,
 //! saves with the draft's starting revision, conflicts and Review, unknown
 //! outcomes looked up after reconnecting, and the questions asked before
 //! a draft is closed or lost.
@@ -246,7 +246,9 @@ fn right_click_selects_the_block_in_edit_so_its_menu_acts_on_it() {
     draw(&mut app);
     let add = app.hits().iter().find(|(_, hit)| *hit == Hit::Context(Cmd::AddComment)).unwrap().0;
     click(&mut app, MouseButton::Left, (add.x + 1, add.y));
-    assert!(matches!(app.overlay(), Some(Overlay::Comment(_))), "{:?}", app.overlay().map(Overlay::name));
+    assert!(app.overlay().is_none(), "{:?}", app.overlay().map(Overlay::name));
+    typed(&mut app, "Hi");
+    assert!(text_of(&app).ends_with("Last line.\n\n> Hi\n"), "{}", text_of(&app));
 }
 
 #[test]
@@ -274,25 +276,21 @@ fn a_stale_rendered_target_never_edits_another_block() {
     assert_eq!(text_of(&app), before.replace("- [ ] one", "- [x] one"));
     assert!(text_of(&app).contains("- [ ] zero"), "the block that moved under it is untouched");
 
-    // A comment opened before the text moved is refused at its first character.
+    // A comment whose label could change is text once something else did.
     settle(&mut app);
     select(&mut app, "First paragraph");
     app.invoke(Cmd::AddComment, target(&app, PATH));
-    assert!(matches!(app.overlay(), Some(Overlay::Comment(_))));
     app.documents_mut()
         .get_mut(&key())
         .unwrap()
         .edit(|buffer| {
-            buffer.set_cursor(0);
-            buffer.insert("Moved\n\n");
-            true
+            let cursor = buffer.cursor();
+            buffer.replace(0..0, "Moved\n\n", Some(cursor + 7)).is_some()
         })
         .unwrap();
     let before = text_of(&app);
-    press(&mut app, KeyCode::Char('x'));
-    assert_eq!(text_of(&app), before);
-    assert!(app.overlay().is_none());
-    assert!(app.notice().unwrap_or_default().starts_with("Comment not added"), "{:?}", app.notice());
+    press(&mut app, KeyCode::Tab);
+    assert_eq!(text_of(&app), before.replace("First paragraph.\n\n> ", "First paragraph.\n\n> \t"));
 }
 
 #[test]
@@ -300,25 +298,17 @@ fn comments_and_replies_are_blockquotes_typed_into_the_buffer() {
     let mut app = editing_app();
     select(&mut app, "First paragraph");
     app.invoke(Cmd::AddComment, target(&app, PATH));
-    let generation = doc(&app).generation;
-    assert!(matches!(app.overlay(), Some(Overlay::Comment(comment)) if !comment.reply));
-    assert_eq!((doc(&app).state, doc(&app).generation), (State::Following, generation), "opening changes nothing");
-    assert!(draw(&mut app).contains("Add comment here"));
+    assert!(app.overlay().is_none());
+    assert_eq!(doc(&app).state, State::Editing);
     press(&mut app, KeyCode::Tab);
     typed(&mut app, "Hi");
-    assert!(text_of(&app).contains("First paragraph.\n\n> **Note:** Hi\n\n- [ ] one"), "{}", text_of(&app));
-    assert_eq!(doc(&app).state, State::Editing);
+    assert!(text_of(&app).contains("First paragraph.\n\n> Note: Hi\n\n- [ ] one"), "{}", text_of(&app));
     press(&mut app, KeyCode::Enter);
     typed(&mut app, "x");
-    assert!(text_of(&app).contains("> **Note:** Hi\n> x\n"));
-    press(&mut app, KeyCode::Backspace);
-    press(&mut app, KeyCode::Backspace);
-    assert!(text_of(&app).contains("> **Note:** Hi\n\n- [ ] one"), "{}", text_of(&app));
-    press(&mut app, KeyCode::Esc);
-    assert!(app.overlay().is_none());
+    assert!(text_of(&app).contains("> Note: Hi\n> x\n"));
     settle(&mut app);
     let shown = draw(&mut app);
-    assert!(shown.contains("> **Note:** Hi"), "its line is open: {shown}");
+    assert!(shown.contains("> Note: Hi"), "its line is open: {shown}");
     // The comment's typing undoes with the shared history, a few steps at a time.
     let mut undone = 0;
     while text_of(&app) != TEXT && undone < 6 {
@@ -331,12 +321,10 @@ fn comments_and_replies_are_blockquotes_typed_into_the_buffer() {
     settle(&mut app);
     select(&mut app, "Question");
     app.invoke(Cmd::Reply, target(&app, PATH));
-    assert!(matches!(app.overlay(), Some(Overlay::Comment(comment)) if comment.reply));
     typed(&mut app, "ok");
-    press(&mut app, KeyCode::Esc);
-    assert!(text_of(&app).contains("> **Question:** Why?\n>\n> > **Reply:** ok\n\nLast line."), "{}", text_of(&app));
+    assert!(text_of(&app).contains("> **Question:** Why?\n>\n> > Reply: ok\n\nLast line."), "{}", text_of(&app));
     settle(&mut app);
-    assert!(draw(&mut app).contains("> > **Reply:** ok"));
+    assert!(draw(&mut app).contains("> > Reply: ok"));
 }
 
 #[test]
