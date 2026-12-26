@@ -124,15 +124,15 @@ Deviations and limits:
 Goal: a module with no screen or app state says what is drawn for a text, its layout and a cursor.
 
 ### Tasks
-- [ ] New `docview/live.rs`: the region open for a cursor (line, whole
+- [x] New `docview/live.rs`: the region open for a cursor (line, whole
       paragraph, whole block), from Phase 01's list. A table opens whole
       until Phase 05.
-- [ ] Rows: the layout's rows outside the region, and inside it the source
+- [x] Rows: the layout's rows outside the region, and inside it the source
       wrapped by `wrap.rs` and highlighted as in Source; a blank line is an
       empty row.
-- [ ] Both directions between a source byte and a row and column, for open
+- [x] Both directions between a source byte and a row and column, for open
       and formatted rows, with wide characters, tabs and links.
-- [ ] Motions by row that keep the column, over open and formatted rows.
+- [x] Motions by row that keep the column, over open and formatted rows.
 
 ### Acceptance criteria
 - Model tests for each kind of block in What opens: cursor outside, on each
@@ -148,6 +148,68 @@ Goal: a module with no screen or app state says what is drawn for a text, its la
   The test over real files finds the cases a list would miss.
 - That test is slow if each step lays out the document again; it reuses one
   layout and runs files in parallel.
+
+### Evidence
+
+Modules changed:
+- New `tui/docview/live.rs`: `Live`, made from a layout, its rows
+  (`Document::rows`), the buffer and a width. `opened` is what is open
+  (`Line`, `Paragraph` or `Block`) and its source lines; `row` and `total`
+  the rows; `source_line` an open row's highlighted text; `place` and
+  `offset_at` map both ways; `motion` is for up, down, Home and End.
+- `tui/wrap.rs`: `Rows::part` wraps some lines, `Rows::place` is `cursor`
+  for any offset, and plain ASCII is not measured, with the same result.
+- `tui/docview.rs`: `source_line` taken out of `draw_source`, unchanged.
+- `tui/markdown.rs`: HTML in a CRLF file was drawn with an empty row after
+  each line, a bug from before this spec that these tests found.
+- The module is `pub`, as the others in `tui` are, so the library exports it
+  and it needs no caller yet.
+
+Tests added, each of the first group seen failing on a module that opened
+nothing:
+- `docview::live::tests`, what opens:
+  `a_heading_list_item_or_quote_opens_its_one_line`,
+  `a_paragraph_over_several_lines_opens_whole_wherever_it_is`,
+  `a_code_block_html_or_a_table_opens_whole`,
+  `an_image_or_diagram_opens_with_its_picture_below`,
+  `a_blank_line_opens_as_an_empty_row_and_each_of_several_has_one`,
+  `an_open_line_wraps_and_is_highlighted_as_in_source`.
+- Mapping and motions:
+  `a_character_drawn_is_the_one_written_and_the_other_way`,
+  `right_of_a_row_is_the_end_of_what_it_shows`,
+  `up_and_down_keep_the_column_over_open_and_formatted_rows`,
+  `a_page_lands_on_the_row_that_many_rows_away`,
+  `home_and_end_go_to_the_ends_of_the_row`,
+  `motions_pass_over_formatted_rows_where_nothing_opens`.
+- Acceptance 2:
+  `down_and_up_through_every_document_opens_each_line_once_and_loses_no_row`
+  (`docs/` and `specs/`, two widths and columns, 9 s on 32 threads), and
+  `odd_documents_are_walked_and_mapped_however_they_end`.
+- `markdown::tests::html_whose_lines_end_in_crlf_is_drawn_line_for_line`,
+  which failed first on the old code.
+- No integration test: nothing the user sees uses the module yet.
+
+Existing tests changed: none in what they check. The reading of the
+project's documents moved from `places.rs` to `markdown/samples.rs`, shared.
+
+Checks: every check in `AGENTS.md` passes; `cargo test --workspace` 1471
+passed, 0 failed (Linux); `cargo audit` 8 allowed warnings.
+
+Decisions and limits:
+- The spec does not say how several blank lines look while the cursor is on
+  one. Each then has a row, though only the cursor's is open, so that the
+  cursor is seen to move, also after Enter is pressed twice.
+- One row up or down out of what is open goes to the first or last row the
+  next lines have once open, at the same column, not to the character drawn
+  there. So the column holds, and no row or undrawn line is passed over. A
+  page lands on the character drawn, unless on the edge of what opens.
+- The picture kept below its source is here, as a kind of block in What
+  opens; drawing it again is Phase 05's. Where there is no picture the note
+  saying why stays, and the lines standing in for it do not.
+- An empty cell's place is the end of the cell before it, until Phase 05.
+- A line that ends in a rare break (vertical tab, form feed, U+2028) keeps
+  that character in `Buffer::line`, so its end is the next line's start, in
+  Source too. Not changed here.
 
 ## Phase 03 - The Edit view
 

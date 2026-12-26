@@ -31,7 +31,11 @@ pub struct Rows {
 /// Cells a character adds to a row. An emoji's variation selector widens
 /// the character before it.
 fn cells(c: char) -> usize {
-    if c == '\u{FE0F}' { 1 } else { columns(c.encode_utf8(&mut [0; 4])) }
+    match c {
+        // Most text, without measuring it.
+        ' '..='~' | '\u{FE0F}' => 1,
+        _ => columns(c.encode_utf8(&mut [0; 4])),
+    }
 }
 
 /// The bytes of `line` on each of its rows, at least one.
@@ -60,8 +64,18 @@ fn break_line(line: &str, width: usize) -> Vec<Range<usize>> {
 
 impl Rows {
     pub fn new(lines: impl Iterator<Item = String>, made: (u64, usize)) -> Self {
+        Self::numbered(lines.enumerate(), made)
+    }
+
+    /// The rows of some lines of a text, for one use: they are of no
+    /// generation.
+    pub fn part(buffer: &Buffer, lines: Range<usize>, width: usize) -> Self {
+        Self::numbered(lines.map(|line| (line, buffer.line(line))), (0, width))
+    }
+
+    fn numbered(lines: impl Iterator<Item = (usize, String)>, made: (u64, usize)) -> Self {
         let mut rows = Vec::new();
-        for (line, text) in lines.enumerate() {
+        for (line, text) in lines {
             let parts = break_line(&text, made.1);
             let count = parts.len();
             rows.extend(parts.into_iter().enumerate().map(|(at, bytes)| Row { line, bytes, last: at + 1 == count }));
@@ -84,8 +98,13 @@ impl Rows {
 
     /// The row the cursor is on, and its column there.
     pub fn cursor(&self, buffer: &Buffer) -> (usize, usize) {
-        let (line, _) = buffer.position(buffer.cursor());
-        let byte = buffer.cursor() - buffer.line_start(line);
+        self.place(buffer, buffer.cursor())
+    }
+
+    /// The row an offset in the text is on, and its column there.
+    pub fn place(&self, buffer: &Buffer, offset: usize) -> (usize, usize) {
+        let (line, _) = buffer.position(offset);
+        let byte = offset - buffer.line_start(line);
         let row = self.row_of(line, byte);
         let start = self.row(row).bytes.start;
         (row, columns(buffer.line(line).get(start..byte).unwrap_or_default()))

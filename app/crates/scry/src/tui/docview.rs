@@ -1946,6 +1946,15 @@ fn styled(line: &Line<'static>, styles: &Styles) -> Line<'static> {
     )
 }
 
+/// A line of Source as highlighted, or plain. Highlighting from an earlier
+/// generation still fits a line whose text is unchanged.
+fn source_line(highlighted: &[Line<'static>], number: usize, text: &str, styles: &Styles) -> Line<'static> {
+    highlighted
+        .get(number)
+        .filter(|line| line.spans.iter().map(|span| span.content.as_ref()).collect::<String>() == text)
+        .map_or_else(|| Line::from(text.to_string()), |line| styled(line, styles))
+}
+
 /// The bytes `kept` of a line, styled as they were.
 fn slice(line: &Line<'static>, kept: &Range<usize>) -> Line<'static> {
     let mut start = 0;
@@ -2085,11 +2094,7 @@ fn draw_source(
         if gutter > 0 {
             buf.set_stringn(area.x, y, label, usize::from(gutter), number_style);
         }
-        // Highlighting from an earlier generation still fits a line whose text is unchanged.
-        let line = highlighted
-            .and_then(|lines| lines.get(number))
-            .filter(|line| line.spans.iter().map(|span| span.content.as_ref()).collect::<String>() == line_text)
-            .map_or_else(|| Line::from(line_text.clone()), |line| styled(line, styles));
+        let line = source_line(highlighted.map_or(&[], Vec::as_slice), number, &line_text, styles);
         // Where the row starts in its line, and where it ends when the line
         // goes on below, in cells.
         let line = part.map_or(line.clone(), |part| slice(&line, &part.bytes));
@@ -2443,6 +2448,7 @@ fn draw_picture(doc: &mut Document, area: Rect, buf: &mut Buffer, styles: &Style
     }
 }
 
+pub mod live;
 pub(super) mod text;
 
 #[cfg(test)]

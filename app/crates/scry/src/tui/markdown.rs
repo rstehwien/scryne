@@ -883,6 +883,12 @@ impl<'a> Layout<'a> {
                 Some((_, alt, _)) => alt.push_str(&code),
                 None => self.inline_code(&code, &range),
             },
+            // The parser gives a CRLF line in two parts, the second its line
+            // break, whose line is out already.
+            Event::Html(html) if &*html == "\n" && self.text[..range.start].ends_with('\r') => {}
+            Event::Html(html) if html.is_empty() => {
+                self.emit(vec![Span::shown("", self.roles.of(Role::TextMuted), range, self.text)], self.block);
+            }
             Event::Html(html) => self.source_lines(&html, range, self.block),
             Event::InlineHtml(html) | Event::InlineMath(html) | Event::DisplayMath(html) => {
                 let style = self.roles.of(Role::TextMuted);
@@ -1173,6 +1179,9 @@ pub fn render(text: &str, width: u16, styles: &Styles) -> Rendered {
     places::find(text, leaves, &layout.leads, &mut out);
     out
 }
+
+#[cfg(test)]
+pub(in crate::tui) mod samples;
 
 #[cfg(test)]
 mod tests {
@@ -1485,5 +1494,20 @@ mod tests {
             sourced(&rendered, text),
             [("abcdefgh", "abcdefgh"), ("ij語語語", "ij語語語"), ("語語語", "語語語")]
         );
+    }
+
+    #[test]
+    fn html_whose_lines_end_in_crlf_is_drawn_line_for_line() {
+        let text = "<div>\n b\n</div>\n\n<!-- a\n\n b -->\n";
+        let drawn = |text: &str| -> Vec<String> {
+            let rendered = render(text, 40, &Styles::terminal(false));
+            let line = |piece: &Piece| match piece {
+                Piece::Line(line) => line.text(),
+                Piece::Visual(_) => unreachable!("no picture"),
+            };
+            rendered.pieces.iter().map(line).collect()
+        };
+        assert_eq!(drawn(text), ["<div>", " b", "</div>", "", "<!-- a", "", " b -->"]);
+        assert_eq!(drawn(&text.replace('\n', "\r\n")), drawn(text));
     }
 }

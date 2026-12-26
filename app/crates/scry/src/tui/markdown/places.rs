@@ -194,11 +194,9 @@ fn fall(text: &str, starts: &Starts, regions: &mut [Region], drawn: &mut [Range<
 
 #[cfg(test)]
 mod tests {
-    use std::path::{Path, PathBuf};
-
     use super::super::super::buffer::Buffer;
     use super::super::super::style::Styles;
-    use super::super::{Line, Span, render};
+    use super::super::{Line, Span, render, samples};
     use super::*;
 
     #[test]
@@ -386,38 +384,13 @@ mod tests {
         }
     }
 
-    /// The project's own documents, which agents and people wrote.
-    fn documents() -> Vec<PathBuf> {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-        let mut found = Vec::new();
-        for folder in ["docs", "specs"] {
-            for entry in std::fs::read_dir(root.join(folder)).unwrap() {
-                let path = entry.unwrap().path();
-                if path.extension().is_some_and(|extension| extension == "md") {
-                    found.push(path);
-                }
-            }
-        }
-        found
-    }
-
     #[test]
     fn every_document_of_the_project_maps_line_by_line_and_byte_by_byte() {
-        let documents = documents();
-        assert!(documents.len() > 50, "{} documents", documents.len());
-        let threads = std::thread::available_parallelism().map_or(4, usize::from);
-        std::thread::scope(|scope| {
-            for share in documents.chunks(documents.len().div_ceil(threads)) {
-                scope.spawn(move || {
-                    for path in share {
-                        let text = std::fs::read_to_string(path).unwrap();
-                        for (width, color) in [(100, true), (30, false)] {
-                            let rendered = render(&text, width, &Styles::terminal(color));
-                            check(&text, &rendered).unwrap_or_else(|said| panic!("{}: {said}", path.display()));
-                        }
-                    }
-                });
+        samples::each_document(|text| {
+            for (width, color) in [(100, true), (30, false)] {
+                check(text, &render(text, width, &Styles::terminal(color)))?;
             }
+            Ok(())
         });
     }
 }
