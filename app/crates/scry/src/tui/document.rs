@@ -657,6 +657,9 @@ pub struct Document {
     pub assets: BTreeMap<String, Asset>,
     /// The pictures shown, by [`visual_key`], with their stamps.
     pictures: BTreeMap<String, (String, Slot)>,
+    /// The images and diagrams typed in, by [`visual_key`], and the key of
+    /// the picture each shows until it is drawn again, if it had one.
+    typed: BTreeMap<String, Option<String>>,
     /// Jobs running, by what they are for: stamp and cancellation.
     pub jobs: BTreeMap<For, (String, Cancel)>,
     /// Top row of each presentation.
@@ -1052,6 +1055,17 @@ impl Document {
         if let Some(made) = &mut self.preview {
             made.stamp = partial.to_string();
         }
+        // Not when the file changed on its host: those are drawn at once.
+        if self.state == State::Editing
+            && let Some(rendered) = self.rendered()
+        {
+            let is = rendered.pieces[made.pieces].iter().filter_map(|piece| match piece {
+                Piece::Visual(visual) => Some(visual_key(&visual.embed)),
+                Piece::Line(_) => None,
+            });
+            let is: Vec<String> = is.collect();
+            self.stand_in(&made.pictured.iter().map(visual_key).collect::<Vec<_>>(), &is);
+        }
         if let Some(wide) = wide
             && let Some(rendered) = self.rendered()
         {
@@ -1063,6 +1077,52 @@ impl Document {
     pub fn highlight(&mut self, open: Option<usize>, styles: &Styles) {
         if let Some(Made { value: Ok(rendered), .. }) = &mut self.preview {
             rendered.highlight(open, styles);
+        }
+    }
+
+    /// Notes, for the images and diagrams an edit changed, by their keys
+    /// before and now, which pictures they keep showing.
+    fn stand_in(&mut self, was: &[String], is: &[String]) {
+        let start = was.iter().zip(is).take_while(|(was, is)| was == is).count();
+        let (was, is) = (&was[start..], &is[start..]);
+        let end = was.iter().rev().zip(is.iter().rev()).take_while(|(was, is)| was == is).count();
+        let (was, is) = (&was[..was.len() - end], &is[..is.len() - end]);
+        let shown: Vec<Option<String>> = was
+            .iter()
+            .map(|key| match self.typed.remove(key) {
+                Some(shown) if !self.pictures.contains_key(key) => shown,
+                _ => Some(key.clone()),
+            })
+            .collect();
+        for (at, key) in is.iter().enumerate() {
+            if !self.pictures.contains_key(key) {
+                self.typed.insert(key.clone(), shown.get(at).filter(|_| was.len() == is.len()).cloned().flatten());
+            }
+        }
+    }
+
+    /// Whether an image or diagram, by its [`visual_key`], was typed in and
+    /// not drawn since.
+    pub fn typed(&self, visual: &str) -> bool {
+        self.typed.contains_key(visual)
+    }
+
+    /// The picture to show for an image or diagram: its own, or the one it
+    /// had before it was typed in.
+    pub fn picture_for(&self, embed: &Embed) -> Option<&Slot> {
+        let key = visual_key(embed);
+        let slot = |key: &String| self.pictures.get(key).map(|(_, slot)| slot);
+        slot(&key).or_else(|| {
+            let before = self.typed.get(&key)?.as_ref()?;
+            slot(before).filter(|slot| matches!(slot, Slot::Ready(_)))
+        })
+    }
+
+    /// The picture of an image or diagram typed in is being made. One with
+    /// none to show meanwhile says so.
+    pub fn redrawing(&mut self, embed: &Embed) {
+        if self.picture_for(embed).is_none() && self.typed.remove(&visual_key(embed)).is_some() {
+            self.laid = OnceCell::new();
         }
     }
 
@@ -1079,6 +1139,7 @@ impl Document {
         {
             return;
         }
+        self.typed.remove(&visual);
         self.pictures.insert(visual, (stamp, slot));
         self.laid = OnceCell::new();
     }
@@ -1262,22 +1323,22 @@ impl Document {
                         rows.push(Row::Bar { piece: index, block });
                     }
                 }
-                Piece::Visual(visual) => {
-                    let key = visual_key(&visual.embed);
-                    match self.pictures.get(&key).map(|(_, slot)| slot) {
-                        Some(Slot::Ready(picture)) => {
-                            rows.extend((0..picture.rows).map(|row| Row::Picture { piece: index, row }));
-                        }
-                        other => {
-                            let text = match other {
-                                Some(Slot::Failed(reason)) => reason.clone(),
-                                _ => "rendering…".to_string(),
-                            };
-                            rows.push(Row::Note { piece: index, text });
-                            rows.extend((0..visual.fallback.len()).map(|line| Row::Fallback { piece: index, line }));
-                        }
+                Piece::Visual(visual) => match self.picture_for(&visual.embed) {
+                    Some(Slot::Ready(picture)) => {
+                        rows.extend((0..picture.rows).map(|row| Row::Picture { piece: index, row }));
                     }
-                }
+                    other => {
+                        let text = match other {
+                            Some(Slot::Failed(reason)) => reason.clone(),
+                            None if self.typed(&visual_key(&visual.embed)) => {
+                                "drawn once the cursor leaves it".to_string()
+                            }
+                            _ => "rendering…".to_string(),
+                        };
+                        rows.push(Row::Note { piece: index, text });
+                        rows.extend((0..visual.fallback.len()).map(|line| Row::Fallback { piece: index, line }));
+                    }
+                },
             }
         }
         rows

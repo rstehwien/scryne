@@ -144,7 +144,7 @@ impl Rows<'_> {
         if let Some(path) = fold {
             self.out.folds.insert(self.out.pieces.len(), path);
         }
-        self.out.pieces.push(Piece::Line(Line { spans, block: None }));
+        self.out.pieces.push(Piece::Line(Line::new(spans, None)));
     }
 
     /// The rows of `folder`, whose path is `path`, at `lead` cells.
@@ -201,7 +201,7 @@ pub fn render(listing: &Listing, folded: &BTreeSet<String>, glyphs: &Glyphs, wid
     rows.folder(&root, "", 0);
     let muted = styles.of(Role::TextMuted);
     let mut note = |text: String| {
-        let line = Line { spans: vec![Span::plain(text, muted)], block: None };
+        let line = Line::new(vec![Span::plain(text, muted)], None);
         out.pieces.push(Piece::Line(line));
     };
     if listing.entries.is_empty() {

@@ -19,13 +19,16 @@ use std::sync::Arc;
 use pulldown_cmark::{BrokenLink, CodeBlockKind, Event, HeadingLevel, LinkType, Options, Parser, Tag, TagEnd};
 use ratatui::style::{Modifier, Style};
 
+use super::buffer::columns;
 use super::glyphs::width as cells;
 use super::highlight;
 use super::style::{Role, Styles};
 
+mod cells;
 mod places;
 mod splice;
 
+pub use cells::{Cell, Written};
 use places::Leaf;
 pub use places::{Place, Region};
 pub use splice::Spliced;
@@ -81,9 +84,15 @@ impl Span {
 pub struct Line {
     pub spans: Vec<Span>,
     pub block: Option<usize>,
+    /// The cells of a Markdown table's line, one for each column.
+    pub cells: Vec<Cell>,
 }
 
 impl Line {
+    pub fn new(spans: Vec<Span>, block: Option<usize>) -> Self {
+        Self { spans, block, cells: Vec::new() }
+    }
+
     pub fn text(&self) -> String {
         self.spans.iter().map(|span| span.text.as_str()).collect()
     }
@@ -213,7 +222,7 @@ impl Rendered {
             ) {
                 continue;
             }
-            let width: usize = line.spans.iter().map(|span| super::buffer::columns(&span.text)).sum();
+            let width: usize = spans_width(&line.spans);
             let widest = wide.entry(block).or_insert(0);
             *widest = width.max(*widest);
         }
@@ -482,7 +491,7 @@ impl<'a> Layout<'a> {
     /// A blank line before a top-level block that follows another.
     fn separate(&mut self) {
         if self.gap && self.top_level() {
-            self.out.pieces.push(Piece::Line(Line { spans: Vec::new(), block: None }));
+            self.out.pieces.push(Piece::Line(Line::new(Vec::new(), None)));
         }
         self.gap = false;
     }
@@ -495,7 +504,7 @@ impl<'a> Layout<'a> {
             line.push(Span::plain(prefix, self.roles.of(Role::TextMuted)));
         }
         line.extend(spans);
-        self.out.pieces.push(Piece::Line(Line { spans: line, block }));
+        self.out.pieces.push(Piece::Line(Line::new(line, block)));
     }
 
     /// The line just out is drawn for the source line holding `at`.
@@ -795,15 +804,15 @@ impl<'a> Layout<'a> {
         self.separate();
         let source = self.out.blocks[block].source.clone();
         let label = if alt.is_empty() { dest.clone() } else { alt.clone() };
-        let fallback = vec![Line {
-            spans: vec![Span::shown(
+        let fallback = vec![Line::new(
+            vec![Span::shown(
                 format!("[image: {label}]"),
                 self.roles.of(Role::TextMuted).add_modifier(Modifier::ITALIC),
                 source,
                 self.text,
             )],
-            block: Some(block),
-        }];
+            Some(block),
+        )];
         self.out.pieces.push(Piece::Visual(Visual { embed: Embed::Image { dest, alt }, block, fallback }));
     }
 
@@ -817,7 +826,7 @@ impl<'a> Layout<'a> {
         for raw in code.text.split_inclusive('\n') {
             let mut line = vec![Span::plain("  ", Style::new())];
             code_spans(&mut line, code, start..start + bare(raw).len(), self.roles.of(Role::TextSoft));
-            lines.push(Line { spans: line, block: Some(block) });
+            lines.push(Line::new(line, Some(block)));
             start += raw.len();
         }
         if !diagram && self.roles.color() {
@@ -845,39 +854,80 @@ impl<'a> Layout<'a> {
         for cell in table.rows.iter_mut().flat_map(|row| &mut row.cells) {
             merge(cell);
         }
-        let columns = table.rows.iter().map(|row| row.cells.len()).max().unwrap_or(0);
-        let mut widths = vec![0; columns];
+        let count = table.rows.iter().map(|row| row.cells.len()).max().unwrap_or(0);
+        let mut widths = vec![0; count];
         for row in &table.rows {
             for (index, cell) in row.cells.iter().enumerate() {
-                let width: usize = cell.iter().map(|span| cells(&span.text)).sum();
-                widths[index] = widths[index].max(width);
+                widths[index] = widths[index].max(spans_width(cell));
             }
         }
         let dim = self.roles.of(Role::TextMuted);
-        for (number, row) in table.rows.into_iter().enumerate() {
-            let mut spans = Vec::new();
-            for (index, cell) in row.cells.into_iter().enumerate() {
-                if index > 0 {
-                    spans.push(Span::plain(" │ ", dim));
+        for (number, mut row) in table.rows.into_iter().enumerate() {
+            row.cells.resize(count, Vec::new());
+            let written = cells::written(self.text, row.start, count);
+            for (cell, written) in row.cells.iter_mut().zip(&written) {
+                // Nothing drawn, it still has its place.
+                if let Some(written) = written.as_ref().filter(|_| cell.is_empty()) {
+                    cell.push(Span::shown("", self.style(), written.text.clone(), self.text));
                 }
-                let width: usize = cell.iter().map(|span| cells(&span.text)).sum();
-                for mut span in cell {
-                    if number < table.head {
+                if number < table.head {
+                    for span in cell.iter_mut() {
                         span.style = span.style.add_modifier(Modifier::BOLD);
                     }
-                    spans.push(span);
                 }
-                spans.push(Span::plain(" ".repeat(widths[index].saturating_sub(width)), Style::new()));
             }
-            self.emit(spans, Some(table.block));
+            self.table_line(row.cells, written, &widths, (" │ ", dim), table.block);
             self.lead(row.start);
             if number + 1 == table.head {
-                let rule: Vec<String> = widths.iter().map(|width| "─".repeat(*width)).collect();
-                self.emit(vec![Span::plain(rule.join("─┼─"), dim)], Some(table.block));
-                // It is written on the line after the head's.
-                let head = self.text[row.start..].find('\n').map_or(0, |end| end + 1);
-                self.lead(row.start + head);
+                // It is written on the line after the head's, past the marks
+                // of the blocks the table is in.
+                let rest = &self.text[row.start..];
+                let end = rest.find(['\n', '\r']).unwrap_or(rest.len());
+                let head = row.start + end + if rest[end..].starts_with("\r\n") { 2 } else { 1 };
+                let marks = |c: char| c.is_whitespace() || c == '>';
+                let start = self.text.len() - self.text[head..].trim_start_matches(marks).len();
+                let written = cells::written(self.text, start, count);
+                let rule = widths.iter().map(|width| vec![Span::plain("─".repeat(*width), dim)]).collect();
+                self.table_line(rule, written, &widths, ("─┼─", dim), table.block);
+                self.lead(head);
             }
+        }
+    }
+
+    /// A line of a table, its cells filled to their columns' widths.
+    fn table_line(
+        &mut self,
+        row: Vec<Vec<Span>>,
+        written: Vec<Option<Written>>,
+        widths: &[usize],
+        (between, dim): (&str, Style),
+        block: usize,
+    ) {
+        let mut spans = Vec::new();
+        let mut found = Vec::new();
+        let mut at = 0;
+        for (index, (cell, written)) in row.into_iter().zip(written).enumerate() {
+            if index > 0 {
+                spans.push(Span::plain(between, dim));
+                at += cells(between);
+            }
+            let (width, used, start) = (widths[index], spans_width(&cell), spans.len());
+            spans.extend(cell);
+            found.push(Cell { at, width, spans: start..spans.len(), written });
+            spans.push(Span::plain(" ".repeat(width.saturating_sub(used)), Style::new()));
+            at += width;
+        }
+        let count = spans.len();
+        self.emit(spans, Some(block));
+        if let Some(Piece::Line(line)) = self.out.pieces.last_mut() {
+            // Past the marks drawn before the line.
+            let marks = line.spans.len() - count;
+            let left = spans_width(&line.spans[..marks]);
+            for cell in &mut found {
+                cell.at += left;
+                cell.spans = cell.spans.start + marks..cell.spans.end + marks;
+            }
+            line.cells = found;
         }
     }
 
@@ -1169,6 +1219,11 @@ fn trim(line: &mut Vec<Span>) {
     while line.last().is_some_and(|span| span.text.trim().is_empty()) {
         line.pop();
     }
+}
+
+/// The cells spans take, a tab as many as in Source.
+fn spans_width(spans: &[Span]) -> usize {
+    spans.iter().map(|span| columns(&span.text)).sum()
 }
 
 /// Joins neighbouring spans of one style: exact ones whose bytes follow

@@ -18,7 +18,8 @@
 //! the row typed on ([`changed`]); after a click, the row under the pointer
 //! ([`hold`]).
 
-use std::collections::BTreeMap;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use ratatui::buffer::Buffer as Cells;
@@ -34,6 +35,7 @@ use super::super::render::{For, Limits};
 use super::super::scrollbar::Extent;
 use super::super::style::{Role, Styles};
 use super::super::wrap::Rows;
+use super::live::cells::OpenCell;
 use super::live::{Live, Opened, Row};
 use super::{Layer, Scrolled, draw_line, muted, paint, shift, signed, text};
 
@@ -158,17 +160,58 @@ pub fn changed(doc: &mut Document, before: Option<Before>, styles: &Styles) {
     let wanted = before.and_then(|before| {
         let (was, is) = (before.buffer.text(), doc.text()?);
         let same = Change::between(was, is).map_or(was.len(), |change| change.was.start);
-        let buffer = doc.buffer.as_ref()?;
-        let first = before.buffer.position(same.min(buffer.cursor())).0;
-        let row = row_before(doc, &before, |_| before.buffer.line_start(first))?;
-        let width = usize::from(doc.rendered()?.width);
-        let last = buffer.position(buffer.cursor()).0.max(first);
-        let into = Rows::part(buffer, first..last + 1, width).place(buffer, buffer.cursor()).0;
-        Some((buffer.cursor(), row + signed(into)))
+        let first = before.buffer.position(same.min(doc.buffer.as_ref()?.cursor())).0;
+        Some((first, row_before(doc, &before, |_| before.buffer.line_start(first))?))
     });
     relay(doc, styles);
-    if let Some((cursor, row)) = wanted {
-        put(doc, cursor, row);
+    let Some((first, row)) = wanted else { return };
+    // The rows from there to the cursor, one a line in a table.
+    let cell = cell(doc);
+    let (Some(buffer), Some(rendered)) = (&doc.buffer, doc.rendered()) else { return };
+    let cursor = buffer.cursor();
+    let into = if let Some(cell) = cell {
+        cell.line.saturating_sub(first)
+    } else {
+        let last = buffer.position(cursor).0.max(first);
+        Rows::part(buffer, first..last + 1, usize::from(rendered.width)).place(buffer, cursor).0
+    };
+    put(doc, cursor, row + signed(into));
+}
+
+/// The images and diagrams whose source is open and was typed in, by their
+/// [`visual_key`](document::visual_key).
+pub fn typed_in(doc: &Document) -> BTreeSet<String> {
+    let keys = with_live(doc, |live| live.open_visuals().map(document::visual_key).collect::<Vec<_>>());
+    keys.unwrap_or_default().into_iter().filter(|key| doc.typed(key)).collect()
+}
+
+/// The table's cell open at the cursor.
+pub fn cell(doc: &Document) -> Option<OpenCell> {
+    with_live(doc, |live| live.cell().cloned())?
+}
+
+/// Where Tab (`Some(true)`), Shift+Tab (`Some(false)`) and Enter go from the
+/// open cell: the end of the text of the one there.
+pub fn cell_towards(doc: &Document, along: Option<bool>) -> Option<usize> {
+    let to = |live: &Live<'_>| {
+        let next = along.map_or_else(|| live.cell_below(), |forward| live.next_cell(forward));
+        next.map(|written| written.text.end)
+    };
+    with_live(doc, to)?
+}
+
+/// The blocks wider than the view, each with its widest line: a table as
+/// wide as it is with a cell open.
+fn wide(doc: &Document) -> Cow<'_, BTreeMap<usize, usize>> {
+    let open = with_live(doc, |live| live.table_width()).flatten();
+    let room = doc.rendered().map_or(0, |rendered| usize::from(rendered.width));
+    match open.filter(|(_, widest)| *widest > room) {
+        Some((block, widest)) => {
+            let mut wide = doc.wide().clone();
+            wide.insert(block, widest);
+            Cow::Owned(wide)
+        }
+        None => Cow::Borrowed(doc.wide()),
     }
 }
 
@@ -231,7 +274,7 @@ pub fn offset_at(doc: &Document, (row, column): (usize, usize)) -> Option<usize>
 /// is scrolled sideways by; none for an open row, which is wrapped.
 pub fn block(doc: &Document, row: usize) -> Option<(usize, usize)> {
     let block = with_live(doc, |live| live.block(row))??;
-    doc.wide().contains_key(&block).then(|| (block, doc.block_hscroll.get(&block).copied().unwrap_or(0)))
+    wide(doc).contains_key(&block).then(|| (block, doc.block_hscroll.get(&block).copied().unwrap_or(0)))
 }
 
 /// What drawing Edit found.
@@ -266,8 +309,8 @@ fn reveal(doc: &mut Document, area: Rect, wide: &BTreeMap<usize, usize>) {
 }
 
 /// Draws Edit: the layout's rows, and in place of the open ones their
-/// source, the cursor's line on `line.current` unless a whole block is
-/// open; matches and the selection over both.
+/// source, the cursor's line, or its cell in a table, on `line.current`
+/// unless a whole block is open; matches and the selection over both.
 pub(super) fn draw(
     doc: &mut Document,
     area: Rect,
@@ -275,7 +318,7 @@ pub(super) fn draw(
     (styles, matches): (&Styles, &[Range<usize>]),
 ) -> Drawn {
     let wide = match doc.preview().map(|made| &made.value) {
-        Some(Ok(_)) => doc.wide().clone(),
+        Some(Ok(_)) => wide(doc).into_owned(),
         Some(Err(reason)) => {
             let text = format!("Edit could not lay it out ({reason}); Ctrl+K e s shows Source.");
             Paragraph::new(Line::styled(text, muted(styles))).wrap(Wrap { trim: false }).render(area, buf);
@@ -341,7 +384,19 @@ fn draw_rows(
                 draw_line(shift(&live.source_line(part, highlighted, styles), 0), area.x, y, area.width, buf);
                 0
             }
-            Some(Row::Layout(shown)) => layer.row(shown, y, signed(row) - signed(top), buf),
+            Some(Row::Layout(shown)) => match live.line_shown(shown) {
+                Some(line) if !line.cells.is_empty() => {
+                    let left = line.block.map_or(0, |block| layer.left(block));
+                    let open = live.open_cell(row);
+                    if let Some(cells) = open {
+                        paint(buf, area, y, cells, left, styles.of(Role::LineCurrent));
+                    }
+                    let shown = open.and_then(|_| live.cell_source(&line, highlighted, styles));
+                    draw_line(shift(&shown.unwrap_or_else(|| layer.content(&line)), left), area.x, y, area.width, buf);
+                    left
+                }
+                _ => layer.row(shown, y, signed(row) - signed(top), buf),
+            },
             None => 0,
         };
         drawn.lefts.push(left);

@@ -29,7 +29,8 @@ use super::buffer::{self, Motion};
 use super::chrome::{self, Pointer};
 use super::commands::{Cmd, Item, Target as CmdTarget};
 use super::document::{self, DocKey, Document, Format, Queued, Saving, Showing, State, Target};
-use super::docview::{self, edit, text};
+use super::docview::live::cells::OpenCell;
+use super::docview::{self, cell, edit, text};
 use super::glyphs::GlyphSet;
 use super::host::Action;
 use super::link::Command;
@@ -401,13 +402,18 @@ impl App {
     }
 
     /// Moves Edit's cursor by a key's motion, or selects all without one:
-    /// up, down, Home and End go by the rows shown. The first places it.
+    /// up, down, Home and End go by the rows shown, and in a table left and
+    /// right by its cells. The first places it.
     fn edit_motion(&mut self, key: &DocKey, motion: Option<Motion>, extend: bool) {
         self.relaid(key);
         let Some(doc) = self.documents_mut().get_mut(key) else { return };
         let before = edit::before(doc);
         doc.placed = true;
-        let by_rows = motion.and_then(|motion| edit::with_live(doc, |live| live.motion(motion)).flatten());
+        // Left and right first go to a selection's ends.
+        let selected = !extend && text::current(doc, Showing::Edit).is_some_and(|buffer| buffer.selection().is_some());
+        let by_rows = motion
+            .filter(|motion| !(selected && matches!(motion, Motion::Left | Motion::Right)))
+            .and_then(|motion| edit::with_live(doc, |live| live.motion(motion)).flatten());
         let Some(buffer) = text::caret(doc, Showing::Edit) else { return };
         match (by_rows, motion) {
             (Some((offset, goal)), _) => buffer.go(offset, goal, extend),
@@ -447,7 +453,7 @@ impl App {
         if self.caret_key(key, self.showing(key), &event) {
             return;
         }
-        if event.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) {
+        if event.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) || self.cell_key(key, event.code) {
             return;
         }
         match event.code {
@@ -495,6 +501,48 @@ impl App {
             }
             _ => {}
         }
+    }
+
+    /// The table's cell open at Edit's cursor, in the text as it is now.
+    fn open_cell(&mut self, key: &DocKey) -> Option<OpenCell> {
+        if self.showing(key) != Showing::Edit {
+            return None;
+        }
+        self.relaid(key);
+        self.documents().get(key).and_then(edit::cell)
+    }
+
+    /// A key in an open cell of a table: what is typed or deleted stays in
+    /// the cell, Tab and Shift+Tab go to the next and the one before, and
+    /// Enter to the one below. False when no cell is open.
+    fn cell_key(&mut self, key: &DocKey, code: KeyCode) -> bool {
+        let Some(open) = self.open_cell(key) else { return false };
+        let along = match code {
+            KeyCode::Char(c) => {
+                self.change(key, |buffer| cell::insert(&open, buffer, &c.to_string()));
+                return true;
+            }
+            KeyCode::Backspace | KeyCode::Delete => {
+                self.change(key, |buffer| cell::remove(&open, buffer, code == KeyCode::Delete));
+                return true;
+            }
+            KeyCode::Tab => Some(true),
+            KeyCode::BackTab => Some(false),
+            KeyCode::Enter => None,
+            _ => return false,
+        };
+        let Some(doc) = self.documents_mut().get_mut(key) else { return true };
+        if let Some(to) = edit::cell_towards(doc, along) {
+            let before = edit::before(doc);
+            if let Some(buffer) = text::caret(doc, Showing::Edit) {
+                buffer.set_cursor(to);
+            }
+            edit::moved(doc, before);
+            doc.reveal = true;
+        } else if along != Some(false) {
+            self.notify("This is the table's last row; rows are added in Source");
+        }
+        true
     }
 
     /// Folds or unfolds the object or array on the line of a data file's
@@ -710,8 +758,8 @@ impl App {
     }
 
     /// Pasted text for a document shown as Source or Edit, in place of its
-    /// selection, in the file's own line breaks, as one undo step; false
-    /// when it is shown otherwise.
+    /// selection, in the file's own line breaks, as one undo step; in a
+    /// table's cell without them. False when it is shown otherwise.
     pub(super) fn paste_source(&mut self, key: &DocKey, text: &str) -> bool {
         if self.paste_find(key, text) {
             return true;
@@ -720,7 +768,14 @@ impl App {
         if !self.showing(key).typed() {
             return false;
         }
+        let open = self.open_cell(key);
         self.change(key, |buffer| {
+            if let Some(open) = &open {
+                buffer.seal();
+                let changed = cell::insert(open, buffer, &text);
+                buffer.seal();
+                return changed;
+            }
             let pasted = if buffer.newline() == "\r\n" { text.replace('\n', "\r\n") } else { text.clone() };
             // A paste is its own step, never part of the typing before it.
             buffer.seal();
@@ -1568,10 +1623,14 @@ impl App {
             Cmd::CopyAsText => return self.copy_selection(&key, true),
             Cmd::Cut => {
                 let copied = self.copy_selection(&key, false);
+                let open = self.open_cell(&key);
                 // Taken out as one step of its own.
                 self.change(&key, |buffer| {
                     buffer.seal();
-                    let cut = buffer.backspace();
+                    let cut = match &open {
+                        Some(open) => cell::remove(open, buffer, false),
+                        None => buffer.backspace(),
+                    };
                     buffer.seal();
                     cut
                 });

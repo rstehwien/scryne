@@ -441,14 +441,14 @@ Deviations and limits:
 Goal: a table stays drawn while one of its cells is edited, and pictures stay in view while their source is.
 
 ### Tasks
-- [ ] The layout keeps each cell's source range, empty cells included.
-- [ ] The cursor's cell shows its raw text in place; its column widens as it
+- [x] The layout keeps each cell's source range, empty cells included.
+- [x] The cursor's cell shows its raw text in place; its column widens as it
       grows, and a wide table scrolls to keep the cursor in view.
-- [ ] Tab, Shift+Tab and Enter move between cells; Left and Right cross into
+- [x] Tab, Shift+Tab and Enter move between cells; Left and Right cross into
       the next cell; `|` types `\|`; Backspace and Delete stop at the cell's
       edges.
-- [ ] Pasted line breaks in a cell become spaces.
-- [ ] An image's or diagram's source opens above its picture, which is drawn
+- [x] Pasted line breaks in a cell become spaces.
+- [x] An image's or diagram's source opens above its picture, which is drawn
       again when the cursor leaves.
 
 ### Acceptance criteria
@@ -463,6 +463,75 @@ Goal: a table stays drawn while one of its cells is edited, and pictures stay in
 ### Risks / blockers
 - A selection from inside a cell to outside the table is a selection of
   source, and deleting it can break the table. It is one undo step.
+
+### Evidence
+
+Modules changed:
+- New `tui/markdown/cells.rs`: a table line's cells, with where each is
+  written, empty cells and one missing after a row's last pipe included.
+  `tui/markdown.rs` lays tables out with them, and `markdown/splice.rs` moves
+  them with an edit.
+- New `tui/docview/live/cells.rs`: the open cell, its place on the screen and
+  the motions through cells. `docview/live.rs` opens a cell where it opened
+  the whole table.
+- New `tui/docview/cell.rs`: typing, pasting, cutting and deleting in a cell.
+  `editing.rs` sends keys there, and Tab, Shift+Tab and Enter between cells.
+- `docview/edit.rs`, `docview.rs`: the open cell is drawn in its row on
+  `line.current`, and the table's width counts it for sideways scrolling.
+- `document.rs`: an image or diagram typed in keeps the picture it had.
+  `docview.rs` asks for the new one, or reads the new path, once the cursor
+  leaves.
+- `archive.rs`, `data.rs`, `table.rs`: make lines by `Line::new`.
+
+Tests added:
+- `markdown/cells.rs`: two, seen failing first.
+- `docview/live/tests.rs`:
+  `a_tables_cell_opens_in_its_row_and_the_rest_stays_drawn`.
+- `docview/cell.rs`: three on typing and deleting in a cell. They were written
+  with the code; one failed and found that Backspace in an emptied cell took a
+  blank before it.
+- `docview/tests/cells.rs`: seven on each key at the first and last cell, in
+  an empty cell and in a short row, on pasting, selections, widening and
+  sideways scrolling. They came after the code. Four parts of the code were
+  then changed on purpose; two changes went unnoticed, so
+  `typing_in_a_cell_moves_no_row` and
+  `up_and_down_keep_to_the_column_of_the_table` were made stricter, and all
+  four are now caught.
+- `docview/tests/pictures.rs`: four, seen failing first.
+- `integration-tests/tests/editing.rs`:
+  `editing_a_tables_cells_saves_only_their_text`, written after the code.
+
+Tests changed:
+- `docview/live/tests.rs`: `a_code_block_html_or_a_table_opens_whole` is
+  `a_code_block_or_html_opens_whole`, as a table no longer opens whole.
+  `a_character_drawn_is_the_one_written_and_the_other_way` and the walk over
+  real files expect the open cell in its drawn table, for the same reason.
+- `markdown/places.rs` also checks that a cell shows only what is written in
+  it. `markdown/splice.rs` and two tests in `docview/tests/edit.rs`,
+  `any_order_of_keys_and_clicks_keeps_the_cursor_in_view_and_undoes` and
+  `what_is_drawn_is_right_while_the_layout_of_the_whole_is_held_back`, have
+  tables with empty, missing and extra cells, and more keys.
+
+Typing in a table cell of the 5,000-line document takes 2.9 / 3.0 ms (median /
+worst, debug); the limit is unchanged.
+
+Checks: every command in AGENTS.md "Verification" passes; `cargo test
+--workspace` has 1521 passed, none failed or ignored.
+
+Choices the spec leaves open, and limits:
+- Tab, Enter, Left and Right pass over the line under the head; Up and Down
+  reach it. Tab in the last cell and Enter in the last row change nothing and
+  say that rows are added in Source.
+- A blank typed before a cell's text is left out. A blank is added after a `\`
+  that would otherwise escape the cell's closing pipe.
+- Cells past the head's last column are shown with the last cell when it
+  opens. In a short row only the first missing cell can be typed in.
+- A table that only the open cell makes wider than the view scrolls without a
+  bar.
+- An image in a table's cell stays drawn above the table, as before. A diagram
+  that never had a picture says "drawn once the cursor leaves it".
+- A table with a line break inside a row that Markdown does not count as one
+  still opens whole.
 
 ## Phase 06 - Lists, checkboxes and comments
 

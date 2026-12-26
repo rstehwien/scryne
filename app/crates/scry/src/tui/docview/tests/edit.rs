@@ -8,29 +8,29 @@ use crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEventKind};
 use super::*;
 
 const PATH: &str = "/s/atlas/plan.md";
-const NONE: KeyModifiers = KeyModifiers::NONE;
-const SHIFT: KeyModifiers = KeyModifiers::SHIFT;
-const CTRL: KeyModifiers = KeyModifiers::CONTROL;
+pub(super) const NONE: KeyModifiers = KeyModifiers::NONE;
+pub(super) const SHIFT: KeyModifiers = KeyModifiers::SHIFT;
+pub(super) const CTRL: KeyModifiers = KeyModifiers::CONTROL;
 
-fn key() -> DocKey {
+pub(super) fn key() -> DocKey {
     ("alpha".into(), PATH.into())
 }
 
-fn edit(text: &str) -> App {
+pub(super) fn edit(text: &str) -> App {
     let mut app = coloured();
     opened(&mut app, PATH, text);
     app
 }
 
-fn cursor(app: &App) -> usize {
+pub(super) fn cursor(app: &App) -> usize {
     app.docs()[&key()].buffer.as_ref().expect("a text").cursor()
 }
 
-fn text_now(app: &App) -> String {
+pub(super) fn text_now(app: &App) -> String {
     app.docs()[&key()].text().unwrap().to_string()
 }
 
-fn selected(app: &App) -> Option<String> {
+pub(super) fn selected(app: &App) -> Option<String> {
     let buffer = app.docs()[&key()].buffer.as_ref()?;
     buffer.selection().map(|range| buffer.text()[range].to_string())
 }
@@ -39,18 +39,18 @@ fn top(app: &App) -> usize {
     app.docs()[&key()].scroll(Presentation::Preview)
 }
 
-fn press(app: &mut App, code: KeyCode) {
+pub(super) fn press(app: &mut App, code: KeyCode) {
     press_with(app, code, NONE);
 }
 
-fn typed(app: &mut App, text: &str) {
+pub(super) fn typed(app: &mut App, text: &str) {
     for c in text.chars() {
         press(app, KeyCode::Char(c));
     }
 }
 
 /// A click where nothing was clicked a moment ago.
-fn click(app: &mut App, at: (u16, u16)) {
+pub(super) fn click(app: &mut App, at: (u16, u16)) {
     let later = app.now() + Duration::from_secs(2);
     app.set_now(later);
     mouse_with(app, MouseEventKind::Down(MouseButton::Left), at, false);
@@ -58,7 +58,7 @@ fn click(app: &mut App, at: (u16, u16)) {
 }
 
 /// Puts the cursor at the first `needle` of the source, by a key's motion.
-fn go(app: &mut App, needle: &str) {
+pub(super) fn go(app: &mut App, needle: &str) {
     let at = text_now(app).find(needle).unwrap_or_else(|| panic!("no {needle:?}"));
     press_with(app, KeyCode::Home, CTRL);
     for _ in 0..text_now(app).len() {
@@ -79,7 +79,7 @@ fn copy(app: &mut App, id: &str) -> Option<String> {
 }
 
 /// The cell of the view where a text is first drawn.
-fn cell_at(app: &mut App, needle: &str) -> (u16, u16) {
+pub(super) fn cell_at(app: &mut App, needle: &str) -> (u16, u16) {
     let drawn = buffer(app);
     let area = app.shown_documents()[0].area;
     let found = (area.y..area.bottom()).find_map(|y| {
@@ -100,7 +100,7 @@ fn cell_at(app: &mut App, needle: &str) -> (u16, u16) {
 }
 
 /// The view's rows as drawn, from its left edge, below its header.
-fn view(app: &mut App) -> Vec<String> {
+pub(super) fn view(app: &mut App) -> Vec<String> {
     draw(app);
     let area = app.shown_documents().into_iter().find(|shown| shown.key == key()).expect("shown").area;
     let drawn = buffer(app);
@@ -113,7 +113,7 @@ fn view(app: &mut App) -> Vec<String> {
 }
 
 /// Whether the cell where `needle` is drawn is on a role's background.
-fn on(app: &mut App, needle: &str, role: style::Role) -> bool {
+pub(super) fn on(app: &mut App, needle: &str, role: style::Role) -> bool {
     let at = cell_at(app, needle);
     buffer(app)[at].bg == app.styles().of(role).bg.unwrap()
 }
@@ -654,7 +654,7 @@ fn a_saved_layout_from_before_edit_restores_in_edit() {
 /// in view, and undoing everything gives the text as it was.
 #[test]
 fn any_order_of_keys_and_clicks_keeps_the_cursor_in_view_and_undoes() {
-    let text = "---\ntitle: x\n---\n\n# A *title* \u{8a9e}\n\nOne **bold** and\na [link](x.md) \u{8a9e}\u{8a9e}\n\n\n- one\n  - two\n- [ ] three\n\n> said\n> more\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\n```rust\nlet\ta = 1;\n```\n\n![alt](p.png)\n\n<div>\nx\n</div>\n\n[r]: https://x.test\n\nLast.\n".repeat(3);
+    let text = "---\ntitle: x\n---\n\n# A *title* \u{8a9e}\n\nOne **bold** and\na [link](x.md) \u{8a9e}\u{8a9e}\n\n\n- one\n  - two\n- [ ] three\n\n> said\n> more\n\n| a | b |\n| - | - |\n| 1 | 2 |\n|| x \\| y |\n| short |\n| l | m | n |\n\n```rust\nlet\ta = 1;\n```\n\n![alt](p.png)\n\n<div>\nx\n</div>\n\n[r]: https://x.test\n\nLast.\n".repeat(3);
     let keys = [
         (KeyCode::Up, NONE),
         (KeyCode::Down, NONE),
@@ -669,6 +669,9 @@ fn any_order_of_keys_and_clicks_keeps_the_cursor_in_view_and_undoes() {
         (KeyCode::Backspace, NONE),
         (KeyCode::Delete, NONE),
         (KeyCode::Tab, NONE),
+        (KeyCode::BackTab, NONE),
+        (KeyCode::Char('|'), NONE),
+        (KeyCode::Char('\\'), NONE),
         (KeyCode::Char('#'), NONE),
         (KeyCode::Char('`'), NONE),
         (KeyCode::Char(' '), NONE),
@@ -676,6 +679,7 @@ fn any_order_of_keys_and_clicks_keeps_the_cursor_in_view_and_undoes() {
         (KeyCode::Char('z'), CTRL),
         (KeyCode::Char('y'), CTRL),
     ];
+    let mut cells = 0;
     for seed in 1..=6_usize {
         let mut app = edit(&text);
         press_with(&mut app, KeyCode::Home, CTRL);
@@ -710,6 +714,7 @@ fn any_order_of_keys_and_clicks_keeps_the_cursor_in_view_and_undoes() {
                 let rendered = doc.rendered().unwrap();
                 assert_eq!(*doc.wide(), rendered.wide(), "{seed}, {step}");
                 assert_eq!(doc.laid_rows(), doc.rows(rendered), "{seed}, {step}");
+                cells += usize::from(doc.placed && super::super::edit::cell(doc).is_some());
             }
         }
         while app.docs()[&key()].buffer.as_ref().unwrap().can_undo() {
@@ -717,6 +722,7 @@ fn any_order_of_keys_and_clicks_keeps_the_cursor_in_view_and_undoes() {
         }
         assert_eq!(text_now(&app), text, "{seed}");
     }
+    assert!(cells > 50, "a cell was open {cells} times");
 }
 
 /// Runs every job but the layout of the whole document, which stays wanted.
@@ -762,7 +768,9 @@ fn as_opened(app: &App) -> App {
 /// Replace all. When the whole arrives nothing moves.
 #[test]
 fn what_is_drawn_is_right_while_the_layout_of_the_whole_is_held_back() {
-    let text = format!("{MIXED}\nOne **more**.\n\n> said\n> again\n\n```rust\nlet b = \"two\";\n```\n\nEnd.\n");
+    let text = format!(
+        "{MIXED}\nOne **more**.\n\n> said\n> again\n\n```rust\nlet b = \"two\";\n```\n\n| k | v |\n|---|---|\n| q ||\n\nEnd.\n"
+    );
     let char = |c| (KeyCode::Char(c), NONE);
     let down = (KeyCode::Down, NONE);
     let enter = (KeyCode::Enter, NONE);
@@ -779,6 +787,11 @@ fn what_is_drawn_is_right_while_the_layout_of_the_whole_is_held_back() {
             "code edited and left",
             "a = 1",
             vec![char('f'), enter, char('/'), char('/'), (KeyCode::Up, NONE), down, down, down, down],
+        ),
+        (
+            "a cell widened, left and emptied",
+            "q |",
+            vec![char('*'), char('w'), char('*'), char('|'), (KeyCode::Tab, NONE), char('z'), enter, undo, down, down],
         ),
         (
             "a table begun",

@@ -24,7 +24,7 @@ use std::sync::Arc;
 
 use super::super::change::Change;
 use super::super::style::Styles;
-use super::{Block, Kind, Part, Piece, Place, Region, Rendered, Span};
+use super::{Block, Embed, Kind, Part, Piece, Place, Region, Rendered, Span};
 
 /// The most bytes of code highlighted while drawing; a longer block stays
 /// plain until the layout of the whole.
@@ -37,6 +37,8 @@ pub struct Spliced {
     pub was: Range<usize>,
     pub is: Range<usize>,
     pub pieces: Range<usize>,
+    /// What the images and diagrams among the pieces before showed.
+    pub pictured: Vec<Embed>,
     /// Everything was laid out again.
     pub whole: bool,
     /// How many of those blocks, at the start and at the end, are as before.
@@ -106,6 +108,10 @@ impl Move {
         for line in lines {
             self.spans(&mut line.spans);
             line.block = line.block.map(|block| move_by(self.blocks, block));
+            for written in line.cells.iter_mut().filter_map(|cell| cell.written.as_mut()) {
+                range(self.bytes, &mut written.within);
+                range(self.bytes, &mut written.text);
+            }
         }
     }
 
@@ -224,14 +230,19 @@ impl Rendered {
         self.blocks[blocks.end..].iter_mut().for_each(|block| after.block(block));
         self.regions[regions.end..].iter_mut().for_each(|region| after.region(region));
         self.lines[lines.end..].iter_mut().for_each(|place| after.place(place));
-        let made = Spliced {
+        let mut made = Spliced {
             was: blocks.clone(),
             is: blocks.start..after.blocks.1,
             pieces: pieces.start..after.pieces.1,
+            pictured: Vec::new(),
             same: same(&self.blocks[blocks.clone()], &part.blocks, change),
             whole: first && last,
         };
-        self.pieces.splice(pieces, part.pieces);
+        let was = self.pieces.splice(pieces, part.pieces);
+        made.pictured.extend(was.filter_map(|piece| match piece {
+            Piece::Visual(visual) => Some(visual.embed),
+            Piece::Line(_) => None,
+        }));
         self.blocks.splice(blocks, part.blocks);
         self.regions.splice(regions, part.regions);
         self.lines.splice(lines, part.lines);
@@ -361,7 +372,7 @@ mod tests {
 
     /// Blocks of every kind, and what the blocks beside them may join.
     const MIXED: &str = "---\ntitle: x\n---\n\n# A *title* \u{8a9e}\n\nOne **bold** and\na [link](x.md) with [r] \u{8a9e}\u{8a9e}\n\n\n\
-        - one\n  - two\n\n  more of one\n- [ ] three\n\n> said\n> more\n>\n> - in it\n\n| a | b |\n| - | - |\n| 1 | `2` |\n\n\
+        - one\n  - two\n\n  more of one\n- [ ] three\n\n> said\n> more\n>\n> - in it\n\n| a | b |\n| - | - |\n| 1 | `2` |\n|  | x |\n| y |\n|| z | more |\n\n\
         ```rust\nlet\ta = 1;\n\n// b\n```\n\nSet\n===\nright under\n* star\n\n![alt](p.png)\n\n<div>\nx\n</div>\n\n1. first\n\n   \
         ```\n   in a list\n   ```\n2. second\n\n[^n]: a note\n\n    of two\n\n[r]: https://x.test\n\n    indented\n\n***\n\n\
         ```mermaid\ngraph\n```\n\nText [^n] and [r][].\nLast.\n";
@@ -409,6 +420,10 @@ mod tests {
             let block = piece.block().is_none_or(|block| block < rendered.blocks.len());
             let exact = |span: &Span| span.exact().is_none_or(|source| text.get(source.clone()) == Some(&span.text));
             ensure(block && spans.into_iter().all(exact), "piece", index)?;
+            for written in lines.iter().flat_map(|line| &line.cells).filter_map(|cell| cell.written.as_ref()) {
+                let inside = written.within.start <= written.text.start && written.text.end <= written.within.end;
+                ensure(inside && text.get(written.within.clone()).is_some(), "cell", index)?;
+            }
         }
         Ok(())
     }

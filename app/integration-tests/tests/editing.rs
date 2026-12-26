@@ -267,6 +267,34 @@ fn typing_in_a_formatted_paragraph_saves_only_what_was_typed() {
     assert_eq!(saved, before.replace("** words", "** typed words").into_bytes());
 }
 
+/// Spec 024 What opens 4 in the built `scry tui`: a click on a table's cell
+/// opens it in the drawn table, Tab goes to the next, and Save changes those
+/// cells' bytes and no others, a typed `|` escaped.
+#[test]
+fn editing_a_tables_cells_saves_only_their_text() {
+    let sandbox = Sandbox::new();
+    let readme = sandbox.alpha.work.join("atlas").join("README.md");
+    let before = "A fixture repository for the Scry TUI\r\n\r\n|Name|  Value |\r\n|:-|-:|\r\n| *one*|1 |\r\n|two  ||\r\n| last |\r\n\r\nlast";
+    std::fs::write(&readme, before).unwrap();
+    let tty = sandbox.started(120, 32);
+    open_readme(&tty);
+    tty.click(tty.wait_for("one  │ 1").locate("one  │ 1"));
+    let shot = tty.wait_for("*one* │ 1");
+    assert!(shot.contains("two   │") && !shot.contains("|Name|"), "the rest stays drawn:\n{}", shot.text());
+    tty.key(Key::End);
+    tty.type_text(" a|b");
+    tty.wait_for("*one* a\\|b │ 1");
+    tty.key(Key::Enter);
+    tty.wait_for("one a|b │ 1");
+    tty.key(Key::Tab);
+    tty.type_text("new");
+    tty.wait_for("two     │ new");
+    tty.key(Key::Ctrl('s'));
+    tty.wait_for("Saved README.md");
+    let after = before.replace("*one*|", "*one* a\\|b|").replace("|two  ||", "|two  |new|");
+    assert_eq!(std::fs::read_to_string(&readme).unwrap(), after);
+}
+
 /// Spec 024 Changes from outside in the built `scry tui`: a file changed on
 /// its host while the cursor is in it is shown again with the cursor on the
 /// same text, and what is typed then lands there.

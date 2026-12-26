@@ -19,7 +19,9 @@ use crate::tui::model::fixtures::*;
 use crate::tui::model::{Link, Message, Update, Workspace};
 use crate::tui::render::{self, Done, Limits};
 
+mod cells;
 mod edit;
+mod pictures;
 mod speed;
 
 pub(crate) const CHECKER: &[u8] = include_bytes!("../../../../../integration-tests/fixtures/repo/images/checker.png");

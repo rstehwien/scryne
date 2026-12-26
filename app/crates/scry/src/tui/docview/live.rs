@@ -8,12 +8,15 @@
 //! place of the rows the layout draws it at; a picture stays, below them.
 //! Several blank lines are drawn as one gap, or as none in a list. While
 //! the cursor is on one of them each has a row, so that it moves on screen
-//! as it moves through them. Every other row is the layout's.
+//! as it moves through them. In a table only the cursor's cell is open, in
+//! the row the layout draws it on ([`cells`]). Every other row is the
+//! layout's.
 //!
 //! Offsets are bytes of the source, columns are cells from a row's start.
 //!
 //! [`Region`]: super::super::markdown::Region
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::ops::Range;
 use std::sync::Arc;
@@ -22,9 +25,13 @@ use ratatui::text::Line;
 
 use super::super::buffer::{Buffer, Motion, columns};
 use super::super::document;
-use super::super::markdown::{Kind, Piece, Rendered, Span};
+use super::super::markdown::{self, Embed, Kind, Piece, Rendered, Span};
 use super::super::style::Styles;
 use super::super::wrap::{self, Rows};
+
+pub mod cells;
+
+use cells::OpenCell;
 
 /// The cells before the text of a picture's note, an arrow and blanks.
 const NOTE: usize = 4;
@@ -36,8 +43,10 @@ pub enum Opened {
     Line,
     /// A paragraph, or other text, written over several lines.
     Paragraph,
-    /// A code block, front matter, HTML, a diagram or a table.
+    /// A code block, front matter, HTML or a diagram.
     Block,
+    /// A table's cell, on its row.
+    Cell,
 }
 
 /// A row Edit shows.
@@ -78,6 +87,8 @@ pub struct Live<'a> {
     buffer: &'a Buffer,
     width: usize,
     open: Option<Arc<Open>>,
+    /// The table's cell open, in place of `open`.
+    cell: Option<OpenCell>,
 }
 
 impl<'a> Live<'a> {
@@ -103,8 +114,12 @@ impl<'a> Live<'a> {
         buffer: &'a Buffer,
         (width, opens): (usize, bool),
     ) -> Self {
-        let mut live = Self { rendered, layout, buffer, width, open: None };
+        let mut live = Self { rendered, layout, buffer, width, open: None, cell: None };
         if opens && let Some(place) = rendered.place_at(buffer.cursor()) {
+            live.cell = live.opening_cell(live.line(buffer.cursor()));
+            if live.cell.is_some() {
+                return live;
+            }
             let mut kept = kept.0.borrow_mut();
             let open = match kept.take() {
                 Some((region, open)) if region == place.region => open,
@@ -166,7 +181,25 @@ impl<'a> Live<'a> {
 
     /// How much is open, and its source lines; none when nothing is.
     pub fn opened(&self) -> Option<(Opened, Range<usize>)> {
-        self.open.as_ref().map(|open| (open.opened, open.lines.clone()))
+        let cell = self.cell.as_ref().map(|cell| (Opened::Cell, cell.line..cell.line + 1));
+        cell.or_else(|| self.open.as_ref().map(|open| (open.opened, open.lines.clone())))
+    }
+
+    /// The images and diagrams whose source is in what is open.
+    pub fn open_visuals(&self) -> impl Iterator<Item = &'a Embed> {
+        let open = self.opened().map(|(_, lines)| {
+            let bytes = self.buffer.line_start(lines.start)..self.buffer.line_start(lines.end);
+            let region = &self.rendered.regions[self.rendered.lines[lines.start].region];
+            (region.pieces.clone(), self.cell.as_ref().map_or(bytes, |cell| cell.written.within.clone()))
+        });
+        let (pieces, bytes) = open.unwrap_or((0..0, 0..0));
+        self.rendered.pieces[pieces].iter().filter_map(move |piece| match piece {
+            Piece::Visual(visual) => {
+                let source = &self.rendered.blocks[visual.block].source;
+                (source.start < bytes.end && source.end > bytes.start).then_some(&visual.embed)
+            }
+            Piece::Line(_) => None,
+        })
     }
 
     /// The block of the layout that a source line is of.
@@ -209,14 +242,25 @@ impl<'a> Live<'a> {
         super::slice(&line, &row.bytes)
     }
 
-    /// The text of a layout's row, as the layout has it.
-    fn spans(&self, row: &document::Row) -> &'a [Span] {
-        let line = match (row, &self.rendered.pieces[row.piece()]) {
-            (document::Row::Line(_), Piece::Line(line)) => Some(line),
-            (document::Row::Fallback { line, .. }, Piece::Visual(visual)) => visual.fallback.get(*line),
+    /// The line of a layout's row, with the open cell in it where it is in
+    /// that table; none for a row that is no line.
+    pub fn line_shown(&self, row: &document::Row) -> Option<Cow<'a, markdown::Line>> {
+        match (row, &self.rendered.pieces[row.piece()]) {
+            (document::Row::Line(piece), Piece::Line(line)) => Some(self.with_cell(*piece, line)),
+            (document::Row::Fallback { line, .. }, Piece::Visual(visual)) => {
+                visual.fallback.get(*line).map(Cow::Borrowed)
+            }
             _ => None,
-        };
-        line.map_or(&[], |line| &line.spans)
+        }
+    }
+
+    /// The text of a layout's row.
+    fn spans(&self, row: &document::Row) -> Cow<'a, [Span]> {
+        match self.line_shown(row) {
+            Some(Cow::Borrowed(line)) => Cow::Borrowed(&line.spans),
+            Some(Cow::Owned(line)) => Cow::Owned(line.spans),
+            None => Cow::Borrowed(&[]),
+        }
     }
 
     /// The source line `at` is on.
@@ -256,6 +300,9 @@ impl<'a> Live<'a> {
         let (mut picture, mut ends, mut after, mut last) = (None, None, None, None);
         for row in rows.clone() {
             let shown = &self.layout[row];
+            if let Some(line) = self.line_shown(shown).filter(|line| !line.cells.is_empty()) {
+                return (row, self.cell_place(&line, offset));
+            }
             if let Piece::Visual(visual) = &self.rendered.pieces[shown.piece()]
                 && self.rendered.blocks[visual.block].source.contains(&offset)
             {
@@ -263,7 +310,7 @@ impl<'a> Live<'a> {
             }
             let mut at = 0;
             let mut first = true;
-            for span in self.spans(shown) {
+            for span in &*self.spans(shown) {
                 let width = columns(&span.text);
                 if let Some(source) = &span.source {
                     if source.contains(&offset) || source.start == offset {
@@ -317,7 +364,7 @@ impl<'a> Live<'a> {
         };
         let mut found: Option<(usize, usize)> = None;
         let mut at = 0;
-        for span in self.spans(shown) {
+        for span in &*self.spans(shown) {
             let width = columns(&span.text);
             if let Some(source) = &span.source {
                 let (from, to) = (range.start.max(source.start), range.end.min(source.end));
@@ -389,15 +436,19 @@ impl<'a> Live<'a> {
         {
             return self.rendered.blocks[visual.block].source.start;
         }
+        let table = self.line_shown(shown).filter(|line| !line.cells.is_empty());
+        if let Some(offset) = table.and_then(|line| self.cell_offset(&line, column)) {
+            return offset;
+        }
         let mut at = 0;
         // The last text with a source so far, and where that text ends.
         let mut before: Option<&Span> = None;
-        for span in self.spans(shown) {
+        let spans = self.spans(shown);
+        for span in &*spans {
             let width = columns(&span.text);
             if let Some(source) = &span.source {
                 if column < at {
-                    // On what the layout adds: a mark before the text, or
-                    // the blanks and lines between a table's cells.
+                    // On what the layout adds, a mark before the text.
                     return before.and_then(|span| span.source.as_ref()).map_or_else(
                         || {
                             let line = self.line(source.start);
@@ -417,7 +468,7 @@ impl<'a> Live<'a> {
             at += width;
         }
         let Some((last, source)) = before.and_then(|span| Some((span, span.source.as_ref()?))) else {
-            // A gap, a table's rule, or a mark alone: its line's column.
+            // A gap, or a mark alone: its line's column.
             return self.buffer.offset_at(self.line_of(piece, true), column);
         };
         if column < at {
@@ -458,7 +509,11 @@ impl<'a> Live<'a> {
     /// that up and down keep to; none for a motion that does not, as
     /// [`Rows::motion`]. One row up or down from what is open goes to the
     /// source line next to it, drawn or not, so every line can be reached.
+    /// In a table's cell left and right go by its text too.
     pub fn motion(&self, motion: Motion) -> Option<(usize, Option<usize>)> {
+        if let Some(cell) = &self.cell {
+            return self.cell_motion(cell, motion);
+        }
         let cursor = self.buffer.cursor();
         let (row, column) = self.place(cursor);
         let goal = self.buffer.goal().unwrap_or(column);
@@ -513,15 +568,27 @@ impl<'a> Live<'a> {
         let Some(next) = next else {
             return open.rows.offset_at(self.buffer, if down { last } else { 0 }, goal);
         };
-        // The rows between the open ones and the one it goes to.
-        let between = count - room - 1;
-        if between == 0 || down && between < open.kept.len() {
+        self.beyond((next, count - room - 1), open.kept.len(), open.replaced.clone(), (goal, down))
+    }
+
+    /// Up or down out of what is open: to the source line `next` to it, or
+    /// with rows `between` them that many further. `kept` rows are below
+    /// what is open and part of it, as a picture's; `around` are all it has
+    /// in the layout.
+    fn beyond(
+        &self,
+        (next, between): (usize, usize),
+        kept: usize,
+        around: Range<usize>,
+        (goal, down): (usize, bool),
+    ) -> usize {
+        if between == 0 || down && between < kept {
             return self.enter(next, goal, down);
         }
         let row = if down {
-            Some(open.replaced.end + between - open.kept.len()).filter(|row| *row < self.layout.len())
+            Some(around.end + between - kept).filter(|row| *row < self.layout.len())
         } else {
-            open.replaced.start.checked_sub(between + 1)
+            around.start.checked_sub(between + 1)
         };
         match row {
             Some(row) => self.land(row, goal, down),
@@ -533,6 +600,9 @@ impl<'a> Live<'a> {
     /// The offset at a column of the first or the last row that a source
     /// line's region has once it is open.
     fn enter(&self, line: usize, goal: usize, first: bool) -> usize {
+        if let Some(offset) = self.enter_cell(line, goal) {
+            return offset;
+        }
         let rows = Rows::part(self.buffer, self.written(self.rendered.lines[line].region), self.width);
         rows.offset_at(self.buffer, if first { 0 } else { rows.rows.len() - 1 }, goal)
     }

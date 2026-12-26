@@ -807,12 +807,18 @@ impl App {
                     styles: styles.clone(),
                 }));
                 let stamp = format!("{cols}x{rows} {protocol}");
+                let typed = edit::typed_in(doc);
                 for (embed, place) in embeds.into_iter().zip(places) {
                     let visual = visual_key(&embed);
                     if let Some(off) = off {
                         doc.set_picture(visual, "off".into(), Slot::Failed(off.to_string()));
                         continue;
                     }
+                    // Drawn again once the cursor leaves it.
+                    if typed.contains(&visual) {
+                        continue;
+                    }
+                    doc.redrawing(&embed);
                     let made = doc.picture(&visual).map(|(stamp, _)| stamp.clone());
                     match embed {
                         Embed::Mermaid { source } => {
@@ -2512,22 +2518,20 @@ impl<'a> Layer<'a> {
         self.doc.block_hscroll.get(&block).copied().unwrap_or(0)
     }
 
+    /// A line's text in its styles.
+    fn content(&self, line: &super::markdown::Line) -> Line<'static> {
+        let span = |span: &super::markdown::Span| Span::styled(span.text.clone(), self.styles.content(span.style));
+        Line::from(line.spans.iter().map(span).collect::<Vec<_>>())
+    }
+
     /// Draws a row at `y`, `at` rows from the area's top. Returns the cells
     /// it is scrolled sideways by.
     fn row(&mut self, shown: &Row, y: u16, at: i64, buf: &mut Buffer) -> usize {
         let (area, styles) = (self.area, self.styles);
-        let content = |line: &super::markdown::Line| {
-            let spans = line.spans.iter();
-            Line::from(
-                spans
-                    .map(|span| Span::styled(span.text.clone(), styles.content(span.style)))
-                    .collect::<Vec<Span<'static>>>(),
-            )
-        };
         match (shown, self.rendered.pieces.get(shown.piece())) {
             (Row::Line(_), Some(Piece::Line(line))) => {
                 let left = line.block.map_or(0, |block| self.left(block));
-                draw_line(shift(&content(line), left), area.x, y, area.width, buf);
+                draw_line(shift(&self.content(line), left), area.x, y, area.width, buf);
                 return left;
             }
             (Row::Bar { block, .. }, _) => {
@@ -2539,7 +2543,7 @@ impl<'a> Layer<'a> {
             }
             (Row::Picture { piece, row }, Some(Piece::Visual(visual))) => {
                 if self.pictured.insert(*piece)
-                    && let Some((_, Slot::Ready(picture))) = self.doc.picture(&visual_key(&visual.embed))
+                    && let Some(Slot::Ready(picture)) = self.doc.picture_for(&visual.embed)
                 {
                     // Where the picture's first row is, above the area when scrolled.
                     let position = SignedPosition { x: 1, y: i16::try_from(at - i64::from(*row)).unwrap_or(i16::MIN) };
@@ -2552,7 +2556,7 @@ impl<'a> Layer<'a> {
             }
             (Row::Fallback { line, .. }, Some(Piece::Visual(visual))) => {
                 if let Some(fallback) = visual.fallback.get(*line) {
-                    draw_line(content(fallback), area.x, y, area.width, buf);
+                    draw_line(self.content(fallback), area.x, y, area.width, buf);
                 }
             }
             _ => {}
@@ -2585,6 +2589,7 @@ fn draw_picture(doc: &mut Document, area: Rect, buf: &mut Buffer, styles: &Style
     }
 }
 
+pub(super) mod cell;
 pub(super) mod edit;
 pub mod live;
 pub(super) mod text;

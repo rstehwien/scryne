@@ -700,7 +700,7 @@ pub fn render(
                 if let Some((path, _)) = line.fold {
                     out.folds.insert(index, path);
                 }
-                out.pieces.push(Piece::Line(Line { spans, block: Some(0) }));
+                out.pieces.push(Piece::Line(Line::new(spans, Some(0))));
             }
         }
         Err(problem) => invalid(&mut out, text, (hint, name), &problem, styles),
@@ -714,8 +714,8 @@ pub fn render(
 pub(super) fn invalid(out: &mut Rendered, text: &str, (hint, name): (&str, &str), problem: &Problem, styles: &Styles) {
     let said = format!("Not valid {name} at line {}, column {}: {}", problem.line, problem.column, problem.message);
     let style = styles.of(Role::AttentionError);
-    out.pieces.push(Piece::Line(Line { spans: vec![Span::plain(said, style)], block: None }));
-    out.pieces.push(Piece::Line(Line { spans: Vec::new(), block: None }));
+    out.pieces.push(Piece::Line(Line::new(vec![Span::plain(said, style)], None)));
+    out.pieces.push(Piece::Line(Line::new(Vec::new(), None)));
     source_lines(out, text, hint, styles);
 }
 
@@ -760,7 +760,7 @@ fn source_lines(out: &mut Rendered, text: &str, hint: &str, styles: &Styles) {
                 span
             })
             .collect();
-        out.pieces.push(Piece::Line(Line { spans, block: Some(0) }));
+        out.pieces.push(Piece::Line(Line::new(spans, Some(0))));
     }
 }
 

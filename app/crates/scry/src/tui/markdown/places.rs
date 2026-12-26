@@ -334,6 +334,13 @@ mod tests {
                 Piece::Line(line) => std::slice::from_ref(line),
                 Piece::Visual(visual) => &visual.fallback,
             };
+            // What a table's cell shows is written in it.
+            for cell in lines.iter().flat_map(|line| &line.cells) {
+                let within = cell.written.as_ref().map_or(0..0, |written| written.within.clone());
+                let mut sources = lines[0].spans[cell.spans.clone()].iter().filter_map(|span| span.source.as_ref());
+                let inside = sources.all(|source| within.start <= source.start && source.end <= within.end);
+                ensure(inside, &|| format!("not of its cell: {cell:?} of {piece:?}"))?;
+            }
             for span in lines.iter().flat_map(|line: &Line| &line.spans) {
                 let same = |span: &Span| span.exact().is_none_or(|source| text.get(source.clone()) == Some(&span.text));
                 ensure(same(span), &|| format!("not its bytes: {span:?}"))?;

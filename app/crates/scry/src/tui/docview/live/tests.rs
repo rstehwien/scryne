@@ -55,14 +55,19 @@ impl Page {
     }
 }
 
-/// A row's text; an open one's after a `»`.
+/// A row's text; an open one's after a `»`, and an open cell's after a `›`.
 fn row_text(live: &Live<'_>, row: usize) -> String {
     match live.row(row).expect("a row") {
         Row::Open(open) => format!("»{}", &live.buffer.line(open.line)[open.bytes.clone()]),
         Row::Layout(document::Row::Picture { row, .. }) => format!("<picture {row}>"),
         Row::Layout(document::Row::Bar { .. }) => "<bar>".into(),
         Row::Layout(document::Row::Note { text, .. }) => format!("<{text}>"),
-        Row::Layout(row) => live.spans(row).iter().map(|span| span.text.as_str()).collect(),
+        Row::Layout(shown) => {
+            let open = live.cell().filter(|_| live.open_cell(row).is_some());
+            let is_open = |span: &&Span| open.is_some_and(|cell| span.source.as_ref() == Some(&cell.shown));
+            let text = |span: &Span| format!("{}{}", if is_open(&span) { "›" } else { "" }, span.text);
+            live.spans(shown).iter().map(text).collect()
+        }
     }
 }
 
@@ -170,7 +175,7 @@ fn a_paragraph_over_several_lines_opens_whole_wherever_it_is() {
 }
 
 #[test]
-fn a_code_block_html_or_a_table_opens_whole() {
+fn a_code_block_or_html_opens_whole() {
     use Opened::Block;
     check_case(&Case {
         source: "```rust\nfn a() {\n\n}\n```",
@@ -187,12 +192,6 @@ fn a_code_block_html_or_a_table_opens_whole() {
         drawn: &["<div>", " b", "</div>"],
         open: &[(Block, 0..3, &["»<div>", "» b", "»</div>"])],
     });
-    // Whole until its cells open.
-    check_case(&Case {
-        source: "| a | b |\n|---|---|\n| cc | |",
-        drawn: &["a  │ b", "───┼──", "cc │  "],
-        open: &[(Block, 0..3, &["»| a | b |", "»|---|---|", "»| cc | |"])],
-    });
     // Wider than the view: its bar goes with it, and its source wraps.
     check_case(&Case {
         source: "```\naaaaaaaaaaaaaaaaaaaaaaaa bbbbbbbbbbbbbbbbbbbbbbbb\n```",
@@ -208,6 +207,51 @@ fn a_code_block_html_or_a_table_opens_whole() {
     }
     page.cursor_on(3);
     assert_eq!(shown(&page.live()), ["---", "a: b", "---", "", "»text"]);
+}
+
+#[test]
+fn a_tables_cell_opens_in_its_row_and_the_rest_stays_drawn() {
+    use Opened::Cell;
+    // At a line's start the cursor is in its first cell.
+    check_case(&Case {
+        source: "| a | b |\n|---|---|\n| *c* | |\n| d |",
+        drawn: &["a │ b", "──┼──", "c │  ", "d │  "],
+        open: &[
+            (Cell, 0..1, &["›a │ b", "──┼──", "c │  ", "d │  "]),
+            (Cell, 1..2, &["a   │ b", "›---─┼──", "c   │  ", "d   │  "]),
+            (Cell, 2..3, &["a   │ b", "────┼──", "›*c* │  ", "d   │  "]),
+            (Cell, 3..4, &["a │ b", "──┼──", "c │  ", "›d │  "]),
+        ],
+    });
+    // Each cell in turn, by the text at the cursor: what the rows are then.
+    let text = "> | head | b |\n> |:-:|---|\n> | **x** | `y\\|z` |\n> |  ||\n> | w |\n> | 1 | 2 | 3 |\n";
+    let mut page = Page::new(text, 40);
+    let drawn = shown(&page.unopened());
+    assert_eq!(drawn, ["│ head │ b  ", "│ ─────┼────", "│ x    │ y|z", "│      │    ", "│ w    │    ", "│ 1    │ 2  "]);
+    for (before, row, now) in [
+        ("| he", 0, "│ ›head │ b  "),
+        ("|:-", 1, "│ ›:-: ─┼────"),
+        ("| **x", 2, "│ ›**x** │ y|z"),
+        ("`y", 2, "│ x    │ ›`y\\|z`"),
+    ] {
+        let at = text.find(before).unwrap();
+        page.buffer.set_cursor(at + before.len());
+        assert_eq!(shown(&page.live())[row], now, "{before:?}");
+    }
+    // An empty one, one its row leaves out, and text past the last column.
+    let end = |line: usize| page.buffer.line_start(line) + page.buffer.line(line).len();
+    let (empty, missing, more) = (text.find(" ||").unwrap() + 1, end(4), end(5) - 2);
+    for (at, row, now, caret) in [
+        (empty, 3, "│ ›     │    ", empty),
+        (empty + 1, 3, "│      │ ›   ", empty + 1),
+        (missing, 4, "│ w    │ ›   ", missing),
+        (more, 5, "│ 1    │ ›2 | 3", more),
+        (more + 2, 5, "│ 1    │ ›2 | 3", more),
+    ] {
+        page.buffer.set_cursor(at);
+        let live = page.live();
+        assert_eq!((shown(&live)[row].as_str(), live.cell().unwrap().caret), (now, caret), "row {row}");
+    }
 }
 
 #[test]
@@ -321,8 +365,16 @@ fn a_character_drawn_is_the_one_written_and_the_other_way() {
     let bold = seen(&live, "bold");
     assert_eq!(live.place(at("**bold")), bold);
     assert_eq!(live.place(at("bold") + 5), (bold.0, bold.1 + 4));
+    // In a table where their cell is open.
+    for written in ["b |", "c]", "u)", "d`"] {
+        page.buffer.set_cursor(at(written));
+        let live = page.live();
+        let (row, column) = live.place(at(written));
+        assert!(row_text(&live, row).contains('›') && live.cell().unwrap().caret == at(written), "{written:?}");
+        assert_eq!(live.offset_at(row, column), at(written));
+    }
     // The same characters where they are open, now below nothing drawn.
-    for (line, pairs) in [(2, &list[..]), (5, &rest[..3]), (9, &rest[3..])] {
+    for (line, pairs) in [(2, &list[..]), (5, &rest[..3])] {
         page.cursor_on(line);
         let live = page.live();
         for (_, written) in pairs {
@@ -452,11 +504,14 @@ fn walk(page: &mut Page, column: usize) -> Result<(), String> {
             }
             // The next row of the same line, or the first of another's.
             let (row, _) = live.place(page.buffer.cursor());
-            let Some(Row::Open(at)) = live.row(row) else { return Err(format!("row {row} is not open")) };
-            if !open.contains(&at.line) {
-                return Err(format!("the cursor is on line {}, open are {open:?}", at.line));
+            let here = match (live.row(row), live.cell()) {
+                (Some(Row::Open(at)), _) => (at.line, at.bytes.start),
+                (_, Some(cell)) if live.open_cell(row).is_some() => (cell.line, 0),
+                _ => return Err(format!("row {row} is not open")),
+            };
+            if !open.contains(&here.0) {
+                return Err(format!("the cursor is on line {}, open are {open:?}", here.0));
             }
-            let here = (at.line, at.bytes.start);
             let follows = before.is_none_or(|before| if down { before < here } else { before > here });
             if !follows {
                 return Err(format!("{here:?} comes after {before:?}"));
@@ -494,6 +549,17 @@ fn walk(page: &mut Page, column: usize) -> Result<(), String> {
 /// shown as written, whole. Counts them, or looks at each.
 fn complete(live: &Live<'_>, each: bool) -> Result<(), String> {
     let (_, lines) = live.opened().ok_or("nothing is open")?;
+    if let Some(cell) = live.cell() {
+        // Its table is drawn whole, but for the cell's text.
+        let rows = (0..live.total()).map(|row| live.row(row));
+        if !rows.eq(live.layout.iter().map(|row| Some(Row::Layout(row)))) {
+            return Err("a row of the layout is lost beside a cell".into());
+        }
+        let (row, _) = live.place(cell.caret);
+        let raw = &live.buffer.text()[cell.shown.clone()];
+        let whole = row_text(live, row).contains(&format!("›{raw}"));
+        return if whole { Ok(()) } else { Err(format!("the cell {raw:?} is not written whole")) };
+    }
     let pieces = &live.rendered.regions[live.rendered.lines[lines.start].region].pieces;
     let picture = |row: &document::Row| matches!(row, document::Row::Picture { .. } | document::Row::Note { .. });
     let kept = |row: &document::Row| !pieces.contains(&row.piece()) || picture(row);
@@ -539,14 +605,16 @@ fn both_ways(live: &Live<'_>, most: usize) -> Result<(), String> {
         // Left of its text a wrapped row has only what the layout adds.
         let lead = match live.row(row) {
             Some(Row::Layout(row)) => {
-                let added = live.spans(row).iter().take_while(|span| span.source.is_none());
+                let spans = live.spans(row);
+                let added = spans.iter().take_while(|span| span.source.is_none());
                 added.map(|span| columns(&span.text)).sum()
             }
             _ => 0,
         };
         let inexact = match live.row(row) {
             Some(Row::Layout(row)) => {
-                let mut sources = live.spans(row).iter().filter(|span| span.source.is_some()).peekable();
+                let spans = live.spans(row);
+                let mut sources = spans.iter().filter(|span| span.source.is_some()).peekable();
                 sources.peek().is_none() || sources.any(|span| !span.exact)
             }
             _ => false,

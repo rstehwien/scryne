@@ -211,14 +211,14 @@ fn lay_out(out: &mut Rendered, table: &Table, text: &str, ascii: bool, styles: &
         {
             end.stands_for(record.source.end..record.source.end, text);
         }
-        out.pieces.push(Piece::Line(Line { spans, block: Some(0) }));
+        out.pieces.push(Piece::Line(Line::new(spans, Some(0))));
     }
     if let Some(said) = notice(table.rows.len(), table.total) {
         // It stands for the records not shown, so Go to line past the
         // table lands on it.
         let from = table.rows.last().map_or(0, |record| record.source.end);
         let span = Span::shown(said, styles.of(Role::TextMuted), from..text.len(), text);
-        out.pieces.push(Piece::Line(Line { spans: vec![span], block: Some(0) }));
+        out.pieces.push(Piece::Line(Line::new(vec![span], Some(0))));
     }
 }
 
