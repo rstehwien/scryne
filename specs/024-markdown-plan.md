@@ -1,16 +1,18 @@
 # Plan 024-markdown
 
 Spec: [024-markdown-spec.md](024-markdown-spec.md).
-Status: Phases 01–08 complete; Phase 09, the developer's observations, waits.
+Status: Phases 01–08 complete; Phase 09 is next. Phase 10, the developer's
+observations, waits.
 
 ## Run rules
 
 - Phases 01–07 run in order, on one branch, with a commit at each phase's
   end. Between Phases 03 and 06 the Edit view works but lacks what later
-  phases add, so the branch is merged after Phase 08. Phase 09 is the
+  phases add, so the branch is merged after Phase 09. Phase 10 is the
   developer's.
 - After Phase 07 a final review of the whole spec is written to
-  `024-markdown-final-review.md`. Phase 08 is one round of fixes for it.
+  `024-markdown-final-review.md`. Phase 08 is one round of fixes for it, and
+  Phase 09 is what the developer decided on the points it left open.
 - Every check in `AGENTS.md` passes before a phase is marked complete. Tests
   come first, and each phase changes the integration tests its behavior
   touches.
@@ -755,7 +757,7 @@ Statements, by the test that holds them:
 | Changes 2 | `a_draft_in_edit_whose_file_changed_goes_to_review` |
 | Speed 1 | Acceptance 6; that only the blocks around an edit are laid out, the test that holds the whole layout back |
 
-Held by no test: that Speed 1 is met on the slowest daily machine (Phase 09).
+Held by no test: that Speed 1 is met on the slowest daily machine (Phase 10).
 
 The captures, looked at in the three themes with the paragraph, list item,
 table cell and code block open: right in each. For the final review:
@@ -878,7 +880,39 @@ Found and not changed:
 
 Deviations: none.
 
-## Phase 09 - Developer observations
+## Phase 09 - The developer's decisions on the review
+
+Goal: the four points the final review left to the developer work as the spec now says.
+
+### Tasks
+- [ ] C6: while the whole document fits in the view, its first row stays at
+      the top, also when a comment or an Enter adds lines at its end.
+- [ ] T1: Diff keeps its own top line, and coming back from it returns to that
+      of Edit or Source.
+- [ ] Open point 2: in a quote, the context menu shows Reply to comment in
+      place of Add comment here.
+- [ ] Open point 8: each line pasted into a quote continues its marks.
+- [ ] The final review, `docs/` and `TODO.md` say what became of the four.
+
+### Acceptance criteria
+- Model tests for each, failing first where the behavior changes; Diff's holds
+  what is there today.
+- C6: Tab and Shift+Tab in a list, a comment and Enter at the end of a file
+  with and without a final line break, and a document growing past the view
+  and shrinking back.
+- Pastes: LF and CRLF, blank lines, a quote in a list item, a nested quote,
+  and one undo for each.
+- An end-to-end test pastes several lines into an answer, saves, and finds
+  them all in its quote.
+
+### Out of scope
+- T2 to T5 of the review, and new findings.
+
+### Risks / blockers
+- A document near the view's height changes between the two rules of Moving 3
+  as lines open; the cursor must stay in view through it.
+
+## Phase 10 - Developer observations
 
 - [ ] Typing in a long document feels immediate on the slowest daily machine,
       over a remote desktop if used. Why by hand: CI does not run there.

@@ -47,7 +47,7 @@ the app by keys, clicks and pastes. The copy is deleted.
 | Editing 3 | Partly: I1, I2 |
 | Editing 5 | Met but for I6, C3 and C4; Reply is under More… (open point 2) |
 | Changes from outside | Met |
-| Speed | Met on the developer's machine; the slowest daily one is Phase 09's |
+| Speed | Met on the developer's machine; the slowest daily one is Phase 10's |
 | Acceptance 1 to 7 | Each has its test. The tests for 4 miss I1, I2 and I6, as those items say |
 
 ## Architecture assessment
@@ -303,7 +303,7 @@ Evidence has each fix. The commit is the one that completes Phase 08.
 - The random selections were stopped before they had covered every CRLF
   document.
 - Real terminals, graphics protocols, a remote desktop, and speed on the
-  slowest daily machine (Phase 09).
+  slowest daily machine (Phase 10).
 - The walkthrough's steps were read in part and not performed.
 
 ## Go / no-go recommendation

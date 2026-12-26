@@ -22,8 +22,9 @@ question in an agent's document needs no switch of views.
 1. A Markdown file opens in Edit. It draws what Preview draws, and takes the
    cursor, typing, selection, the clipboard, undo and Find as Source does.
 2. Edit, Source and Diff share one text, one undo history and one draft.
-   Switching views keeps the cursor on the same character and the line at the
-   top of the view.
+   Switching views keeps the cursor on the same character. Edit and Source
+   also keep the line at the top of the view; Diff has its own, and coming
+   back from it returns to theirs.
 3. The file's bytes change only where the user edits. Opening, moving and
    formatting never rewrite the text; line endings, trailing spaces and list
    numbers stay as written.
@@ -56,7 +57,8 @@ question in an agent's document needs no switch of views.
 2. A click puts the cursor on the character clicked, also where opening the
    line moves the text.
 3. Opening or closing a line keeps the cursor's row where it was on screen;
-   text above it does not move.
+   text above it does not move. While the whole document fits in the view, its
+   first row stays at the top instead.
 4. A line that opens to more rows than it had pushes the text below down.
 
 ## Editing
@@ -73,10 +75,13 @@ question in an agent's document needs no switch of views.
    when the cursor is on the marker, and types a space elsewhere.
 5. Add comment here and Reply to comment, in the palette and the context menu,
    insert a blockquote below the cursor's block and leave the cursor in it.
-   Its label is selected, and Tab changes it until text is typed.
+   Its label is selected, and Tab changes it until text is typed. In a quote,
+   the context menu shows Reply to comment in place of Add comment here.
 6. A new comment's label is `Decision:` in a file whose name contains
    `questions`, and none elsewhere.
-7. Each of these is one undo step.
+7. Each line pasted into a quote, blank ones included, continues the quote's
+   marks as Enter does.
+8. Each of these is one undo step.
 
 ## Changes from outside
 
