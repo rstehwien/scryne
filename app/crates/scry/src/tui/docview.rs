@@ -26,8 +26,8 @@ use super::app::{App, Effect, Hit, Point, Scrolls};
 use super::browse::host_path;
 use super::data;
 use super::document::{
-    self, Asset, Content, DocKey, Document, Format, Made, Patch, Presentation, Remote, Row, Slot, State, Timings,
-    visual_key,
+    self, Asset, Content, DocKey, Document, Format, Made, Patch, Presentation, Remote, Row, Showing, Slot, State,
+    Timings, visual_key,
 };
 use super::editing::name_of;
 use super::fallback::{self, Reason};
@@ -297,6 +297,28 @@ fn draw_line(line: Line<'_>, x: u16, y: u16, width: u16, buf: &mut Buffer) {
     line.render(Rect { x, y, width, height: 1 }, buf);
 }
 
+/// The job that highlights a document's text, unless it is under way or
+/// made, or there are no colors. A language set for the file highlights it
+/// again.
+fn highlight_job(
+    doc: &mut Document,
+    key: &DocKey,
+    text: &std::sync::Arc<str>,
+    hint: &str,
+    styles: &Styles,
+) -> Option<Job> {
+    if !styles.color() {
+        return None;
+    }
+    let stamp = format!("{} {hint} {}", doc.generation, styles.stamp());
+    let made = doc.source.as_ref().map(|made| made.stamp.clone());
+    doc.job(key, For::Source, &stamp, made.as_deref(), || Work::Highlight {
+        text: text.clone(),
+        hint: hint.to_string(),
+        styles: styles.clone(),
+    })
+}
+
 fn signed(value: usize) -> i64 {
     i64::try_from(value).unwrap_or(i64::MAX)
 }
@@ -415,20 +437,26 @@ impl App {
         }
     }
 
-    /// Switches a document view to Source, Preview or Diff, keeping the
-    /// reading position between Source and Preview by source offset.
+    /// Switches a document view to Edit, Source, Preview or Diff, keeping
+    /// the reading position between Source and Edit or Preview by source
+    /// offset. Source and Edit have one cursor; Preview's own is carried
+    /// over.
     pub fn present(&mut self, tab: u64, presentation: Presentation) {
         let Some(resource) = self.panels().tab(tab).map(|found| found.view.clone()) else { return };
         let Some(key) = key_of(&resource) else { return };
-        let before = self.presentation_of(&resource);
+        let before = Showing::of(self.presentation_of(&resource), &key.1);
+        self.relaid(&key);
         if let Some(doc) = self.documents_mut().get_mut(&key) {
-            match (before, presentation) {
-                (Presentation::Preview, Presentation::Source) => {
-                    if let Some(offset) = preview_top(doc)
-                        && let Some(text) = doc.text()
-                    {
-                        let line = text.get(..offset).map_or(0, |before| before.matches('\n').count());
-                        doc.show_source_line(line);
+            match (before, Showing::of(presentation, &key.1)) {
+                // Edit's top goes with it to Diff too, and on from there.
+                (Showing::Edit, Showing::Source | Showing::Diff) => {
+                    if let Some(offset) = edit::top(doc) {
+                        doc.show_source_offset(offset);
+                    }
+                }
+                (Showing::Preview, Showing::Source) => {
+                    if let Some(offset) = preview_top(doc) {
+                        doc.show_source_offset(offset);
                     }
                     // Open source here: the cursor goes where Preview's was,
                     // or to the top when it was scrolled above it.
@@ -444,17 +472,38 @@ impl App {
                         doc.reveal = true;
                     }
                 }
-                (Presentation::Source, Presentation::Preview) => {
-                    let top = doc.source_line();
-                    doc.anchor =
-                        doc.text().map(|text| text.split_inclusive('\n').take(top).map(str::len).sum::<usize>());
-                    doc.pick = doc.buffer.as_ref().map(super::buffer::Buffer::cursor);
+                (Showing::Source, to) if to != Showing::Source => {
+                    let top = doc.source_offset();
+                    if to == Showing::Preview {
+                        doc.anchor = top;
+                        doc.pick = doc.buffer.as_ref().map(super::buffer::Buffer::cursor);
+                    } else if document::format_of(&key.1) == Format::Markdown {
+                        doc.anchor = top;
+                    }
                 }
                 _ => {}
             }
         }
         self.panels_mut().presentation.insert(resource.key(), presentation);
         self.mark_dirty();
+    }
+
+    /// Lays a document in Edit out again now if its text has changed since:
+    /// before its rows are read, by a key, the mouse or drawing.
+    pub(super) fn relaid(&mut self, key: &DocKey) {
+        if document::format_of(&key.1) != Format::Markdown {
+            return;
+        }
+        let styles = self.styles().clone();
+        if let Some(doc) = self.documents_mut().get_mut(key) {
+            edit::relay(doc, &styles);
+        }
+    }
+
+    /// What a document's view shows its file as.
+    pub(super) fn showing(&self, key: &DocKey) -> Showing {
+        let resource = Resource::File { workspace: key.0.clone(), path: key.1.clone() };
+        Showing::of(self.presentation_of(&resource), &key.1)
     }
 
     /// Document views on screen, as last laid out.
@@ -505,13 +554,20 @@ impl App {
     }
 
     /// Scrolls a document sideways by `delta` cells: Source or Diff whole,
-    /// and in Preview the code block or table on `row` when it is wider
+    /// and in Edit and Preview the code block or table on `row` when it is wider
     /// than the view. Drawing keeps each within its widest line.
     pub(super) fn scroll_document_sideways(&mut self, key: &DocKey, row: Option<usize>, delta: isize) {
         let resource = Resource::File { workspace: key.0.clone(), path: key.1.clone() };
         let presentation = self.presentation_of(&resource);
+        let editing = Showing::of(presentation, &key.1) == Showing::Edit;
         let Some(doc) = self.documents_mut().get_mut(key) else { return };
         match presentation {
+            Presentation::Preview if editing => {
+                if let Some((block, _)) = row.and_then(|row| edit::block(doc, row)) {
+                    let left = doc.block_hscroll.entry(block).or_insert(0);
+                    *left = left.saturating_add_signed(delta);
+                }
+            }
             Presentation::Source => doc.hscroll = doc.hscroll.saturating_add_signed(delta),
             Presentation::Diff => doc.diff_hscroll = doc.diff_hscroll.saturating_add_signed(delta),
             Presentation::Preview => {
@@ -740,7 +796,11 @@ impl App {
         let mut reads: Vec<(String, Location)> = Vec::new();
         match (view.presentation, format) {
             (Presentation::Preview, Format::Markdown) => {
-                let stamp = format!("{generation} {width} {}", styles.stamp());
+                // What is open in Edit is highlighted as in Source.
+                if !binary {
+                    jobs.extend(highlight_job(doc, key, &text, &hint, &styles));
+                }
+                let stamp = edit::stamp(generation, width, &styles);
                 let made = doc.preview.as_ref().map(|made| made.stamp.clone());
                 jobs.extend(doc.job(key, For::Preview, &stamp, made.as_deref(), || Work::Markdown {
                     text,
@@ -889,15 +949,8 @@ impl App {
                 }
             }
             _ => {
-                if styles.color() && !binary {
-                    // A language set for the file highlights it again.
-                    let stamp = format!("{generation} {hint} {}", styles.stamp());
-                    let made = doc.source.as_ref().map(|made| made.stamp.clone());
-                    jobs.extend(doc.job(key, For::Source, &stamp, made.as_deref(), || Work::Highlight {
-                        text,
-                        hint,
-                        styles: styles.clone(),
-                    }));
+                if !binary {
+                    jobs.extend(highlight_job(doc, key, &text, &hint, &styles));
                 }
             }
         }
@@ -920,7 +973,7 @@ impl App {
     /// the document's workspace, or why it is not read.
     fn asset_place(&self, key: &DocKey, dest: &str, separator: char) -> Result<(String, Location), String> {
         if document::external(dest) {
-            return Err("an external image; Preview never fetches one by itself".into());
+            return Err("an external image; it is never fetched by itself".into());
         }
         let host =
             document::resolve(&key.1, dest, separator).ok_or_else(|| format!("{dest} points above the host's root"))?;
@@ -985,7 +1038,7 @@ impl App {
                     }
                     // Following file: the new text replaces the shown text.
                     Ok(Fetched::Bytes(version, bytes)) => {
-                        let top = preview_top(doc);
+                        let top = top_of(doc, &key.1);
                         doc.publish(Content::new(version, bytes), top);
                     }
                     Ok(Fetched::TooLarge(version)) => {
@@ -1238,13 +1291,28 @@ impl App {
     /// A render job finished.
     pub fn rendered(&mut self, done: Done) {
         let key = done.doc.clone();
+        let editing = document::format_of(&key.1) == Format::Markdown;
         if let Some(doc) = self.documents_mut().get_mut(&key) {
+            // Laid out at another width, Edit keeps its top.
+            let top = if editing { edit::top(doc) } else { None };
             let laid_out = doc.finished(done);
-            settle(doc);
+            if laid_out && doc.anchor.is_none() {
+                doc.anchor = top;
+            }
+            settle(doc, editing);
             if laid_out {
                 self.find_relaid(&key);
             }
         }
+    }
+
+    /// What a tab's switch calls a presentation of its document.
+    pub(super) fn presentation_label(&self, tab: u64, presentation: Presentation) -> &'static str {
+        let path = match self.panels().tab(tab).map(|found| &found.view) {
+            Some(Resource::File { path, .. }) => path.as_str(),
+            _ => "",
+        };
+        presentation.label(path)
     }
 
     /// Why a tab's document cannot be shown as `presentation` now, if it
@@ -1254,6 +1322,7 @@ impl App {
             return Some("not a document".into());
         };
         let cmd = match presentation {
+            Presentation::Preview if document::format_of(path) == Format::Markdown => super::commands::Cmd::ShowEdit,
             Presentation::Source => super::commands::Cmd::ShowSource,
             Presentation::Preview => super::commands::Cmd::ShowPreview,
             Presentation::Diff => super::commands::Cmd::ShowDiff,
@@ -1263,7 +1332,8 @@ impl App {
     }
 
     /// Draws the presentation row's segmented control after a one-cell
-    /// margin: ` icon Source │ icon Preview │ icon Diff ` on
+    /// margin: ` icon Source │ icon Preview │ icon Diff `, for a Markdown
+    /// file ` icon Edit │ icon Source │ icon Diff `, on
     /// `surface.selected`'s ground. The active segment is filled with the
     /// accent in the focused group and with `text.soft` in another; a
     /// hovered one lights up, an unavailable one is in `text.disabled` (its
@@ -1288,11 +1358,11 @@ impl App {
         };
         let styles = self.styles().clone();
         let ground = styles.ground(style::Role::SurfaceSelected);
-        for (index, choice) in Presentation::ALL.into_iter().enumerate() {
+        for (index, choice) in Presentation::segments(&key.1).into_iter().enumerate() {
             if index > 0 {
                 put(&mut x, separator, ground.patch(muted(&styles)), buf);
             }
-            let label = self.segment_label(choice, compact);
+            let label = self.segment_label(&key.1, choice, compact);
             let width = u16::try_from(super::glyphs::width(&label)).unwrap_or(u16::MAX);
             let rect = Rect { x, y: body.y, width, height: 1 };
             let style = if choice == presentation && focused {
@@ -1314,30 +1384,29 @@ impl App {
     }
 
     /// A segment's text: ` icon Label `, or ` Label ` when `compact`.
-    fn segment_label(&self, choice: Presentation, compact: bool) -> String {
+    fn segment_label(&self, path: &str, choice: Presentation, compact: bool) -> String {
         if compact {
-            return format!(" {} ", choice.label());
+            return format!(" {} ", choice.label(path));
         }
         let icon = self.glyphs().get(match choice {
             Presentation::Source => Glyph::Source,
             Presentation::Preview => Glyph::Preview,
             Presentation::Diff => Glyph::Diff,
         });
-        format!(" {icon} {} ", choice.label())
+        format!(" {icon} {} ", choice.label(path))
     }
 
     /// The cells the presentation control takes, its separators included.
-    fn switch_width(&self, compact: bool) -> usize {
-        let labels: usize = Presentation::ALL
-            .into_iter()
-            .map(|choice| super::glyphs::width(&self.segment_label(choice, compact)))
-            .sum();
-        labels + Presentation::ALL.len() - 1
+    fn switch_width(&self, path: &str, compact: bool) -> usize {
+        let segments = Presentation::segments(path);
+        let labels: usize =
+            segments.iter().map(|choice| super::glyphs::width(&self.segment_label(path, *choice, compact))).sum();
+        labels + segments.len() - 1
     }
 
     /// What the presentation row shows at its right, in order: the
     /// language chip; the encoding and line ending, only when they are not
-    /// UTF-8 and LF; and in Source the cursor's `line:column`.
+    /// UTF-8 and LF; and in Source and Edit the cursor's `line:column`.
     /// The language chip and the position open Set language… and Go to
     /// line….
     pub fn document_facts(&self, key: &DocKey, presentation: Presentation) -> Vec<(Option<Chip>, String)> {
@@ -1365,7 +1434,7 @@ impl App {
             facts.push((None, encoding));
         }
         if let Some(buffer) = &doc.buffer
-            && super::editing::shows_source(presentation, &key.1)
+            && Showing::of(presentation, &key.1).typed()
         {
             let (line, column) = buffer.position(buffer.cursor());
             facts.push((Some(Chip::Position), format!("{}:{}", line + 1, column + 1)));
@@ -1491,7 +1560,7 @@ impl App {
             // Spec 023, Archives 2.
             (Presentation::Preview, Format::Archive) => parts.push("read only · entries do not open here".into()),
             (Presentation::Preview, format) if !format.previews() && !binary => {
-                parts.push("Preview renders Markdown, images and data files; this is Source".into());
+                parts.push("Preview renders images and data files; this is Source".into());
             }
             // Spec 023, Data files 4.
             (Presentation::Preview, Format::Data | Format::Table) if !binary => {
@@ -1511,8 +1580,8 @@ impl App {
         parts.join(" · ")
     }
 
-    /// Draws a document view: its header with the Source, Preview and Diff
-    /// switch and its state, then the presentation.
+    /// Draws a document view: its header with the switch between its
+    /// presentations and its state, then the presentation.
     pub(super) fn draw_document(&mut self, key: &DocKey, tab: u64, body: Rect, buf: &mut Buffer) {
         if body.height == 0 || body.width == 0 {
             return;
@@ -1523,7 +1592,8 @@ impl App {
         // when they fit after it. Where the state would not fit, the
         // control drops its icons and the gap is two cells.
         let status = self.document_status(key, presentation);
-        let compact = 1 + self.switch_width(false) + 3 + super::glyphs::width(&status) > usize::from(body.width);
+        let compact =
+            1 + self.switch_width(&key.1, false) + 3 + super::glyphs::width(&status) > usize::from(body.width);
         let x = self.draw_switch(key, tab, body, compact, buf);
         let state = x.saturating_add(if compact { 2 } else { 3 });
         let wanted = if status.is_empty() { 0 } else { super::glyphs::width(&status) + 2 };
@@ -1544,8 +1614,12 @@ impl App {
             && point.tab == Some(tab)
             && self.panels().tab(tab).is_some_and(|found| found.group == self.focus());
         // The find bar's rows, below the header, when the view has room.
+        let showing = Showing::of(presentation, &key.1);
+        if showing == Showing::Edit {
+            self.relaid(key);
+        }
         if let Some(doc) = self.documents_mut().get_mut(key) {
-            settle(doc);
+            settle(doc, document::format_of(&key.1) == Format::Markdown);
         }
         let bar = self.find_rows(key).min(body.height.saturating_sub(2));
         if bar > 0 {
@@ -1566,7 +1640,6 @@ impl App {
             Paragraph::new(Line::styled("Opening…", muted(&styles))).render(area, buf);
             return;
         };
-        settle(doc);
         if let Some(reason) = fallback_of(doc, &key.1, presentation) {
             // A text file's Source; a binary file has none.
             let text = doc.text().is_some() && !doc.binary(&key.1);
@@ -1593,7 +1666,7 @@ impl App {
             return;
         }
         let mut hits = Vec::new();
-        let matches = super::find::shown(doc, super::editing::shown_as(presentation, &key.1));
+        let matches = super::find::shown(doc, showing);
         let scrolled: Scrolled = match (presentation, format) {
             (Presentation::Diff, _) => {
                 let (scrolled, shown) = draw_diff(doc, area, buf, (&styles, &matches), (focused, &hint));
@@ -1608,7 +1681,25 @@ impl App {
                 }
                 scrolled
             }
-            (Presentation::Preview, Format::Markdown | Format::Data | Format::Table | Format::Archive) => {
+            (Presentation::Preview, Format::Markdown) => {
+                let drawn = edit::draw(doc, area, buf, (&styles, &matches));
+                hits = drawn
+                    .lefts
+                    .iter()
+                    .zip(area.y..)
+                    .enumerate()
+                    .map(|(at, (left, y))| {
+                        let hit = Hit::Doc { tab, row: drawn.top + at, source: Some((area.x, *left)) };
+                        (Rect { y, height: 1, ..area }, hit)
+                    })
+                    .collect();
+                // Typing in the find bar, its field shows where.
+                if focused && !finding {
+                    self.set_cursor(drawn.cursor);
+                }
+                drawn.scrolled
+            }
+            (Presentation::Preview, Format::Data | Format::Table | Format::Archive) => {
                 let scrolled = draw_preview(doc, area, buf, (&styles, &matches), focused);
                 if let Some(rendered) = doc.rendered() {
                     let rows = doc.rows(rendered);
@@ -1821,6 +1912,11 @@ fn fallback_of(doc: &Document, path: &str, presentation: Presentation) -> Option
     })
 }
 
+/// The source offset Preview shows at its top, or for a Markdown file Edit.
+fn top_of(doc: &Document, path: &str) -> Option<usize> {
+    if document::format_of(path) == Format::Markdown { edit::top(doc) } else { preview_top(doc) }
+}
+
 /// The source offset Preview shows at its top.
 fn preview_top(doc: &Document) -> Option<usize> {
     let rendered = doc.rendered()?;
@@ -1831,15 +1927,24 @@ fn preview_top(doc: &Document) -> Option<usize> {
 /// The view row of Preview's cursor and the source byte it is on.
 fn preview_cursor(doc: &Document) -> Option<(usize, usize)> {
     let rendered = doc.rendered()?;
-    let buffer = text::current(doc, Presentation::Preview)?;
+    let buffer = text::current(doc, Showing::Preview)?;
     let rows = doc.rows(rendered);
     let row = text::row_of(&rows, buffer.position(buffer.cursor()).0)?;
     Some((row, text::source_at(rendered, buffer, buffer.cursor())?))
 }
 
 /// Puts Preview back at a source position, and its cursor, and the
-/// selection it was making, at theirs, once its layout is current.
-fn settle(doc: &mut Document) {
+/// selection it was making, at theirs, once its layout is current; Edit,
+/// `editing`, only its top, as its cursor is the text's.
+fn settle(doc: &mut Document, editing: bool) {
+    if editing {
+        if edit::top(doc).is_some()
+            && let Some(offset) = doc.anchor.take()
+        {
+            edit::show(doc, offset);
+        }
+        return;
+    }
     if doc.anchor.is_none() && doc.pick.is_none() && doc.recaret.is_none() {
         return;
     }
@@ -2224,7 +2329,7 @@ fn draw_diff(
         .diff_hscroll
         .min(widest.max(cursor.map_or(0, |(_, column)| column + 1)).saturating_sub(usize::from(body.width)));
     let left = doc.diff_hscroll;
-    let caret = text::current(doc, Presentation::Diff);
+    let caret = text::current(doc, Showing::Diff);
     for (row, line) in lines.into_iter().skip(top).take(usize::from(rows.height)).enumerate() {
         let y = rows.y + u16::try_from(row).unwrap_or(0);
         draw_line(shift(&line, left), rows.x, y, rows.width, buf);
@@ -2266,8 +2371,7 @@ fn left_of(doc: &Document, rendered: &super::markdown::Rendered, rows: &[Row], r
 }
 
 /// Draws Preview's rows, its selection on `selection` and, `focused`,
-/// its cursor on `cursor`: a visual's selection and cursor in the column
-/// left of its picture, or over its text.
+/// its cursor on `cursor`.
 fn draw_preview(
     doc: &mut Document,
     area: Rect,
@@ -2337,91 +2441,107 @@ fn draw_preview(
         }
     }
     let Some(Ok(rendered)) = doc.preview.as_ref().map(|made| &made.value) else { return scrolled };
-    let caret = text::current(doc, Presentation::Preview);
-    let note = styles.of(style::Role::AttentionInput).add_modifier(Modifier::ITALIC);
-    let selection = styles.of(style::Role::Selection);
-    let mut pictured = BTreeSet::new();
+    let caret = text::current(doc, Showing::Preview);
+    let mut layer = Layer::new(doc, rendered, styles, &wide, area);
     for (row, shown) in rows.iter().enumerate().skip(top).take(usize::from(area.height)) {
         let y = area.y + u16::try_from(row - top).unwrap_or(0);
-        let piece = rendered.pieces.get(shown.piece());
-        // The cells the row's text takes, for a visual's selection.
-        let mut drawn = 1;
-        let mut left = 0;
-        match (shown, piece) {
-            (Row::Line(_), Some(Piece::Line(line))) => {
-                let spans: Vec<Span<'static>> =
-                    line.spans.iter().map(|span| Span::styled(span.text.clone(), styles.content(span.style))).collect();
-                left = line.block.and_then(|block| lefts.get(&block)).copied().unwrap_or(0);
-                draw_line(shift(&Line::from(spans), left), area.x, y, area.width, buf);
-            }
-            (Row::Bar { block, .. }, _) => {
-                let left = lefts.get(block).copied().unwrap_or(0);
-                let across = Extent::new(wide.get(block).copied().unwrap_or(0), usize::from(area.width), left);
-                if let Some(bar) = Bar::horizontal(Rect { y, height: 1, ..area }, across) {
-                    scrolled.sideways.push((bar, Some(*block)));
-                }
-            }
-            (Row::Picture { piece, row: offset }, Some(Piece::Visual(visual))) => {
-                if pictured.insert(*piece)
-                    && let Some((_, Slot::Ready(picture))) = doc.pictures.get(&visual_key(&visual.embed))
-                {
-                    // Where the picture's first row is, above the area when scrolled.
-                    let first = signed(row) - signed(top) - i64::from(*offset);
-                    let position = SignedPosition { x: 1, y: i16::try_from(first).unwrap_or(i16::MIN) };
-                    SlicedImage::new(&picture.protocol, position).render(area, buf);
-                }
-            }
-            (Row::Note { text, .. }, _) => {
-                let line = Line::from(Span::styled(format!("  ↳ {text}"), note));
-                drawn = line.width();
-                draw_line(line, area.x, y, area.width, buf);
-            }
-            (Row::Fallback { line, .. }, Some(Piece::Visual(visual))) => {
-                if let Some(fallback) = visual.fallback.get(*line) {
-                    let spans: Vec<Span<'static>> = fallback
-                        .spans
-                        .iter()
-                        .map(|span| Span::styled(span.text.clone(), styles.content(span.style)))
-                        .collect();
-                    let line = Line::from(spans);
-                    drawn = line.width();
-                    draw_line(line, area.x, y, area.width, buf);
-                }
-            }
-            _ => {}
-        }
+        let left = layer.row(shown, y, signed(row) - signed(top), buf);
         let Some(caret) = caret else { continue };
-        match shown {
-            Row::Line(piece) => {
-                for cells in super::find::line_cells(caret, matches, *piece) {
-                    paint(buf, area, y, cells, left, styles.of(style::Role::SearchMatch));
-                }
-                if let Some(cells) = text::selected_columns(rendered, caret, *piece) {
-                    paint(buf, area, y, cells, left, selection);
-                }
+        if let Row::Line(piece) = shown {
+            for cells in super::find::line_cells(caret, matches, *piece) {
+                paint(buf, area, y, cells, left, styles.of(style::Role::SearchMatch));
             }
-            Row::Picture { piece, .. } | Row::Note { piece, .. } | Row::Fallback { piece, .. } => {
-                // A visual whose stand-in text matched is a match whole.
-                let start = caret.line_start(*piece);
-                if matches!(shown, Row::Fallback { .. }) && matches.iter().any(|found| found.start == start) {
-                    paint(buf, area, y, (0, drawn.max(1)), 0, styles.of(style::Role::SearchMatch));
-                }
-                if text::visual_selected(caret, *piece) {
-                    let width = if matches!(shown, Row::Picture { .. }) { 1 } else { drawn.max(1) };
-                    paint(buf, area, y, (0, width), 0, selection);
-                }
+            if let Some(cells) = text::selected_columns(rendered, caret, *piece) {
+                paint(buf, area, y, cells, left, styles.of(style::Role::Selection));
             }
-            Row::Bar { .. } => {}
         }
         if focused
             && cursor_row == Some(row)
             && let Some((_, column)) = cursor
         {
-            let column = if matches!(shown, Row::Line(_)) { column } else { 0 };
             paint(buf, area, y, (column, column + 1), left, styles.of(style::Role::Cursor));
         }
     }
+    scrolled.sideways.extend(layer.sideways);
     scrolled
+}
+
+/// Draws a layout's rows, for Edit and Preview.
+struct Layer<'a> {
+    doc: &'a Document,
+    rendered: &'a super::markdown::Rendered,
+    styles: &'a Styles,
+    /// The blocks wider than the view, and their widths.
+    wide: &'a BTreeMap<usize, usize>,
+    area: Rect,
+    /// The pictures drawn, by piece: each is drawn once, with its first row.
+    pictured: BTreeSet<usize>,
+    /// The bars under the blocks wider than the view.
+    sideways: Vec<(Bar, Option<usize>)>,
+}
+
+impl<'a> Layer<'a> {
+    fn new(
+        doc: &'a Document,
+        rendered: &'a super::markdown::Rendered,
+        styles: &'a Styles,
+        wide: &'a BTreeMap<usize, usize>,
+        area: Rect,
+    ) -> Self {
+        Self { doc, rendered, styles, wide, area, pictured: BTreeSet::new(), sideways: Vec::new() }
+    }
+
+    fn left(&self, block: usize) -> usize {
+        self.doc.block_hscroll.get(&block).copied().unwrap_or(0)
+    }
+
+    /// Draws a row at `y`, `at` rows from the area's top. Returns the cells
+    /// it is scrolled sideways by.
+    fn row(&mut self, shown: &Row, y: u16, at: i64, buf: &mut Buffer) -> usize {
+        let (area, styles) = (self.area, self.styles);
+        let content = |line: &super::markdown::Line| {
+            let spans = line.spans.iter();
+            Line::from(
+                spans
+                    .map(|span| Span::styled(span.text.clone(), styles.content(span.style)))
+                    .collect::<Vec<Span<'static>>>(),
+            )
+        };
+        match (shown, self.rendered.pieces.get(shown.piece())) {
+            (Row::Line(_), Some(Piece::Line(line))) => {
+                let left = line.block.map_or(0, |block| self.left(block));
+                draw_line(shift(&content(line), left), area.x, y, area.width, buf);
+                return left;
+            }
+            (Row::Bar { block, .. }, _) => {
+                let widest = self.wide.get(block).copied().unwrap_or(0);
+                let across = Extent::new(widest, usize::from(area.width), self.left(*block));
+                if let Some(bar) = Bar::horizontal(Rect { y, height: 1, ..area }, across) {
+                    self.sideways.push((bar, Some(*block)));
+                }
+            }
+            (Row::Picture { piece, row }, Some(Piece::Visual(visual))) => {
+                if self.pictured.insert(*piece)
+                    && let Some((_, Slot::Ready(picture))) = self.doc.pictures.get(&visual_key(&visual.embed))
+                {
+                    // Where the picture's first row is, above the area when scrolled.
+                    let position = SignedPosition { x: 1, y: i16::try_from(at - i64::from(*row)).unwrap_or(i16::MIN) };
+                    SlicedImage::new(&picture.protocol, position).render(area, buf);
+                }
+            }
+            (Row::Note { text, .. }, _) => {
+                let note = styles.of(style::Role::AttentionInput).add_modifier(Modifier::ITALIC);
+                draw_line(Line::from(Span::styled(format!("  ↳ {text}"), note)), area.x, y, area.width, buf);
+            }
+            (Row::Fallback { line, .. }, Some(Piece::Visual(visual))) => {
+                if let Some(fallback) = visual.fallback.get(*line) {
+                    draw_line(content(fallback), area.x, y, area.width, buf);
+                }
+            }
+            _ => {}
+        }
+        0
+    }
 }
 
 /// An image file's Preview: its picture, or why not.
@@ -2448,6 +2568,7 @@ fn draw_picture(doc: &mut Document, area: Rect, buf: &mut Buffer, styles: &Style
     }
 }
 
+pub(super) mod edit;
 pub mod live;
 pub(super) mod text;
 

@@ -8,7 +8,7 @@ key Right
 wait "· README.md"
 click "README.md"
 key Enter
-wait "≡ Source │ ◉ Preview │ ± Diff    Following file"
+wait "◉ Edit │ ≡ Source │ ± Diff    Following file"
 key Ctrl+K e s
 wait " 1 # Atlas"
 type "Kept across a crash. "

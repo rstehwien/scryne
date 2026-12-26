@@ -1524,17 +1524,19 @@ fn a_file_opens_and_typed_and_pasted_edits_save_to_disk() {
     tty.click(tty.wait_for("· README.md").locate("README.md"));
     tty.key(Key::Enter);
     tty.wait_for("· README.md ×");
-    tty.wait_for("Source │ Preview │ Diff   Following file");
+    tty.wait_for("≡ Source │ ± Diff    Following file");
     tty.wait_for("A fixture repository for the Scry TUI");
 
-    // The wheel scrolls Preview; the pointer over a segment names it.
+    // The wheel scrolls Edit; the pointer over a segment names it.
     tty.wheel(tty.shot().locate("Following file"), -3);
     tty.wait_gone("A fixture repository for the Scry TUI");
-    tty.hover(tty.shot().locate("Diff   Following"));
+    tty.hover(tty.shot().locate("Diff    Following"));
     tty.wait_for("Click: show Diff");
 
+    // Source keeps the line at the top; typing goes to the cursor, still
+    // at the start.
     tty.keys(&[Key::Ctrl('k'), Key::Char('e'), Key::Char('s')]);
-    tty.wait_for(" 1 # Atlas");
+    tty.wait_for("16 ## Flow");
     tty.type_text("Typed here. ");
     tty.wait_for(" 1 Typed here. # Atlas");
     tty.paste("Pasted line one\nline two\n");
@@ -1786,7 +1788,7 @@ fn open_readme(tty: &scryne_integration_tests::Tty) {
     atlas_files(tty);
     tty.click(tty.wait_for("· README.md").locate("README.md"));
     tty.key(Key::Enter);
-    tty.wait_for("Source │ Preview │ Diff   Following file");
+    tty.wait_for("≡ Source │ ± Diff    Following file");
     tty.wait_for("A fixture repository for the Scry TUI");
 }
 
@@ -2126,15 +2128,15 @@ fn undo_and_redo_keys_reach_source() {
 }
 
 /// 014 Phase 09, Scenarios 3.2 and 6.1: a right-click on a task in
-/// Preview selects that block and focuses Documents before the menu opens;
+/// Edit selects that block and focuses Documents before the menu opens;
 /// Toggle checkbox acts on it, and the edit saves.
 #[test]
-fn a_right_click_on_a_preview_task_focuses_documents_and_toggles_that_task() {
+fn a_right_click_on_a_task_in_edit_focuses_documents_and_toggles_that_task() {
     let sandbox = Sandbox::new();
     let tty = sandbox.started(120, 32);
     open_readme(&tty);
     let task = "Toggle this checkbox from Preview";
-    // One notch at a time, each once Preview has drawn it and its pictures:
+    // One notch at a time, each once Edit has drawn it and its pictures:
     // a picture that arrives late changes the rows below it.
     for _ in 0..40 {
         let shot = tty.wait_gone("rendering…");
@@ -2142,7 +2144,7 @@ fn a_right_click_on_a_preview_task_focuses_documents_and_toggles_that_task() {
             break;
         }
         tty.wheel(shot.locate("Following file"), -1);
-        tty.wait_until("Preview to scroll", |now| now.text() != shot.text());
+        tty.wait_until("Edit to scroll", |now| now.text() != shot.text());
     }
     let at = tty.wait_gone("rendering…").locate(task);
     tty.click(tty.shot().locate("▣ alpha"));
@@ -2153,7 +2155,7 @@ fn a_right_click_on_a_preview_task_focuses_documents_and_toggles_that_task() {
     tty.click(tty.menu_entry(&before, "Toggle checkbox"));
     let shot = tty.wait_for("Input → document README.md · atlas");
     let (_, row) = shot.locate(task);
-    assert!(shot.line(row).contains("• [x] Toggle"), "{}", shot.text());
+    assert!(shot.line(row).contains("- [x] Toggle"), "its line is open: {}", shot.text());
     tty.key(Key::Ctrl('s'));
     tty.wait_for("Saved README.md");
     let saved = std::fs::read_to_string(sandbox.alpha.work.join("atlas").join("README.md")).unwrap();
@@ -2373,12 +2375,12 @@ fn thumb_in(shot: &Shot, row: u16, from: u16) -> Option<u16> {
 }
 
 /// 017 Phase 12, spec acceptance 4's horizontal part: a long Source line, a
-/// wide Diff line and a wide Preview table each show a bar on the bottom
+/// wide Diff line and a wide table in Edit each show a bar on the bottom
 /// row of what scrolls, in background colours only, that scrolls it
 /// sideways when its thumb is dragged. Source shows Markdown one row a
 /// line once word wrap is off.
 #[test]
-fn a_long_source_line_a_wide_diff_line_and_a_wide_preview_table_scroll_sideways_by_their_bars() {
+fn a_long_source_line_a_wide_diff_line_and_a_wide_table_scroll_sideways_by_their_bars() {
     let sandbox = Sandbox::new();
     let tty = sandbox.started(120, 32);
     open_readme(&tty);
@@ -2411,7 +2413,7 @@ fn a_long_source_line_a_wide_diff_line_and_a_wide_preview_table_scroll_sideways_
     let shot = tty.wait_gone("diff --git a/README.md");
     assert!(shot.contains("Diff · "), "the header line stays:\n{}", shot.text());
 
-    // Preview: the table under Routes scrolls on its own; the prose wraps.
+    // Edit: the table under Routes scrolls on its own; the prose wraps.
     tty.keys(&[Key::Ctrl('p'), Key::Backspace]);
     tty.type_text("design.md");
     tty.wait_for("› · docs/design.md");

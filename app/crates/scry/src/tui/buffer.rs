@@ -87,6 +87,22 @@ impl Buffer {
         }
     }
 
+    /// The text, cursor and selection as they are, without the undo history.
+    #[must_use]
+    pub fn still(&self) -> Self {
+        Self {
+            rope: self.rope.clone(),
+            undo: Vec::new(),
+            redo: Vec::new(),
+            open: None,
+            text: self.text.clone(),
+            cursor: self.cursor,
+            anchor: self.anchor,
+            goal: self.goal,
+            crlf: self.crlf,
+        }
+    }
+
     /// The text, made once per change.
     pub fn text(&self) -> &Arc<str> {
         self.text.get_or_init(|| Arc::from(self.rope.to_string()))

@@ -1024,7 +1024,7 @@ fn the_first_start_glyph_check_is_recorded_even_when_kept_and_help_lists_command
     // blank line), the Files commands, Export draft among them, and the
     // Agents commands, Copy settings entry and Detect profiles among them.
     let terminal = crate::tui::keyboard::help(app.keyboard(), cfg!(windows)).len() + 2;
-    for _ in 0..61 + terminal {
+    for _ in 0..62 + terminal {
         press(&mut app, KeyCode::Down);
     }
     let all = screen(&mut app, 160, 60).join("\n");
@@ -3866,7 +3866,7 @@ fn every_targets_context_menu_is_at_most_eight_entries_then_more_with_its_comman
     // A document's text is its presentation's.
     app.panels.presentation.insert(main_view.key(), crate::tui::document::Presentation::Diff);
     let readme_text = at(file("/s/atlas/README.md"), Some(readme), &documents);
-    assert_eq!(app.context_kind(&readme_text), Kind::Preview);
+    assert_eq!(app.context_kind(&readme_text), Kind::Edit);
     assert_eq!(app.context_kind(&at(file("/s/atlas/src/main.rs"), Some(main), &documents)), Kind::Diff);
     app.panels.presentation.insert(readme_view.key(), crate::tui::document::Presentation::Source);
     assert_eq!(app.context_kind(&readme_text), Kind::Source);
@@ -3884,7 +3884,8 @@ fn every_targets_context_menu_is_at_most_eight_entries_then_more_with_its_comman
         (Kind::Filter, at(Item::Files { workspace: "alpha".into(), project: id("p1") }, None, "projects")),
         (Kind::Session, at(session, None, "attention")),
         (Kind::Tab, at(file("/s/atlas/README.md"), Some(readme), &documents)),
-        (Kind::Preview, readme_text.clone()),
+        (Kind::Edit, readme_text.clone()),
+        (Kind::Preview, at(file("/s/atlas/data.json"), None, &documents)),
         (Kind::Source, readme_text),
         (Kind::Diff, at(file("/s/atlas/src/main.rs"), Some(main), &documents)),
         (Kind::Empty, at(Item::None, None, "agents")),
@@ -4122,10 +4123,10 @@ fn chip_rect(app: &App, wanted: crate::tui::goto::Chip) -> Rect {
 }
 
 /// Go to line and language 1 to 3: `:42` and `:42:7` in the palette, Go
-/// to line…, a line past the end, Preview scrolled to the block; the
+/// to line…, a line past the end, Edit's cursor moved to the line; the
 /// position chip opens Go to line…; `line-numbers = false` drops the gutter.
 #[test]
-fn go_to_line_moves_sources_cursor_and_scrolls_preview_to_the_block() {
+fn go_to_line_moves_the_cursor_of_source_and_edit() {
     use crate::tui::docview::tests::{app as documents, opened, settle};
     use crate::tui::goto::{Chip, GO_TO_LINE};
     const LONG: &str = "/s/atlas/long.txt";
@@ -4188,8 +4189,10 @@ fn go_to_line_moves_sources_cursor_and_scrolls_preview_to_the_block() {
     let plain = shown(&mut app);
     assert!(plain.contains("line 3") && !plain.contains("3 line 3"), "{plain}");
 
-    // Preview scrolls to the block holding the line; Diff has no lines to go to.
-    let markdown = "# Title\n\n".to_string() + &(1..=60).map(|n| format!("Para {n}")).collect::<Vec<_>>().join("\n\n");
+    // Edit's cursor goes there, scrolled into view and its line open; Diff
+    // has no lines to go to.
+    let markdown =
+        "# Title\n\n".to_string() + &(1..=60).map(|n| format!("Para *{n}*")).collect::<Vec<_>>().join("\n\n");
     opened(&mut app, NOTES, &markdown);
     keys(&mut app, "ctrl+p");
     typed(&mut app, ":61");
@@ -4198,13 +4201,11 @@ fn go_to_line_moves_sources_cursor_and_scrolls_preview_to_the_block() {
     let doc = &app.docs()[&("alpha".to_string(), NOTES.to_string())];
     assert!(doc.scroll(crate::tui::document::Presentation::Preview) > 0);
     let preview = shown(&mut app);
-    assert!(preview.contains("Para 30") && !preview.contains("Title"), "the line of Para 30 at the top: {preview}");
+    assert!(preview.contains("Para *30*") && !preview.contains("Title"), "{preview}");
+    assert_eq!(caret(&app, NOTES), (60, 0));
     let target = app.capture();
     app.present(target.tab.unwrap(), crate::tui::document::Presentation::Diff);
-    assert_eq!(
-        app.check(Cmd::GoToLine, &target),
-        Err("Go to line moves in Source and Preview; this shows Diff".into())
-    );
+    assert_eq!(app.check(Cmd::GoToLine, &target), Err("Go to line moves in the file's text; this shows Diff".into()));
 }
 
 /// Go to line and language 4: the language chip and Set language… list

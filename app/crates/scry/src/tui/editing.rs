@@ -1,11 +1,13 @@
-//! Editing in the TUI: Source typing, Preview's checkbox toggles,
-//! comments and replies, undo and redo on the shared buffer, Save with the
+//! Editing in the TUI: typing in Source and Edit, checkbox toggles,
+//! comments and replies in Edit, undo and redo on the shared buffer, Save with the
 //! revision the draft started from, save outcomes and their lookups,
 //! Review changes, and the Save, Discard or Cancel asked before an
 //! unsaved draft's last view closes or the TUI quits.
 //!
-//! Source and Preview edit one [`super::buffer::Buffer`] per document.
-//! Rendered edits act on a [`Target`] taken from the layout on screen and
+//! Source and Edit edit one [`super::buffer::Buffer`] per document, with
+//! one cursor and one undo history; [`super::docview::edit`] keeps Edit's
+//! layout and rows in step with it.
+//! Rendered edits act on a [`Target`] taken from the layout and
 //! checked against the document's generation before anything changes; a
 //! stale one is refused and the view catches up, so an edit never lands on
 //! another block. Comments and replies are ordinary Markdown blockquotes,
@@ -26,8 +28,8 @@ use super::app::{App, Effect, Hit, Overlay, Scrolls};
 use super::buffer::{self, Motion};
 use super::chrome::{self, Pointer};
 use super::commands::{Cmd, Item, Target as CmdTarget};
-use super::document::{self, DocKey, Document, Format, Presentation, Queued, Saving, State, Target};
-use super::docview;
+use super::document::{self, DocKey, Document, Format, Queued, Saving, Showing, State, Target};
+use super::docview::{self, edit, text};
 use super::glyphs::GlyphSet;
 use super::host::Action;
 use super::link::Command;
@@ -44,7 +46,7 @@ pub const SAVE_DEADLINE_MS: u32 = 60_000;
 /// The labels a comment can start with; Tab cycles them before typing.
 pub const LABELS: [&str; 5] = ["", "Note", "Question", "Decision", "Reply"];
 
-/// A comment or reply being typed from Preview.
+/// A comment or reply being typed from Edit.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Comment {
     pub key: DocKey,
@@ -127,21 +129,16 @@ pub(super) fn name_of(path: &str) -> &str {
     path.rsplit(['/', '\\']).next().unwrap_or(path)
 }
 
-/// Whether a presentation of a file shows its Source: Preview does for a
-/// format it does not draw (a binary file's draws the fallback, and its
-/// document has no text to edit).
-pub fn shows_source(presentation: Presentation, path: &str) -> bool {
-    presentation == Presentation::Source
-        || (presentation == Presentation::Preview && !document::format_of(path).previews())
+/// Where a press or a drag is in a document's text: the row and the column
+/// of it, and how many rows below the view's top the pointer is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Spot {
+    pub row: usize,
+    pub column: usize,
+    pub below: usize,
 }
 
-/// What a presentation of a file shows: Source for Preview of a file it
-/// does not render.
-pub fn shown_as(presentation: Presentation, path: &str) -> Presentation {
-    if shows_source(presentation, path) { Presentation::Source } else { presentation }
-}
-
-/// The cursor motion a key makes in Source, Preview and Diff: by
+/// The cursor motion a key makes in a document's text: by
 /// character, by word with Ctrl, by line, by `page` lines, to the line's
 /// start or end, or to the text's with Ctrl.
 fn motion_of(event: &KeyEvent, page: usize) -> Option<Motion> {
@@ -307,9 +304,18 @@ impl App {
 
     /// Changes a document's buffer; a refusal is the notice.
     pub(super) fn change(&mut self, key: &DocKey, change: impl FnOnce(&mut super::buffer::Buffer) -> bool) -> bool {
+        let editing = self.showing(key) == Showing::Edit;
+        if editing {
+            self.relaid(key);
+        }
+        let styles = self.styles().clone();
         let Some(doc) = self.documents_mut().get_mut(key) else { return false };
+        let before = if editing { edit::before(doc) } else { None };
         match doc.edit(change) {
             Ok(true) => {
+                if editing {
+                    edit::changed(doc, before, &styles);
+                }
                 self.edited(key);
                 true
             }
@@ -321,55 +327,60 @@ impl App {
         }
     }
 
-    /// Keys for a focused document: typing and cursor keys in Source,
-    /// the cursor, selection and rendered edits in Preview, the cursor and
-    /// selection in Diff, scrolling elsewhere.
+    /// Keys for a focused document: typing and cursor keys in Source and
+    /// Edit, the cursor and selection in Preview and Diff, scrolling
+    /// elsewhere.
     pub(super) fn document_key(&mut self, key: &DocKey, event: KeyEvent) -> Vec<Effect> {
-        let resource = key_resource(key);
-        let presentation = self.presentation_of(&resource);
-        if shows_source(presentation, &key.1) && self.documents().get(key).is_some_and(|doc| doc.buffer.is_some()) {
-            self.source_key(key, event);
-        } else if presentation == Presentation::Preview
-            && document::format_of(&key.1) == Format::Markdown
-            && self.documents().get(key).is_some_and(|doc| doc.rendered().is_some())
-        {
-            return self.preview_key(key, event);
-        } else if presentation == Presentation::Preview
-            && document::format_of(&key.1).formatted()
-            && self.documents().get(key).is_some_and(|doc| doc.rendered().is_some())
-        {
+        let showing = self.showing(key);
+        let format = document::format_of(&key.1);
+        let Some(doc) = self.documents().get(key) else { return Vec::new() };
+        let laid_out = doc.rendered().is_some();
+        match showing {
+            Showing::Source if doc.buffer.is_some() => self.source_key(key, event),
+            Showing::Edit if doc.preview.as_ref().is_some_and(|made| made.value.is_err()) => {
+                // The view says why it shows no text; none is typed unseen.
+                if matches!(event.code, KeyCode::Char(_) | KeyCode::Enter | KeyCode::Backspace | KeyCode::Delete) {
+                    self.notify("Not edited: Edit could not lay it out; Source edits it");
+                }
+            }
+            Showing::Edit if text::current(doc, showing).is_some() => self.source_key(key, event),
             // Read only: the cursor, selection, and Enter folding a data
             // file; a table does not fold.
-            if !self.caret_key(key, Presentation::Preview, &event)
-                && document::format_of(&key.1).folds()
-                && event.code == KeyCode::Enter
-                && !event.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
-            {
-                self.fold_at_cursor(key);
+            Showing::Preview if format.formatted() && laid_out => {
+                if !self.caret_key(key, showing, &event)
+                    && format.folds()
+                    && event.code == KeyCode::Enter
+                    && !event.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+                {
+                    self.fold_at_cursor(key);
+                }
             }
-        } else if presentation == Presentation::Diff
-            && self.documents().get(key).is_some_and(|doc| doc.patch.as_ref().is_some_and(|made| made.value.is_ok()))
-        {
-            self.caret_key(key, Presentation::Diff, &event);
-        } else {
-            self.scroll_key_document(key, event.code);
+            Showing::Diff if doc.patch.as_ref().is_some_and(|made| made.value.is_ok()) => {
+                self.caret_key(key, showing, &event);
+            }
+            _ => self.scroll_key_document(key, event.code),
         }
         Vec::new()
     }
 
-    /// A cursor key in Preview or Diff, as Source takes it: a motion, with
-    /// Shift extending the selection, or Ctrl+A selecting all. False when
-    /// the key is none of them.
-    fn caret_key(&mut self, key: &DocKey, presentation: Presentation, event: &KeyEvent) -> bool {
+    /// A cursor key in a document's text: a motion, with Shift extending the
+    /// selection, or Ctrl+A selecting all. False when the key is none of
+    /// them.
+    fn caret_key(&mut self, key: &DocKey, showing: Showing, event: &KeyEvent) -> bool {
         let page = self.view_height(key).saturating_sub(1).max(1);
         let motion = motion_of(event, page);
         let all = event.modifiers.contains(KeyModifiers::CONTROL) && matches!(event.code, KeyCode::Char('a' | 'A'));
         if motion.is_none() && !all {
             return false;
         }
+        if showing == Showing::Edit {
+            self.edit_motion(key, motion, event.modifiers.contains(KeyModifiers::SHIFT));
+            return true;
+        }
         let Some(doc) = self.documents_mut().get_mut(key) else { return true };
         // Word wrap: up, down, Home and End go by the rows shown.
-        if presentation == Presentation::Source {
+        if showing == Showing::Source {
+            doc.placed = true;
             doc.wrapped_now();
             if let (Some(motion), Some(rows), Some(buffer)) = (motion, &doc.wrapped, &mut doc.buffer)
                 && let Some((offset, goal)) = rows.motion(buffer, motion)
@@ -379,7 +390,7 @@ impl App {
                 return true;
             }
         }
-        let Some(buffer) = super::docview::text::caret(doc, presentation) else { return true };
+        let Some(buffer) = text::caret(doc, showing) else { return true };
         match motion {
             Some(motion) if event.modifiers.contains(KeyModifiers::SHIFT) => buffer.extend(motion),
             Some(motion) => buffer.step(motion),
@@ -387,6 +398,25 @@ impl App {
         }
         doc.reveal = true;
         true
+    }
+
+    /// Moves Edit's cursor by a key's motion, or selects all without one:
+    /// up, down, Home and End go by the rows shown. The first places it.
+    fn edit_motion(&mut self, key: &DocKey, motion: Option<Motion>, extend: bool) {
+        self.relaid(key);
+        let Some(doc) = self.documents_mut().get_mut(key) else { return };
+        let before = edit::before(doc);
+        doc.placed = true;
+        let by_rows = motion.and_then(|motion| edit::with_live(doc, |live| live.motion(motion)).flatten());
+        let Some(buffer) = text::caret(doc, Showing::Edit) else { return };
+        match (by_rows, motion) {
+            (Some((offset, goal)), _) => buffer.go(offset, goal, extend),
+            (None, Some(motion)) if extend => buffer.extend(motion),
+            (None, Some(motion)) => buffer.step(motion),
+            (None, None) => buffer.select_all(),
+        }
+        edit::moved(doc, before);
+        doc.reveal = true;
     }
 
     fn view_height(&self, key: &DocKey) -> usize {
@@ -410,11 +440,11 @@ impl App {
         self.scroll_document(key, delta);
     }
 
-    /// Source: typed text goes in at the cursor, in place of a selection;
+    /// Source and Edit: typed text goes in at the cursor, in place of a selection;
     /// the cursor keys move it, by word with Ctrl, and with Shift extend
     /// the selection; Ctrl+A selects all.
     fn source_key(&mut self, key: &DocKey, event: KeyEvent) {
-        if self.caret_key(key, Presentation::Source, &event) {
+        if self.caret_key(key, self.showing(key), &event) {
             return;
         }
         if event.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) {
@@ -467,32 +497,12 @@ impl App {
         }
     }
 
-    /// Preview: the cursor keys move the cursor through the text shown and
-    /// with Shift select; Space toggles the checkbox of the cursor's block;
-    /// Enter comments on it, or replies to its quote.
-    fn preview_key(&mut self, key: &DocKey, event: KeyEvent) -> Vec<Effect> {
-        if self.caret_key(key, Presentation::Preview, &event)
-            || event.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
-        {
-            return Vec::new();
-        }
-        match event.code {
-            KeyCode::Char(' ') => self.toggle_checkbox(key),
-            KeyCode::Enter => {
-                let quoted = self.selected_quote(key).is_some();
-                self.open_comment(key, quoted);
-            }
-            _ => {}
-        }
-        Vec::new()
-    }
-
     /// Folds or unfolds the object or array on the line of a data file's
     /// Preview cursor (spec 023, Data files 1); says so when the line has
     /// no marker.
     pub fn fold_at_cursor(&mut self, key: &DocKey) {
         let Some(doc) = self.documents_mut().get_mut(key) else { return };
-        let line = super::docview::text::preview(doc).map(|buffer| buffer.position(buffer.cursor()).0);
+        let line = text::preview(doc).map(|buffer| buffer.position(buffer.cursor()).0);
         if !line.is_some_and(|line| fold_line(doc, line)) {
             self.notify(if document::format_of(&key.1) == Format::Archive {
                 "Fold: the cursor is not on a folder"
@@ -502,21 +512,13 @@ impl App {
         }
     }
 
-    /// The block at Preview's cursor, as a target of the layout on screen.
+    /// The block at Edit's cursor, as a target of the text's layout.
     fn selected_target(&mut self, key: &DocKey) -> Result<(Target, Rendered), String> {
-        let doc = self.documents_mut().get_mut(key).ok_or("the document is not open")?;
-        let line = super::docview::text::preview(doc).map_or(0, |buffer| buffer.position(buffer.cursor()).0);
-        let rendered = doc.rendered().ok_or("Preview is still laying it out")?;
-        let rows = doc.rows(rendered);
-        let row = super::docview::text::row_of(&rows, line).unwrap_or(0);
-        let target = doc.target_at(rendered, &rows, row).ok_or("the cursor is not in a block")?;
+        self.relaid(key);
+        let doc = self.documents().get(key).ok_or("the document is not open")?;
+        let rendered = doc.rendered().ok_or("Edit is still laying it out")?;
+        let target = edit::target(doc).ok_or("the cursor is not in a block")?;
         Ok((target, rendered.clone()))
-    }
-
-    /// The quote the cursor is in, if any.
-    fn selected_quote(&mut self, key: &DocKey) -> Option<usize> {
-        let (target, rendered) = self.selected_target(key).ok()?;
-        enclosing(&rendered, target.block, |kind| *kind == Kind::Quote)
     }
 
     /// Toggles the selected task's checkbox, checked against the text it
@@ -628,7 +630,6 @@ impl App {
         let cursor = doc.buffer.as_ref().map_or(at, super::buffer::Buffer::cursor);
         let start = if started { cursor - text.len() } else { comment.typed.map_or(at, |(start, ..)| start) };
         comment.typed = Some((start, cursor, doc.generation));
-        doc.pick = Some(cursor.saturating_sub(1));
         true
     }
 
@@ -655,7 +656,6 @@ impl App {
         self.change(&comment.key, |buffer| buffer.replace(from..cursor, "", None).is_some());
         if let Some(doc) = self.documents_mut().get_mut(&comment.key) {
             comment.typed = Some((start, from, doc.generation));
-            doc.pick = Some(from.saturating_sub(1));
         }
         true
     }
@@ -691,7 +691,7 @@ impl App {
         Vec::new()
     }
 
-    /// Pasted text for the comment surface or a focused Source, where it
+    /// Pasted text for the comment surface or a focused Source or Edit, where it
     /// replaces a selection; true when one took it. Terminals send a pasted line break as CR (xterm, VTE,
     /// Windows Terminal) or as it was copied, so CR, LF and CR LF each
     /// break a line.
@@ -709,15 +709,15 @@ impl App {
         self.paste_source(&(workspace, path), &text)
     }
 
-    /// Pasted text for a document shown as Source, in place of its
+    /// Pasted text for a document shown as Source or Edit, in place of its
     /// selection, in the file's own line breaks, as one undo step; false
-    /// when it is not shown as Source.
+    /// when it is shown otherwise.
     pub(super) fn paste_source(&mut self, key: &DocKey, text: &str) -> bool {
         if self.paste_find(key, text) {
             return true;
         }
         let text = text.replace("\r\n", "\n").replace('\r', "\n");
-        if !shows_source(self.presentation_of(&key_resource(key)), &key.1) {
+        if !self.showing(key).typed() {
             return false;
         }
         self.change(key, |buffer| {
@@ -731,24 +731,29 @@ impl App {
         true
     }
 
-    /// Copy: the selected text out through the host: Source's as it is,
-    /// Preview's as rendered without Markdown markers, Diff's lines as
-    /// shown; or with `markdown`, the source lines behind Preview's.
-    fn copy_selection(&self, key: &DocKey, markdown: bool) -> Vec<Effect> {
-        use super::docview::text;
+    /// Copy: the selected text out through the host: Source's and Edit's
+    /// as written, Preview's as rendered, Diff's lines as shown; or with
+    /// `as_text`, what Edit shows for its selection, without the Markdown.
+    fn copy_selection(&mut self, key: &DocKey, as_text: bool) -> Vec<Effect> {
+        let showing = self.showing(key);
+        if as_text {
+            self.relaid(key);
+        }
         let Some(doc) = self.documents().get(key) else { return Vec::new() };
-        let presentation = shown_as(self.presentation_of(&key_resource(key)), &key.1);
-        let Some(buffer) = text::current(doc, presentation) else { return Vec::new() };
-        let copied = match (presentation, doc.rendered()) {
-            (Presentation::Source, _) => buffer.selection().map(|range| buffer.text()[range].to_string()),
-            (Presentation::Preview, Some(rendered)) if markdown => {
-                text::markdown_copy(rendered, buffer, doc.text().map_or("", |text| text))
+        let Some(buffer) = text::current(doc, showing) else { return Vec::new() };
+        let copied = match (showing, doc.rendered()) {
+            (Showing::Edit, Some(rendered)) if as_text => {
+                buffer.selection().and_then(|range| text::text_copy(rendered, &range))
             }
-            (Presentation::Preview, Some(rendered)) => text::preview_copy(rendered, buffer),
-            (Presentation::Diff, _) => text::diff_copy(buffer),
-            (Presentation::Preview, None) => None,
+            (Showing::Source | Showing::Edit, _) => buffer.selection().map(|range| buffer.text()[range].to_string()),
+            (Showing::Preview, Some(rendered)) => text::preview_copy(rendered, buffer),
+            (Showing::Diff, _) => text::diff_copy(buffer),
+            (Showing::Preview, None) => None,
         };
-        let what = if markdown { "the selection as Markdown" } else { "the selection" };
+        if as_text && copied.is_none() {
+            self.notify("Copy as text: no text is shown for the selection; Copy copies it as written");
+        }
+        let what = if as_text { "the selection as text" } else { "the selection" };
         copied.map(|text| Effect::Host(Action::Copy { text, what: what.into() })).into_iter().collect()
     }
 
@@ -1470,9 +1475,7 @@ impl App {
     /// Why an editing command cannot run on a document now.
     pub(super) fn check_editing(&self, cmd: Cmd, key: &DocKey) -> Result<(), String> {
         let doc = self.documents().get(key).ok_or("the document is not open")?;
-        let resource = key_resource(key);
-        let presentation = self.presentation_of(&resource);
-        let preview = presentation == Presentation::Preview && document::format_of(&key.1) == Format::Markdown;
+        let showing = self.showing(key);
         match cmd {
             Cmd::SaveAs if document::is_settings(&key.1) => {
                 return Err("a daemon's settings file is saved in place, through its daemon".into());
@@ -1503,33 +1506,31 @@ impl App {
             Cmd::Redo if !doc.buffer.as_ref().is_some_and(super::buffer::Buffer::can_redo) => {
                 return Err("nothing to redo".into());
             }
-            Cmd::CopyAsMarkdown => {
-                if !preview {
-                    return Err("Copy as Markdown copies from Preview of a Markdown file; Copy copies the text".into());
+            Cmd::CopyAsText => {
+                if showing != Showing::Edit {
+                    return Err("Copy as text copies from Edit of a Markdown file; Copy copies the text here".into());
                 }
-                if doc.layout_generation() != Some(doc.generation) {
-                    return Err("Preview is still laying out the latest text".into());
-                }
-                let buffer = super::docview::text::current(doc, Presentation::Preview).ok_or("select text first")?;
+                let buffer = text::current(doc, showing).ok_or("select text first")?;
                 buffer.selection().ok_or("select text first")?;
+                doc.rendered().ok_or("Edit is still laying it out")?;
             }
             Cmd::FindInDocument => self.findable(key)?,
             Cmd::GoToLine | Cmd::SetLanguage => self.check_goto(cmd, key)?,
             Cmd::ReplaceInDocument => self.replaceable(key)?,
             // A paste while typing goes to the find bar lands there.
             Cmd::Paste if doc.find.as_ref().is_some_and(|find| find.active) => {}
-            Cmd::Cut | Cmd::Copy | Cmd::Paste if !shows_source(presentation, &key.1) => {
+            Cmd::Cut | Cmd::Copy | Cmd::Paste if !showing.typed() => {
                 if cmd != Cmd::Copy {
                     return Err("Preview and Diff are not edited as text; use Source".into());
                 }
-                if presentation == Presentation::Preview && !preview && !document::format_of(&key.1).formatted() {
+                if showing == Showing::Preview && !document::format_of(&key.1).formatted() {
                     return Err("an image has no text to copy; Copy path copies where it is".into());
                 }
-                let buffer = super::docview::text::current(doc, presentation).ok_or("select text first")?;
+                let buffer = text::current(doc, showing).ok_or("select text first")?;
                 buffer.selection().ok_or("select text first")?;
             }
             Cmd::Cut | Cmd::Copy | Cmd::Paste => {
-                let buffer = doc.buffer.as_ref().ok_or("the document has no text yet")?;
+                let buffer = text::current(doc, showing).ok_or("the document has no text yet")?;
                 if cmd != Cmd::Paste && buffer.selection().is_none() {
                     return Err("select text first".into());
                 }
@@ -1538,8 +1539,8 @@ impl App {
                 }
             }
             Cmd::ToggleCheckbox | Cmd::AddComment | Cmd::Reply => {
-                if !preview {
-                    return Err("rendered edits are made in Preview of a Markdown file".into());
+                if showing != Showing::Edit {
+                    return Err("checkboxes and comments are for Edit of a Markdown file".into());
                 }
                 doc.editable()?;
             }
@@ -1564,7 +1565,7 @@ impl App {
             Cmd::Undo => self.undo(&key, false),
             Cmd::Redo => self.undo(&key, true),
             Cmd::Copy => return self.copy_selection(&key, false),
-            Cmd::CopyAsMarkdown => return self.copy_selection(&key, true),
+            Cmd::CopyAsText => return self.copy_selection(&key, true),
             Cmd::Cut => {
                 let copied = self.copy_selection(&key, false);
                 // Taken out as one step of its own.
@@ -1592,61 +1593,83 @@ impl App {
         Vec::new()
     }
 
-    /// A click in a document at a row and a column of its text, as a
-    /// right-click makes it: the cursor goes there, a selection the click
-    /// is inside kept so the menu acts on it.
-    pub(super) fn document_click(&mut self, tab: u64, row: usize, column: Option<usize>) {
-        let Some((doc, presentation)) = self.clicked_document(tab) else { return };
-        let Some(column) = column else { return };
-        if let Some((_, offset)) = caret_offset(doc, presentation, (row, column))
-            && let Some(buffer) = super::docview::text::caret(doc, presentation)
+    /// A click in a document at a place in its text, as a right-click
+    /// makes it: the cursor goes there, a selection the click is inside
+    /// kept so the menu acts on it.
+    pub(super) fn document_click(&mut self, tab: u64, spot: Option<Spot>) {
+        let Some((key, showing)) = self.clicked_document(tab) else { return };
+        let Some(spot) = spot else { return };
+        let Some(doc) = self.documents_mut().get_mut(&key) else { return };
+        doc.pressed = None;
+        if let Some((_, offset)) = caret_offset(doc, showing, (spot.row, spot.column))
+            && let Some(buffer) = text::caret(doc, showing)
             && !buffer.selection().is_some_and(|range| range.contains(&offset) || range.end == offset)
         {
             buffer.set_cursor(offset);
+            placed(doc, showing, spot.below);
         }
     }
 
-    /// Focuses a document's tab; its document and what its view shows.
-    fn clicked_document(&mut self, tab: u64) -> Option<(&mut Document, Presentation)> {
+    /// Focuses a document's tab; its document, laid out as its text is now,
+    /// and what its view shows.
+    fn clicked_document(&mut self, tab: u64) -> Option<(DocKey, Showing)> {
         let found = self.panels().tab(tab).cloned()?;
         self.set_focus(super::app::Point { group: found.group, tab: Some(tab) });
         let Resource::File { workspace, path } = found.view else { return None };
-        let presentation = shown_as(self.presentation_of(&key_resource(&(workspace.clone(), path.clone()))), &path);
-        Some((self.documents_mut().get_mut(&(workspace, path))?, presentation))
+        let key = (workspace, path);
+        self.relaid(&key);
+        let showing = self.showing(&key);
+        Some((key, showing))
     }
 
-    /// A left press in a document's text at a row and column: the
-    /// `clicks`-th in a row puts the cursor there, selects the word, or
-    /// selects the line, and the next after a line starts again; with
-    /// Shift it extends the selection to there. Source, Preview and Diff
-    /// alike (Selection 2 and 5).
-    pub(super) fn source_press(&mut self, tab: u64, (row, column): (usize, usize), clicks: u8, shift: bool) {
-        let folds = self.panels().tab(tab).is_some_and(
-            |found| matches!(&found.view, Resource::File { path, .. } if document::format_of(path).folds()),
-        );
-        let Some((doc, presentation)) = self.clicked_document(tab) else { return };
+    /// A left press in a document's text: the `clicks`-th in a row puts
+    /// the cursor there, selects the word, or selects the line, and the
+    /// next after a line starts again; with Shift it extends the selection
+    /// to there. Every view alike (Selection 2 and 5).
+    pub(super) fn source_press(&mut self, tab: u64, spot: Spot, clicks: u8, shift: bool) {
+        let Some((key, showing)) = self.clicked_document(tab) else { return };
+        let folds = document::format_of(&key.1).folds();
+        let Some(doc) = self.documents_mut().get_mut(&key) else { return };
         super::find::release(doc);
-        let Some((line, offset)) = caret_offset(doc, presentation, (row, column)) else { return };
+        let Some((mut line, mut offset)) = caret_offset(doc, showing, (spot.row, spot.column)) else { return };
         // A data file's or archive's fold marker: a click folds or
         // unfolds, the cursor going to its line.
-        let marker =
-            folds && presentation == Presentation::Preview && on_marker(doc, line, column) && !shift && clicks == 1;
+        let marker = folds && showing == Showing::Preview && on_marker(doc, line, spot.column) && !shift && clicks == 1;
         if marker && fold_line(doc, line) {
-            if let Some(buffer) = super::docview::text::caret(doc, presentation) {
+            if let Some(buffer) = text::caret(doc, showing) {
                 buffer.set_cursor(buffer.line_start(line));
             }
             return;
         }
-        let Some(buffer) = super::docview::text::caret(doc, presentation) else { return };
+        let pressed = doc.pressed.take();
+        let Some(buffer) = text::caret(doc, showing) else { return };
+        let click = clicks.saturating_sub(1) % 3;
         if shift {
             buffer.select_to(offset);
-            return;
+        } else {
+            // In Edit the first press may have opened the line, and so moved
+            // the text under the pointer: the next act on what it pressed.
+            if showing == Showing::Edit
+                && click > 0
+                && let Some(at) = pressed
+                && (buffer.cursor() == at || buffer.selection() == Some(buffer.word_at(at)))
+            {
+                (line, offset) = (buffer.position(at).0, at);
+            }
+            match click {
+                0 => buffer.set_cursor(offset),
+                1 => buffer.select(buffer.word_at(offset)),
+                // The cursor stays on the line in Edit, which keeps it open.
+                _ if showing == Showing::Edit => {
+                    let range = buffer.line_range(line);
+                    buffer.set_cursor(range.end);
+                    buffer.select_to(range.start);
+                }
+                _ => buffer.select(buffer.line_range(line)),
+            }
+            doc.pressed = Some(offset);
         }
-        match clicks.saturating_sub(1) % 3 {
-            0 => buffer.set_cursor(offset),
-            1 => buffer.select(buffer.word_at(offset)),
-            _ => buffer.select(buffer.line_range(line)),
-        }
+        placed(doc, showing, spot.below);
     }
 
     /// A drag in a document's text to a cell, its text area being `area`:
@@ -1656,9 +1679,11 @@ impl App {
         let Some(Resource::File { workspace, path }) = self.panels().tab(tab).map(|found| found.view.clone()) else {
             return;
         };
-        let presentation = shown_as(self.presentation_of(&key_resource(&(workspace.clone(), path.clone()))), &path);
-        let Some(doc) = self.documents_mut().get_mut(&(workspace, path)) else { return };
-        let top = doc.scroll(presentation);
+        let key = (workspace, path);
+        self.relaid(&key);
+        let showing = self.showing(&key);
+        let Some(doc) = self.documents_mut().get_mut(&key) else { return };
+        let top = doc.scroll(showing.presentation());
         let row = if y < area.y {
             top.saturating_sub(1)
         } else if y >= area.bottom() {
@@ -1666,16 +1691,17 @@ impl App {
         } else {
             top + usize::from(y - area.y)
         };
-        let left = match (presentation, doc.rendered()) {
-            (Presentation::Source, _) => doc.hscroll,
-            (Presentation::Diff, _) => doc.diff_hscroll,
-            (Presentation::Preview, Some(rendered)) => {
+        let left = match (showing, doc.rendered()) {
+            (Showing::Source, _) => doc.hscroll,
+            (Showing::Edit, _) => edit::block(doc, row).map_or(0, |(_, left)| left),
+            (Showing::Diff, _) => doc.diff_hscroll,
+            (Showing::Preview, Some(rendered)) => {
                 let rows = doc.rows(rendered);
                 let block =
                     rows.get(row).and_then(|shown| rendered.pieces.get(shown.piece())).and_then(|piece| piece.block());
                 block.and_then(|block| doc.block_hscroll.get(&block)).copied().unwrap_or(0)
             }
-            (Presentation::Preview, None) => 0,
+            (Showing::Preview, None) => 0,
         };
         let column = if x < area.x {
             left.saturating_sub(1)
@@ -1684,10 +1710,24 @@ impl App {
         } else {
             left + usize::from(x - area.x)
         };
-        let Some((_, offset)) = caret_offset(doc, presentation, (row, column)) else { return };
-        let Some(buffer) = super::docview::text::caret(doc, presentation) else { return };
+        let Some((_, offset)) = caret_offset(doc, showing, (row, column)) else { return };
+        let Some(buffer) = text::caret(doc, showing) else { return };
+        if showing == Showing::Edit && buffer.cursor() == offset {
+            return;
+        }
         buffer.select_to(offset);
+        placed(doc, showing, usize::from(y.clamp(area.y, area.bottom().saturating_sub(1)) - area.y));
         doc.reveal = true;
+    }
+}
+
+/// After the mouse put the cursor in a text that is typed in: it is placed,
+/// and in Edit its row stays under the pointer, `below` the view's top,
+/// whatever opened and closed.
+fn placed(doc: &mut Document, showing: Showing, below: usize) {
+    doc.placed |= showing.typed();
+    if showing == Showing::Edit {
+        edit::hold(doc, below);
     }
 }
 
@@ -1709,7 +1749,7 @@ const MARKER: usize = 2;
 /// Whether `column` of a Preview line is on its fold marker: the two
 /// cells after the line's indent.
 fn on_marker(doc: &mut Document, line: usize, column: usize) -> bool {
-    let Some(buffer) = super::docview::text::preview(doc) else { return false };
+    let Some(buffer) = text::preview(doc) else { return false };
     let text = buffer.line(line);
     let lead = text.len() - text.trim_start_matches(' ').len();
     (lead..lead + MARKER).contains(&column)
@@ -1717,27 +1757,27 @@ fn on_marker(doc: &mut Document, line: usize, column: usize) -> bool {
 
 /// The line, and the offset in a presentation's text, that a view row and
 /// a column of it show.
-fn caret_offset(
-    doc: &mut Document,
-    presentation: Presentation,
-    (row, column): (usize, usize),
-) -> Option<(usize, usize)> {
-    if presentation == Presentation::Source {
+fn caret_offset(doc: &mut Document, showing: Showing, (row, column): (usize, usize)) -> Option<(usize, usize)> {
+    if showing == Showing::Edit {
+        let offset = edit::offset_at(doc, (row, column))?;
+        return Some((text::current(doc, showing)?.position(offset).0, offset));
+    }
+    if showing == Showing::Source {
         doc.wrapped_now();
         if let (Some(rows), Some(buffer)) = (&doc.wrapped, &doc.buffer) {
             return Some((rows.row(row).line, rows.offset_at(buffer, row, column)));
         }
     }
-    let line = caret_line(doc, presentation, row);
-    let buffer = super::docview::text::caret(doc, presentation)?;
+    let line = caret_line(doc, showing, row);
+    let buffer = text::caret(doc, showing)?;
     Some((line, buffer.offset_at(line, column)))
 }
 
 /// The line of a presentation's text a view row shows: Diff's rows, and
 /// Source's without word wrap, are their lines; Preview's show its pieces.
-fn caret_line(doc: &Document, presentation: Presentation, row: usize) -> usize {
-    match (presentation, doc.rendered()) {
-        (Presentation::Preview, Some(rendered)) => super::docview::text::line_of(&doc.rows(rendered), row),
+fn caret_line(doc: &Document, showing: Showing, row: usize) -> usize {
+    match (showing, doc.rendered()) {
+        (Showing::Preview, Some(rendered)) => text::line_of(&doc.rows(rendered), row),
         _ => row,
     }
 }

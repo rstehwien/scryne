@@ -21,6 +21,7 @@ use super::{App, Effect, Overlay, Point, nav_item, plain};
 use crate::tui::attention;
 use crate::tui::commands::{Cmd, Item, Target};
 use crate::tui::document::Presentation;
+use crate::tui::editing::Spot;
 use crate::tui::layout::Divider;
 use crate::tui::link::Command;
 use crate::tui::menus::{self, Menu, Row};
@@ -326,10 +327,13 @@ impl Hit {
             Self::Gone { tab, group, cmd } => {
                 Some(format!("Click: {}", app.command_said(*cmd, &app.tab_target(*tab, group.clone()))))
             }
-            Self::Presentation { tab, presentation, .. } => Some(match app.switch_unavailable(*tab, *presentation) {
-                Some(reason) => format!("{}: {reason}", presentation.label()),
-                None => format!("Click: show {}", presentation.label()),
-            }),
+            Self::Presentation { tab, presentation, .. } => {
+                let label = app.presentation_label(*tab, *presentation);
+                Some(match app.switch_unavailable(*tab, *presentation) {
+                    Some(reason) => format!("{label}: {reason}"),
+                    None => format!("Click: show {label}"),
+                })
+            }
             Self::Menu(row) => {
                 let target = app.capture();
                 let available = |cmd| app.check(cmd, &target);
@@ -552,7 +556,7 @@ impl App {
         self.hits.iter().rev().find(|(_, drawn)| drawn == hit).map(|(rect, _)| *rect)
     }
 
-    /// Where a tab's Source text was last drawn: its rows, from the
+    /// Where a tab's text was last drawn: its rows, from the
     /// column after the gutter.
     fn source_area(&self, tab: u64) -> Option<Rect> {
         let rows: Vec<(Rect, u16)> = self
@@ -679,14 +683,19 @@ impl App {
                     match source {
                         // Text: a drag from here selects, and never moves the tab.
                         Some((start, scrolled)) => {
-                            let column = usize::from(x.saturating_sub(start)) + scrolled;
+                            let area = self.source_area(tab);
                             let shift = event.modifiers.contains(KeyModifiers::SHIFT);
-                            self.source_press(tab, (row, column), self.pointing.clicks, shift);
-                            if let Some(area) = self.source_area(tab) {
+                            let spot = Spot {
+                                row,
+                                column: usize::from(x.saturating_sub(start)) + scrolled,
+                                below: usize::from(y.saturating_sub(area.map_or(y, |area| area.y))),
+                            };
+                            self.source_press(tab, spot, self.pointing.clicks, shift);
+                            if let Some(area) = area {
                                 self.pointing.drag = Some(Drag::Select { tab, area });
                             }
                         }
-                        None => self.document_click(tab, row, None),
+                        None => self.document_click(tab, None),
                     }
                     return Vec::new();
                 }
@@ -963,7 +972,9 @@ impl App {
             Some(Hit::Presentation { group, tab, presentation }) => {
                 self.set_focus(Point { group, tab: Some(tab) });
                 match self.switch_unavailable(tab, presentation) {
-                    Some(reason) => self.notice = Some(format!("{}: {reason}", presentation.label())),
+                    Some(reason) => {
+                        self.notice = Some(format!("{}: {reason}", self.presentation_label(tab, presentation)));
+                    }
                     None => self.present(tab, presentation),
                 }
             }
@@ -1066,8 +1077,13 @@ impl App {
                 (Target { item, tab: Some(tab), group: Some(group) }, Some(crate::tui::commands::Kind::Result))
             }
             Some(Hit::Doc { tab, row, source }) => {
-                let column = source.map(|(start, scrolled)| usize::from(x.saturating_sub(start)) + scrolled);
-                self.document_click(tab, row, column);
+                let above = self.source_area(tab).map_or(y, |area| area.y);
+                let spot = source.map(|(start, scrolled)| Spot {
+                    row,
+                    column: usize::from(x.saturating_sub(start)) + scrolled,
+                    below: usize::from(y.saturating_sub(above)),
+                });
+                self.document_click(tab, spot);
                 let group = self.panels.tab(tab).map(|found| found.group.clone()).unwrap_or_default();
                 (self.tab_target(tab, group), None)
             }

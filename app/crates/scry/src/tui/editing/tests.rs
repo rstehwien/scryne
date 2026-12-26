@@ -11,7 +11,8 @@ use scryne_protocol::types::{Digest, FileVersion, Location};
 
 use super::*;
 use crate::tui::app::plain;
-use crate::tui::document::Row;
+
+use crate::tui::document::{Presentation, Row};
 use crate::tui::docview::tests::{
     answer, app, bytes, draw, opened, reads, rows, segments, settle, tab_of, target, temporary, version,
 };
@@ -49,7 +50,7 @@ fn doc(app: &App) -> &Document {
     &app.docs()[&key()]
 }
 
-/// Puts Preview's cursor at the start of the first row whose text holds
+/// Puts Edit's cursor at the start of the first row whose text holds
 /// `needle`.
 fn select(app: &mut App, needle: &str) {
     let doc = app.documents_mut().get_mut(&key()).unwrap();
@@ -64,8 +65,15 @@ fn select(app: &mut App, needle: &str) {
             _ => None,
         })
         .unwrap_or_else(|| panic!("no row shows {needle}"));
-    let buffer = crate::tui::docview::text::preview(doc).unwrap();
-    buffer.set_cursor(buffer.line_start(piece));
+    let at = rendered.offset_of(piece).unwrap();
+    doc.buffer.as_mut().unwrap().set_cursor(at);
+    doc.placed = true;
+}
+
+/// Toggles the checkbox at Edit's cursor.
+fn toggle(app: &mut App) {
+    app.invoke(Cmd::ToggleCheckbox, target(app, PATH));
+    app.take_dirty();
 }
 
 fn update(app: &mut App, update: Update) {
@@ -96,7 +104,7 @@ fn saved_version(text: &str, revision: &str) -> SaveOutcome {
     SaveOutcome::Saved(Box::new(version(text, revision)))
 }
 
-/// Opens the fixture in Preview, laid out.
+/// Opens the fixture in Edit, laid out.
 fn editing_app() -> App {
     let mut app = app();
     opened(&mut app, PATH, TEXT);
@@ -104,12 +112,12 @@ fn editing_app() -> App {
 }
 
 #[test]
-fn source_and_preview_edit_one_buffer_with_one_undo_history() {
+fn source_and_edit_edit_one_buffer_with_one_undo_history() {
     let mut app = editing_app();
     assert!(temporary(&app, PATH));
     assert_eq!(doc(&app).state, State::Following);
     select(&mut app, "one");
-    press(&mut app, KeyCode::Char(' '));
+    toggle(&mut app);
     assert!(text_of(&app).contains("- [x] one\n- [x] two"), "{}", text_of(&app));
     assert_eq!(doc(&app).state, State::Editing);
     assert!(!temporary(&app, PATH), "editing keeps the tab");
@@ -117,7 +125,7 @@ fn source_and_preview_edit_one_buffer_with_one_undo_history() {
     let shown = draw(&mut app);
     assert!(shown.contains("[x] one") && shown.contains("Editing draft"), "{shown}");
 
-    // Source shows the same buffer, and typing there shows in Preview.
+    // Source shows the same buffer, and typing there shows in Edit.
     app.invoke(Cmd::ShowSource, target(&app, PATH));
     settle(&mut app);
     assert!(draw(&mut app).contains("- [x] one"));
@@ -125,7 +133,7 @@ fn source_and_preview_edit_one_buffer_with_one_undo_history() {
     typed(&mut app, "Zed");
     assert!(text_of(&app).ends_with("Last line.\nZed"));
     assert!(app.cursor().is_some() || draw(&mut app).contains("Zed"));
-    app.invoke(Cmd::ShowPreview, target(&app, PATH));
+    app.invoke(Cmd::ShowEdit, target(&app, PATH));
     settle(&mut app);
     assert!(draw(&mut app).contains("Zed"));
 
@@ -217,7 +225,7 @@ fn click(app: &mut App, button: crossterm::event::MouseButton, (column, row): (u
 }
 
 #[test]
-fn right_click_selects_the_preview_block_so_its_menu_acts_on_it() {
+fn right_click_selects_the_block_in_edit_so_its_menu_acts_on_it() {
     use crossterm::event::MouseButton;
     let mut app = editing_app();
     app.focus_group("projects");
@@ -245,7 +253,8 @@ fn right_click_selects_the_preview_block_so_its_menu_acts_on_it() {
 fn a_stale_rendered_target_never_edits_another_block() {
     let mut app = editing_app();
     select(&mut app, "one");
-    // Another view's edit moves every block before Preview lays it out again.
+    // Another view's edit moves every block, and the cursor, before Edit is
+    // laid out again.
     app.documents_mut()
         .get_mut(&key())
         .unwrap()
@@ -256,20 +265,19 @@ fn a_stale_rendered_target_never_edits_another_block() {
         })
         .unwrap();
     let before = text_of(&app);
-    press(&mut app, KeyCode::Char(' '));
+    // The command finds the block at the cursor in the text as it is now.
+    toggle(&mut app);
     assert_eq!(text_of(&app), before, "nothing was toggled");
-    assert!(app.notice().unwrap_or_default().contains("changed since"), "{:?}", app.notice());
-    // Once laid out again, the same keys act on the block shown.
-    settle(&mut app);
+    assert!(app.notice().unwrap_or_default().contains("not on a task"), "{:?}", app.notice());
     select(&mut app, "one");
-    press(&mut app, KeyCode::Char(' '));
+    toggle(&mut app);
     assert_eq!(text_of(&app), before.replace("- [ ] one", "- [x] one"));
     assert!(text_of(&app).contains("- [ ] zero"), "the block that moved under it is untouched");
 
     // A comment opened before the text moved is refused at its first character.
     settle(&mut app);
     select(&mut app, "First paragraph");
-    press(&mut app, KeyCode::Enter);
+    app.invoke(Cmd::AddComment, target(&app, PATH));
     assert!(matches!(app.overlay(), Some(Overlay::Comment(_))));
     app.documents_mut()
         .get_mut(&key())
@@ -291,7 +299,7 @@ fn a_stale_rendered_target_never_edits_another_block() {
 fn comments_and_replies_are_blockquotes_typed_into_the_buffer() {
     let mut app = editing_app();
     select(&mut app, "First paragraph");
-    press(&mut app, KeyCode::Enter);
+    app.invoke(Cmd::AddComment, target(&app, PATH));
     let generation = doc(&app).generation;
     assert!(matches!(app.overlay(), Some(Overlay::Comment(comment)) if !comment.reply));
     assert_eq!((doc(&app).state, doc(&app).generation), (State::Following, generation), "opening changes nothing");
@@ -310,7 +318,7 @@ fn comments_and_replies_are_blockquotes_typed_into_the_buffer() {
     assert!(app.overlay().is_none());
     settle(&mut app);
     let shown = draw(&mut app);
-    assert!(shown.contains("Note: Hi"), "{shown}");
+    assert!(shown.contains("> **Note:** Hi"), "its line is open: {shown}");
     // The comment's typing undoes with the shared history, a few steps at a time.
     let mut undone = 0;
     while text_of(&app) != TEXT && undone < 6 {
@@ -322,20 +330,20 @@ fn comments_and_replies_are_blockquotes_typed_into_the_buffer() {
     // A reply goes inside the quoted comment, one level deeper.
     settle(&mut app);
     select(&mut app, "Question");
-    press(&mut app, KeyCode::Enter);
+    app.invoke(Cmd::Reply, target(&app, PATH));
     assert!(matches!(app.overlay(), Some(Overlay::Comment(comment)) if comment.reply));
     typed(&mut app, "ok");
     press(&mut app, KeyCode::Esc);
     assert!(text_of(&app).contains("> **Question:** Why?\n>\n> > **Reply:** ok\n\nLast line."), "{}", text_of(&app));
     settle(&mut app);
-    assert!(draw(&mut app).contains("Reply: ok"));
+    assert!(draw(&mut app).contains("> > **Reply:** ok"));
 }
 
 #[test]
 fn save_sends_the_drafts_starting_revision_and_a_confirmed_save_follows_the_file() {
     let mut app = editing_app();
     select(&mut app, "one");
-    press(&mut app, KeyCode::Char(' '));
+    toggle(&mut app);
     let effects = ctrl(&mut app, KeyCode::Char('s'));
     let [request] = &saves(&effects)[..] else { panic!("{effects:?}") };
     assert_eq!(request.expected.as_ref().map(Id::as_str), Some("rev1"));
@@ -347,7 +355,7 @@ fn save_sends_the_drafts_starting_revision_and_a_confirmed_save_follows_the_file
     // Typing goes on while it saves; the older save never marks it saved.
     settle(&mut app);
     select(&mut app, "two");
-    press(&mut app, KeyCode::Char(' '));
+    toggle(&mut app);
     let submitted = String::from_utf8(request.bytes.to_vec()).unwrap();
     update(
         &mut app,
@@ -373,7 +381,7 @@ fn save_sends_the_drafts_starting_revision_and_a_confirmed_save_follows_the_file
 fn a_changed_server_file_keeps_the_draft_and_review_offers_keep_take_and_copy() {
     let mut app = editing_app();
     select(&mut app, "one");
-    press(&mut app, KeyCode::Char(' '));
+    toggle(&mut app);
     let draft = text_of(&app);
 
     // An agent rewrites the file: the watch's change reads it as a candidate only.
@@ -433,7 +441,7 @@ fn a_changed_server_file_keeps_the_draft_and_review_offers_keep_take_and_copy() 
 fn an_unknown_save_stays_pending_and_resolves_by_lookup_after_reconnecting() {
     let mut app = editing_app();
     select(&mut app, "one");
-    press(&mut app, KeyCode::Char(' '));
+    toggle(&mut app);
     let [save] = &saves(&ctrl(&mut app, KeyCode::Char('s')))[..] else { panic!("a save") };
     let operation = save.operation.clone();
     let unknown = |message: &str| SaveOutcome::Unknown { lookup: true, message: message.into() };
@@ -471,7 +479,7 @@ fn an_unknown_save_stays_pending_and_resolves_by_lookup_after_reconnecting() {
     // been read again on the new connection.
     settle(&mut app);
     select(&mut app, "one");
-    press(&mut app, KeyCode::Char(' '));
+    toggle(&mut app);
     let [save] = &saves(&ctrl(&mut app, KeyCode::Char('s')))[..] else { panic!("a save") };
     update(&mut app, Update::Link(Link::Disconnected { reason: "gone".into(), retry: None }));
     assert!(doc(&app).saving.as_ref().is_some_and(|saving| saving.unknown.is_some()));
@@ -504,7 +512,7 @@ fn a_save_after_reconnecting_reads_the_file_again_and_goes_only_if_it_is_unchang
         update(app, Update::Link(Link::Connected));
     };
     select(&mut app, "one");
-    press(&mut app, KeyCode::Char(' '));
+    toggle(&mut app);
     let draft = text_of(&app);
 
     // Saved before the read again: nothing is sent against rev1.
@@ -530,7 +538,7 @@ fn a_save_after_reconnecting_reads_the_file_again_and_goes_only_if_it_is_unchang
     // draft kept, and nothing is sent.
     settle(&mut app);
     select(&mut app, "two");
-    press(&mut app, KeyCode::Char(' '));
+    toggle(&mut app);
     let draft = text_of(&app);
     reconnect(&mut app);
     assert!(saves(&ctrl(&mut app, KeyCode::Char('s'))).is_empty(), "it waits for the read");
@@ -570,7 +578,7 @@ fn closing_or_quitting_with_a_draft_asks_first() {
     let mut app = editing_app();
     assert_eq!(app.quit(), vec![Effect::Quit], "nothing to lose");
     select(&mut app, "one");
-    press(&mut app, KeyCode::Char(' '));
+    toggle(&mut app);
     let tab = tab_of(&app, PATH).unwrap();
     ctrl(&mut app, KeyCode::Char('w'));
     assert!(draw(&mut app).contains("Close an unsaved draft?"));
@@ -595,13 +603,13 @@ fn closing_or_quitting_with_a_draft_asks_first() {
     // Quitting with a draft asks; Discard closes without saving.
     let mut app = editing_app();
     select(&mut app, "one");
-    press(&mut app, KeyCode::Char(' '));
+    toggle(&mut app);
     assert_eq!(ctrl(&mut app, KeyCode::Char('q')), Vec::new());
     assert!(draw(&mut app).contains("Unsaved drafts"));
     assert_eq!(press(&mut app, KeyCode::Char('q')), vec![Effect::Quit]);
     let mut app = editing_app();
     select(&mut app, "one");
-    press(&mut app, KeyCode::Char(' '));
+    toggle(&mut app);
     ctrl(&mut app, KeyCode::Char('w'));
     let effects = press(&mut app, KeyCode::Char('d'));
     assert_eq!(saves(&effects).len(), 0);
@@ -617,7 +625,7 @@ fn close_others_closes_clean_tabs_at_once_and_asks_about_drafts() {
     const D: &str = "/s/atlas/docs/d.md";
     let mut app = editing_app();
     select(&mut app, "one");
-    press(&mut app, KeyCode::Char(' '));
+    toggle(&mut app);
     opened(&mut app, B, "B\n");
     app.keep(tab_of(&app, B).unwrap());
     opened(&mut app, C, "C\n");
@@ -1084,8 +1092,8 @@ fn hosted(effects: Vec<Effect>) -> Vec<Effect> {
 /// Ctrl+X does too and takes it out as one undo step; Ctrl+V asks the host
 /// for the clipboard, whose text replaces the selection, or says to use the
 /// terminal's own paste. Without a selection Cut and Copy say why; a
-/// read-only document copies but is not cut; Preview leaves Cut and Paste
-/// to Source and copies only a selection of its own.
+/// read-only document copies but is not cut; Edit has the same text and
+/// selection, and Diff leaves Cut and Paste to them.
 #[test]
 fn cut_copy_and_paste_act_on_the_source_selection_through_the_host() {
     use crate::tui::host::{Outcome, paste_hint};
@@ -1129,14 +1137,18 @@ fn cut_copy_and_paste_act_on_the_source_selection_through_the_host() {
     assert_eq!(app.check(Cmd::Paste, &source), Err("another client edits it".into()));
     app.documents_mut().get_mut(&key()).unwrap().read_only = None;
 
-    // Preview and Diff: Cut and Paste are Source's.
-    app.invoke(Cmd::ShowPreview, target(&app, PATH));
+    // Edit has the same selection and takes all three; Diff only copies.
+    app.invoke(Cmd::ShowEdit, target(&app, PATH));
     settle(&mut app);
-    let preview = target(&app, PATH);
-    for cmd in [Cmd::Cut, Cmd::Paste] {
-        assert!(app.check(cmd, &preview).unwrap_err().contains("use Source"), "{cmd:?}");
+    let document = target(&app, PATH);
+    for cmd in [Cmd::Cut, Cmd::Copy, Cmd::Paste] {
+        assert_eq!(app.check(cmd, &document), Ok(()), "{cmd:?}");
     }
-    assert_eq!(app.check(Cmd::Copy, &preview), Err("select text first".into()), "Preview copies its own selection");
+    app.invoke(Cmd::ShowDiff, target(&app, PATH));
+    for cmd in [Cmd::Cut, Cmd::Paste] {
+        assert!(app.check(cmd, &document).unwrap_err().contains("use Source"), "{cmd:?}");
+    }
+    assert_eq!(app.check(Cmd::Copy, &document), Err("select text first".into()), "Diff copies its own selection");
 }
 
 /// 020 Phase 05: the find bar.
@@ -1308,26 +1320,18 @@ fn text_of_find(app: &App) -> String {
     app.docs()[&find_key()].text().unwrap().to_string()
 }
 
-/// Find and replace 3 and 4: Find works in Preview, on the rendered text;
-/// Replace there is refused with the reason, by key, command and toggle.
+/// 024 The Edit view 5: Find and Replace work in Edit, on the source, by
+/// key, command and toggle.
 #[test]
-fn replace_is_refused_in_preview_where_find_matches_the_rendered_text() {
+fn find_and_replace_work_in_edit_on_the_source() {
     let mut app = editing_app();
-    let preview = target(&app, PATH);
-    let refused = app.check(Cmd::ReplaceInDocument, &preview).unwrap_err();
-    assert!(refused.contains("Replace works in Source"), "{refused}");
-    ctrl(&mut app, KeyCode::Char('h'));
-    assert!(app.notice().is_some_and(|notice| notice.starts_with("Replace in document: Preview and Diff")));
-    assert!(doc(&app).find.is_none());
-
+    let document = target(&app, PATH);
+    assert_eq!(app.check(Cmd::ReplaceInDocument, &document), Ok(()));
     ctrl(&mut app, KeyCode::Char('f'));
-    typed(&mut app, "question");
-    let doc = app.documents_mut().get_mut(&key()).unwrap();
-    let caret = crate::tui::docview::text::preview(doc).unwrap();
-    let picked = caret.selection().map(|range| caret.text()[range].to_string());
-    assert_eq!(picked.as_deref(), Some("Question"), "the rendered text, without the ** around it");
+    typed(&mut app, "**question");
+    assert_eq!(selected(&app).as_deref(), Some("**Question"), "with the ** before it");
     let shown = draw(&mut app);
-    assert!(shown.contains("1 of 1") && !shown.contains("[ Replace all ]"), "{shown}");
+    assert!(shown.contains("1 of 1") && shown.contains("> **Question:** Why?"), "its line opened: {shown}");
     let toggle = app
         .hits()
         .iter()
@@ -1336,9 +1340,12 @@ fn replace_is_refused_in_preview_where_find_matches_the_rendered_text() {
         })
         .expect("the Replace marker");
     click(&mut app, crossterm::event::MouseButton::Left, toggle);
-    assert!(app.notice().is_some_and(|notice| notice.starts_with("Replace: Preview and Diff")));
-    assert!(app.docs()[&key()].find.as_ref().unwrap().replacement.is_none());
-    assert_eq!(app.check(Cmd::Copy, &preview), Ok(()), "Copy takes the match");
+    assert!(draw(&mut app).contains("[ Replace all ]"), "{:?}", app.notice());
+    typed(&mut app, "**Answer");
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(text_of(&app), TEXT.replace("**Question", "**Answer"));
+    ctrl(&mut app, KeyCode::Char('z'));
+    assert_eq!(text_of(&app), TEXT, "one undo step");
 }
 
 /// The bar's controls answer the mouse: `Aa`, `.*`, `‹` `›`, the Replace
@@ -1472,22 +1479,19 @@ fn a_long_invalid_label_keeps_the_find_bars_rows_aligned() {
     assert!(next.x < close.x && close.x > query.right(), "{shown}");
 }
 
-/// The status line's key hints say what the arrows do since Preview and
-/// Diff have a cursor (020 Phase 12, from the walkthrough): they move it,
-/// in Preview, Diff and a read-only document alike, and never `select` a
+/// The status line's key hints say that Edit is typed in, and what the
+/// arrows do elsewhere (020 Phase 12, from the walkthrough): they move the
+/// cursor, in Diff and a read-only document alike, and never `select` a
 /// row or `scroll`.
 #[test]
-fn the_status_line_says_the_arrows_move_the_cursor_in_preview_diff_and_read_only_text() {
+fn the_status_line_says_edit_is_typed_in_and_the_arrows_move_the_cursor_elsewhere() {
     let mut app = crate::tui::docview::tests::app();
     opened(&mut app, "/s/atlas/notes.md", "# Notes\n\n- [ ] one\n");
     let key: DocKey = ("alpha".into(), "/s/atlas/notes.md".into());
     let resource = key_resource(&key);
     assert_eq!(app.presentation_of(&resource), Presentation::Preview);
     let shown = draw(&mut app);
-    assert!(
-        shown.contains("(↑↓ move the cursor · Space checkbox · Enter comment or reply · Ctrl+Z undoes)"),
-        "{shown}"
-    );
+    assert!(shown.contains("(type to edit · Ctrl+S saves · Ctrl+Z undoes)"), "{shown}");
     let tab = app.panels().find(&resource).unwrap();
     app.present(tab, Presentation::Diff);
     let shown = draw(&mut app);
@@ -1972,20 +1976,33 @@ fn dialog_rows_count_word_wrapped_rows() {
     assert_eq!(super::dialog_rows(&lines, width), 4, "Save, the path, the rest, then To");
 }
 
-/// 020 Find and replace 3: a query typed in Preview before the layout of
-/// an edit came (Replace all, then Preview at once) has its first match
-/// selected once that layout comes, as typing it then would have.
+/// 020 Find and replace 3: a query typed in a data file's Preview before
+/// the layout of an edit came (Replace all, then Preview at once) has its
+/// first match selected once that layout comes, as typing it then would
+/// have. In Edit, whose matches are the source's, it is found at once, and
+/// Enter goes to it.
 #[test]
 fn find_in_preview_selects_a_match_that_comes_with_a_later_layout() {
-    let mut app = editing_app();
-    ctrl(&mut app, KeyCode::Char('f'));
-    typed(&mut app, "sample");
-    assert!(draw(&mut app).contains("No results"));
-    assert!(app.change(&key(), |buffer| {
-        buffer.insert("A sample. ");
-        true
-    }));
-    settle(&mut app);
-    let shown = draw(&mut app);
-    assert!(shown.contains("1 of 1"), "{shown}");
+    const DATA: &str = "/s/atlas/data.json";
+    for (path, text) in [(DATA, "[\n  1\n]\n"), (PATH, TEXT)] {
+        let mut app = crate::tui::docview::tests::app();
+        opened(&mut app, path, text);
+        let shows = if path == DATA { Cmd::ShowPreview } else { Cmd::ShowEdit };
+        app.invoke(shows, target(&app, path));
+        settle(&mut app);
+        ctrl(&mut app, KeyCode::Char('f'));
+        typed(&mut app, "sample");
+        assert!(draw(&mut app).contains("No results"));
+        assert!(app.change(&("alpha".into(), path.into()), |buffer| {
+            buffer.replace(0..0, if path == DATA { "[\"sample\"," } else { "A sample. " }, None);
+            if path == DATA { buffer.replace(10..11, "", None).is_some() } else { true }
+        }));
+        if path == PATH {
+            assert!(draw(&mut app).contains("1 match"));
+            press(&mut app, KeyCode::Enter);
+        }
+        settle(&mut app);
+        let shown = draw(&mut app);
+        assert!(shown.contains("1 of 1"), "{shown}");
+    }
 }

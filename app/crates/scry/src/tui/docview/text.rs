@@ -11,13 +11,15 @@
 //! changes; a new Preview layout puts the cursor and selection back at the
 //! source bytes they were on (`Document::recaret`). Copying turns the
 //! selected text into what the view shows without Markdown markers: a
-//! table cell by cell, separated by tabs; an image as its alt text; Copy
-//! as Markdown takes the source lines behind the selection instead.
+//! table cell by cell, separated by tabs; an image as its alt text.
+//!
+//! Edit has no caret here: it moves through the source itself, and Copy as
+//! text turns its selection into the same text ([`text_copy`]).
 
 use std::ops::Range;
 
 use super::super::buffer::{Buffer, columns};
-use super::super::document::{Document, Presentation, Row, Slot, visual_key};
+use super::super::document::{Document, Row, Showing};
 use super::super::markdown::{Embed, Kind, Line, Piece, Rendered};
 
 /// What an image or diagram is in Preview's text: one character.
@@ -36,32 +38,6 @@ fn piece_text(piece: &Piece) -> String {
 /// Preview's text: each piece's on a line of its own.
 pub fn preview_text(rendered: &Rendered) -> String {
     rendered.pieces.iter().map(piece_text).collect::<Vec<_>>().join("\n")
-}
-
-/// The text drawn in place of each image or diagram not shown as a
-/// picture (graphics off, none in the terminal, or not drawn yet): the
-/// range of its one [`VISUAL`] character in Preview's text, and its
-/// stand-in lines, which Find matches as the visual (020 Phase 12).
-pub fn stand_ins(doc: &Document) -> Vec<(Range<usize>, String)> {
-    let Some(rendered) = doc.rendered() else { return Vec::new() };
-    let mut offset = 0;
-    let mut found = Vec::new();
-    for piece in &rendered.pieces {
-        match piece {
-            Piece::Line(line) => offset += line.spans.iter().map(|span| span.text.len()).sum::<usize>(),
-            Piece::Visual(visual) => {
-                let pictured = matches!(doc.pictures.get(&visual_key(&visual.embed)), Some((_, Slot::Ready(_))));
-                if !pictured && !visual.fallback.is_empty() {
-                    let text = visual.fallback.iter().map(Line::text).collect::<Vec<_>>().join("\n");
-                    found.push((offset..offset + VISUAL.len_utf8(), text));
-                }
-                offset += VISUAL.len_utf8();
-            }
-        }
-        // The line break after each piece's line.
-        offset += 1;
-    }
-    found
 }
 
 /// Diff's text: the patch's lines, as drawn.
@@ -89,26 +65,28 @@ pub fn diff(doc: &mut Document) -> Option<&mut Buffer> {
     doc.diff_caret.as_mut().map(|(_, buffer)| buffer)
 }
 
-/// The buffer a presentation's cursor moves through: Source's own, or
-/// Preview's or Diff's caret.
-pub fn caret(doc: &mut Document, presentation: Presentation) -> Option<&mut Buffer> {
-    match presentation {
-        Presentation::Source => doc.buffer.as_mut(),
-        Presentation::Preview => preview(doc),
-        Presentation::Diff => diff(doc),
+/// The buffer a view's cursor moves through: the file's text in Source and
+/// Edit, or Preview's or Diff's caret.
+pub fn caret(doc: &mut Document, showing: Showing) -> Option<&mut Buffer> {
+    match showing {
+        Showing::Source => doc.buffer.as_mut(),
+        Showing::Edit => doc.buffer.as_mut().or(doc.viewed.as_mut()),
+        Showing::Preview => preview(doc),
+        Showing::Diff => diff(doc),
     }
 }
 
-/// A presentation's caret as it is, when it still fits what the view
-/// shows; none before it is made again.
-pub fn current(doc: &Document, presentation: Presentation) -> Option<&Buffer> {
-    match presentation {
-        Presentation::Source => doc.buffer.as_ref(),
-        Presentation::Preview => {
+/// A view's caret as it is, when it still fits what the view shows; none
+/// before it is made again.
+pub fn current(doc: &Document, showing: Showing) -> Option<&Buffer> {
+    match showing {
+        Showing::Source => doc.buffer.as_ref(),
+        Showing::Edit => doc.buffer.as_ref().or(doc.viewed.as_ref()),
+        Showing::Preview => {
             let stamp = &doc.preview.as_ref().filter(|made| made.value.is_ok())?.stamp;
             doc.preview_caret.as_ref().filter(|(made, _)| made == stamp).map(|(_, buffer)| buffer)
         }
-        Presentation::Diff => {
+        Showing::Diff => {
             let stamp = &doc.patch.as_ref().filter(|made| made.value.is_ok())?.stamp;
             doc.diff_caret.as_ref().filter(|(made, _)| made == stamp).map(|(_, buffer)| buffer)
         }
@@ -224,12 +202,6 @@ pub fn selected_columns(rendered: &Rendered, buffer: &Buffer, piece: usize) -> O
     Some((first, last))
 }
 
-/// Whether the selection takes the visual on a Preview line.
-pub fn visual_selected(buffer: &Buffer, piece: usize) -> bool {
-    let start = buffer.line_start(piece);
-    buffer.selection().is_some_and(|range| range.start <= start && range.end >= start + VISUAL.len_utf8())
-}
-
 /// What a line shows of `bytes` (a byte range of its text) as copied: a
 /// line's text after the bullets, quote bars and indents drawn before it;
 /// a table's touched cells separated by tabs; a visual's alt text or
@@ -318,52 +290,46 @@ pub fn preview_copy(rendered: &Rendered, buffer: &Buffer) -> Option<String> {
     (!out.is_empty()).then_some(out)
 }
 
-/// The source lines behind Preview's selection, from the first touched
-/// line's start to the last one's end.
-pub fn markdown_copy(rendered: &Rendered, buffer: &Buffer, source: &str) -> Option<String> {
-    let mut span: Option<Range<usize>> = None;
-    let mut take = |range: Range<usize>| {
-        span = Some(match span.take() {
-            Some(span) => span.start.min(range.start)..span.end.max(range.end),
-            None => range,
-        });
+/// Some of the source as Copy as text takes it: what the layout shows for
+/// it, as [`preview_copy`] copies that. None when it shows nothing for it.
+pub fn text_copy(rendered: &Rendered, range: &Range<usize>) -> Option<String> {
+    let mut found: Option<Range<usize>> = None;
+    let mut take = |shown: Range<usize>| {
+        let from = found.as_ref().map_or(shown.start, |found| found.start);
+        found = Some(from..shown.end);
     };
-    for (line, bytes) in selected_lines(buffer) {
-        match rendered.pieces.get(line)? {
+    let mut at = 0;
+    for piece in &rendered.pieces {
+        match piece {
             Piece::Visual(visual) => {
-                if !bytes.is_empty()
-                    && let Some(block) = rendered.blocks.get(visual.block)
-                {
-                    take(block.source.clone());
+                let source = &rendered.blocks[visual.block].source;
+                if range.start < source.end && range.end > source.start {
+                    take(at..at + VISUAL.len_utf8());
                 }
+                at += VISUAL.len_utf8();
             }
-            Piece::Line(found) => {
-                let mut at = 0;
-                let mut any = false;
-                for piece in &found.spans {
-                    let end = at + piece.text.len();
-                    if let Some(source) = &piece.source
-                        && (at < bytes.end && end > bytes.start || bytes.is_empty() && at == bytes.start)
-                    {
-                        take(source.clone());
-                        any = true;
+            Piece::Line(line) => {
+                for span in &line.spans {
+                    if let Some(source) = &span.source {
+                        let (from, to) = (range.start.max(source.start), range.end.min(source.end));
+                        if from < to && span.exact {
+                            take(at + from - source.start..at + to - source.start);
+                        } else if from < to {
+                            take(at..at + span.text.len());
+                        }
                     }
-                    at = end;
-                }
-                if !any
-                    && !bytes.is_empty()
-                    && let Some(source) = found.source()
-                {
-                    take(source);
+                    at += span.text.len();
                 }
             }
         }
+        // The line break after each piece's line.
+        at += 1;
     }
-    let span = span?;
-    let start = source.get(..span.start)?.rfind('\n').map_or(0, |at| at + 1);
-    let end = source.get(span.end.max(start)..)?.find('\n').map_or(source.len(), |at| span.end.max(start) + at);
-    let lines = source.get(start..end)?;
-    Some(lines.strip_suffix('\r').unwrap_or(lines).to_string())
+    let found = found?;
+    let mut buffer = Buffer::new(&preview_text(rendered));
+    buffer.set_cursor(found.start);
+    buffer.select_to(found.end);
+    preview_copy(rendered, &buffer)
 }
 
 /// Diff's selection as copied: the lines as shown.
@@ -411,18 +377,17 @@ mod tests {
         buffer.set_cursor(buffer.line_start(bold));
         buffer.extend(Motion::End);
         assert_eq!(preview_copy(&rendered, &buffer).as_deref(), Some("A bold word and code here."));
-        assert_eq!(
-            markdown_copy(&rendered, &buffer, TEXT).as_deref(),
-            Some("A **bold** word and `code` here."),
-            "the source line behind it"
-        );
+        let source = TEXT.find("ld** word").unwrap()..TEXT.find("de` here").unwrap();
+        assert_eq!(text_copy(&rendered, &source).as_deref(), Some("ld word and co"), "the same, by its source");
         // A list: no bullets or checkboxes.
         let one = line_with(&rendered, "one");
         buffer.set_cursor(buffer.line_start(one));
         buffer.extend(Motion::Down(1));
         buffer.extend(Motion::End);
         assert_eq!(preview_copy(&rendered, &buffer).as_deref(), Some("one\ntwo"));
-        assert_eq!(markdown_copy(&rendered, &buffer, TEXT).as_deref(), Some("- [ ] one\n- two"));
+        let source = TEXT.find("- [ ] one").unwrap()..TEXT.find("\n\n| a").unwrap();
+        assert_eq!(text_copy(&rendered, &source).as_deref(), Some("one\ntwo"));
+        assert_eq!(text_copy(&rendered, &(source.start..source.start + 2)), None, "a mark alone");
         // From inside the head's second cell to inside the last row's first
         // cell: whole cells in reading order, the rule left out.
         let head = line_with(&rendered, "a │ b");
@@ -438,9 +403,9 @@ mod tests {
         buffer.set_cursor(buffer.line_start(visual - 2));
         buffer.extend(Motion::Down(4));
         buffer.extend(Motion::End);
-        assert!(visual_selected(&buffer, visual));
         assert_eq!(preview_copy(&rendered, &buffer).as_deref(), Some("3\t4\n\nthe alt\n\nEnd."));
-        assert!(markdown_copy(&rendered, &buffer, TEXT).unwrap().contains("![the alt](p.png)"));
+        let source = TEXT.find("4 |").unwrap()..TEXT.len();
+        assert_eq!(text_copy(&rendered, &source).as_deref(), Some("4\n\nthe alt\n\nEnd."));
     }
 
     #[test]

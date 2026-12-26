@@ -2,7 +2,7 @@
 # sideways, with a bar on the bottom row of what scrolls, in background
 # colours only. README's long lines in Source wrapped at words, then with
 # word wrap off, the thumb held mid-drag,
-# then scrolled by it; the Routes table in docs/design.md's Preview, its
+# then scrolled by it; the Routes table in docs/design.md's Edit view, its
 # bar right under it while the prose around it wraps; a shell's screen
 # fitted to Documents (Terminals, left with no tab, joins it), then moved
 # into the lower half of Agents, clipped both ways with a bar over the
@@ -35,7 +35,7 @@ type "design.md"
 wait "› · docs/design.md"
 key Enter
 wait "Design notes"
-# Preview's cursor paged down to the last line (End keeps to its line).
+# Edit's cursor paged down to the last line (End keeps to its line).
 key PageDown PageDown PageDown PageDown PageDown PageDown
 wait "wss   │"
 capture preview-table

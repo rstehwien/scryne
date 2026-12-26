@@ -370,7 +370,7 @@ fn the_mouse_alone_wheels_and_clicks_the_menu_the_palette_and_a_context_menu() {
 }
 
 /// Spec Context menus 1, acceptance 2: a right-click on README.md's text,
-/// with the navigator focused, focuses Documents and opens the Preview
+/// with the navigator focused, focuses Documents and opens Edit's
 /// text's menu, not its tab's.
 #[test]
 fn a_right_click_in_an_unfocused_panel_focuses_it() {
@@ -384,7 +384,7 @@ fn a_right_click_in_an_unfocused_panel_focuses_it() {
     let shot = tty.wait_for("Add comment here");
     assert!(
         shot.contains("Toggle checkbox") && shot.contains("New shell here") && shot.contains("More…"),
-        "the Preview text's menu:\n{}",
+        "Edit's text menu:\n{}",
         shot.text()
     );
     assert!(!shot.contains("Close others"), "not the tab's:\n{}", shot.text());

@@ -24,6 +24,9 @@ use super::super::markdown::{Kind, Piece, Rendered, Span};
 use super::super::style::Styles;
 use super::super::wrap::{self, Rows};
 
+/// The cells before the text of a picture's note, an arrow and blanks.
+const NOTE: usize = 4;
+
 /// How much is open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Opened {
@@ -258,6 +261,82 @@ impl<'a> Live<'a> {
             }
         }
         picture.or(ends).or(after).or(last).unwrap_or((rows.start, 0))
+    }
+
+    /// Where the lines that open with `offset`, or have rows with it, start.
+    pub fn lead(&self, offset: usize) -> usize {
+        let region = self.rendered.place_at(offset).map(|place| place.region);
+        region.map_or(offset, |region| self.buffer.line_start(self.written(region).start))
+    }
+
+    /// The columns of a row that show any of a range of the source, from
+    /// and to: one past the text of an open line whose break is in it, and
+    /// all that stands for a picture. None where the row shows none of it.
+    pub fn cells(&self, row: usize, range: &Range<usize>) -> Option<(usize, usize)> {
+        let shown = match self.row(row)? {
+            Row::Open(part) => {
+                let start = self.buffer.line_start(part.line);
+                let text = self.buffer.line(part.line);
+                let (first, end) = (start + part.bytes.start, start + part.bytes.end);
+                let column = |at: usize| columns(text.get(part.bytes.start..at - start).unwrap_or_default());
+                let (from, to) = (range.start.max(first), range.end.min(end));
+                let past = part.last && range.end > end;
+                let cells = (from <= to).then(|| (column(from), column(to) + usize::from(past)))?;
+                return (cells.0 < cells.1).then_some(cells);
+            }
+            Row::Layout(shown) => shown,
+        };
+        let mut found: Option<(usize, usize)> = None;
+        let mut at = 0;
+        for span in self.spans(shown) {
+            let width = columns(&span.text);
+            if let Some(source) = &span.source {
+                let (from, to) = (range.start.max(source.start), range.end.min(source.end));
+                if from < to {
+                    let column = |to: usize| at + columns(span.text.get(..to - source.start).unwrap_or(&span.text));
+                    let cells = if span.exact { (column(from), column(to)) } else { (at, at + width) };
+                    found = Some(found.map_or(cells, |(first, _)| (first, cells.1)));
+                }
+            }
+            at += width;
+        }
+        if let Piece::Visual(visual) = &self.rendered.pieces[shown.piece()] {
+            let source = &self.rendered.blocks[visual.block].source;
+            let whole = range.start < source.end && range.end > source.start;
+            return found.or(match shown {
+                document::Row::Note { text, .. } if whole => Some((0, NOTE + columns(text))),
+                _ if whole => Some((0, at.max(1))),
+                _ => None,
+            });
+        }
+        found.filter(|(from, to)| from < to)
+    }
+
+    /// The source lines a row is drawn for, as bytes.
+    pub fn lines_of(&self, row: usize) -> Range<usize> {
+        let (first, last) = match self.row(row) {
+            Some(Row::Open(part)) => (part.line, part.line),
+            Some(Row::Layout(shown)) => (self.line_of(shown.piece(), true), self.line_of(shown.piece(), false)),
+            None => return 0..0,
+        };
+        let source = |line: usize| self.rendered.lines.get(line).map_or(0..0, |place| place.source.clone());
+        source(first).start..source(last).end.max(source(first).end)
+    }
+
+    /// Whether a row is a gap of the layout whose blank line is in a range
+    /// of the source.
+    pub fn gap_in(&self, row: usize, range: &Range<usize>) -> bool {
+        let Some(Row::Layout(shown @ document::Row::Line(piece))) = self.row(row) else { return false };
+        self.spans(shown).iter().all(|span| span.text.is_empty())
+            && range.contains(&self.buffer.line_start(self.line_of(*piece, true)))
+    }
+
+    /// The block of the layout that a row shows; none for an open row.
+    pub fn block(&self, row: usize) -> Option<usize> {
+        match self.row(row)? {
+            Row::Open(_) => None,
+            Row::Layout(shown) => self.rendered.pieces[shown.piece()].block(),
+        }
     }
 
     /// The byte of the source at a column of a row: that of the character

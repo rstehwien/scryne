@@ -13,7 +13,7 @@ key Ctrl+P Backspace
 type "README.md"
 wait "› · README.md"
 key Enter
-wait "≡ Source │ ◉ Preview │ ± Diff    Following file"
+wait "◉ Edit │ ≡ Source │ ± Diff    Following file"
 key Ctrl+K f k
 key Ctrl+P Backspace
 type "routes.rs"

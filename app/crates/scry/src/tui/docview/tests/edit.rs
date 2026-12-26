@@ -1,0 +1,717 @@
+//! Edit, a Markdown file's view (024 The Edit view, Moving and
+//! scrolling): what is open and on what, the cursor from keys and clicks,
+//! the row it keeps, selection, copy and Find, the switch of views, and
+//! files that cannot be edited.
+
+use crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEventKind};
+
+use super::*;
+
+const PATH: &str = "/s/atlas/plan.md";
+const NONE: KeyModifiers = KeyModifiers::NONE;
+const SHIFT: KeyModifiers = KeyModifiers::SHIFT;
+const CTRL: KeyModifiers = KeyModifiers::CONTROL;
+
+fn key() -> DocKey {
+    ("alpha".into(), PATH.into())
+}
+
+fn edit(text: &str) -> App {
+    let mut app = coloured();
+    opened(&mut app, PATH, text);
+    app
+}
+
+fn cursor(app: &App) -> usize {
+    app.docs()[&key()].buffer.as_ref().expect("a text").cursor()
+}
+
+fn text_now(app: &App) -> String {
+    app.docs()[&key()].text().unwrap().to_string()
+}
+
+fn selected(app: &App) -> Option<String> {
+    let buffer = app.docs()[&key()].buffer.as_ref()?;
+    buffer.selection().map(|range| buffer.text()[range].to_string())
+}
+
+fn top(app: &App) -> usize {
+    app.docs()[&key()].scroll(Presentation::Preview)
+}
+
+fn press(app: &mut App, code: KeyCode) {
+    press_with(app, code, NONE);
+}
+
+fn typed(app: &mut App, text: &str) {
+    for c in text.chars() {
+        press(app, KeyCode::Char(c));
+    }
+}
+
+/// A click where nothing was clicked a moment ago.
+fn click(app: &mut App, at: (u16, u16)) {
+    let later = app.now() + Duration::from_secs(2);
+    app.set_now(later);
+    mouse_with(app, MouseEventKind::Down(MouseButton::Left), at, false);
+    mouse_with(app, MouseEventKind::Up(MouseButton::Left), at, false);
+}
+
+/// Puts the cursor at the first `needle` of the source, by a key's motion.
+fn go(app: &mut App, needle: &str) {
+    let at = text_now(app).find(needle).unwrap_or_else(|| panic!("no {needle:?}"));
+    press_with(app, KeyCode::Home, CTRL);
+    for _ in 0..text_now(app).len() {
+        if cursor(app) < at {
+            press(app, KeyCode::Right);
+        }
+    }
+    assert_eq!(cursor(app), at);
+}
+
+fn copy(app: &mut App, id: &str) -> Option<String> {
+    let cmd = Cmd::by_id(id).unwrap_or_else(|| panic!("no command {id}"));
+    let effects = app.invoke(cmd, target(app, PATH));
+    effects.into_iter().find_map(|effect| match effect {
+        Effect::Host(super::super::super::host::Action::Copy { text, .. }) => Some(text),
+        _ => None,
+    })
+}
+
+/// The cell of the view where a text is first drawn.
+fn cell_at(app: &mut App, needle: &str) -> (u16, u16) {
+    let drawn = buffer(app);
+    let area = app.shown_documents()[0].area;
+    let found = (area.y..area.bottom()).find_map(|y| {
+        let mut row = String::new();
+        let mut cells = Vec::new();
+        let mut x = area.x;
+        while x < area.right() {
+            let symbol = drawn[(x, y)].symbol();
+            cells.push((row.len(), x));
+            row.push_str(symbol);
+            // The second cell of a wide character is a blank of its own.
+            x += u16::try_from(crate::tui::glyphs::width(symbol)).unwrap().max(1);
+        }
+        let at = row.find(needle)?;
+        cells.iter().find(|(byte, _)| *byte == at).map(|(_, x)| (*x, y))
+    });
+    found.unwrap_or_else(|| panic!("no {needle:?} in {}", text(&drawn).join("\n")))
+}
+
+/// The view's rows as drawn, from its left edge, below its header.
+fn view(app: &mut App) -> Vec<String> {
+    draw(app);
+    let area = app.shown_documents().into_iter().find(|shown| shown.key == key()).expect("shown").area;
+    let drawn = buffer(app);
+    (area.y..area.bottom())
+        .map(|y| {
+            let row: String = (area.x..area.right()).map(|x| drawn[(x, y)].symbol()).collect();
+            row.trim_end().to_string()
+        })
+        .collect()
+}
+
+/// Whether the cell where `needle` is drawn is on a role's background.
+fn on(app: &mut App, needle: &str, role: style::Role) -> bool {
+    let at = cell_at(app, needle);
+    buffer(app)[at].bg == app.styles().of(role).bg.unwrap()
+}
+
+const MIXED: &str = "# Notes\n\nSome **bold** text and\na [link](x.md) here.\n\n- [ ] one\n- two\n\n```rust\nlet a = 1;\n```\n\nLast.\n";
+
+#[test]
+fn a_markdown_file_opens_in_edit_and_other_files_keep_source_preview_and_diff() {
+    let mut app = edit(MIXED);
+    let shown = draw(&mut app);
+    assert!(shown.contains("┃  ◉ Edit │ ≡ Source │ ± Diff    Following file"), "{shown}");
+    assert!(!shown.contains("Preview"), "{shown}");
+    assert_eq!(app.presentation_of(&file(PATH)), Presentation::Preview, "the name it is saved under");
+    // The switch, the commands and the hover name it.
+    let source = segment(&app, Presentation::Source);
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), (source.x + 2, source.y));
+    let edit = segment(&app, Presentation::Preview);
+    mouse(&mut app, MouseEventKind::Moved, (edit.x + 2, edit.y));
+    assert!(draw(&mut app).contains("Click: show Edit"));
+    let show = Cmd::by_id("doc.edit").expect("Edit has a command");
+    assert_eq!(show.meta().label, "Edit");
+    app.invoke(show, target(&app, PATH));
+    assert_eq!(app.presentation_of(&file(PATH)), Presentation::Preview);
+    let refused = app.check(Cmd::ShowPreview, &target(&app, PATH)).unwrap_err();
+    assert!(refused.contains("Edit"), "{refused}");
+
+    opened(&mut app, "/s/atlas/data.json", "{}\n");
+    let shown = draw(&mut app);
+    assert!(shown.contains("≡ Source │ ◉ Preview │ ± Diff"), "{shown}");
+    assert!(app.check(show, &target(&app, "/s/atlas/data.json")).is_err());
+    assert_eq!(app.check(Cmd::ShowPreview, &target(&app, "/s/atlas/data.json")), Ok(()));
+}
+
+#[test]
+fn nothing_is_open_until_a_key_or_a_click_places_the_cursor() {
+    let mut app = edit(MIXED);
+    let formatted = view(&mut app);
+    assert_eq!(formatted[..4], ["Notes", "", "Some bold text and a link (x.md) here.", ""]);
+    let (x, y) = cell_at(&mut app, "Last.");
+    // Focus, the wheel and a search that finds nothing open nothing.
+    app.focus_group("projects");
+    app.focus_group("documents");
+    mouse(&mut app, MouseEventKind::ScrollDown, (x, y));
+    mouse(&mut app, MouseEventKind::ScrollUp, (x, y));
+    press_with(&mut app, KeyCode::Char('f'), CTRL);
+    typed(&mut app, "zebra");
+    press(&mut app, KeyCode::Esc);
+    assert_eq!(view(&mut app), formatted);
+    assert_eq!(app.cursor(), None, "no cursor is shown before it is placed");
+
+    // A key.
+    press_with(&mut app, KeyCode::Home, CTRL);
+    assert_eq!(view(&mut app)[..3], ["# Notes", "", "Some bold text and a link (x.md) here."]);
+    assert!(app.cursor().is_some());
+    // A click, in a document only read before; nothing is written by any of it.
+    let mut app = edit(MIXED);
+    let at = cell_at(&mut app, "two");
+    click(&mut app, at);
+    assert!(view(&mut app).contains(&"- two".to_string()));
+    assert_eq!((text_now(&app).as_str(), app.docs()[&key()].state), (MIXED, State::Following));
+}
+
+#[test]
+fn the_cursors_line_is_on_line_current_and_a_block_on_its_own_background() {
+    use style::Role::{LineCurrent, Surface};
+    let mut app = edit(MIXED);
+    // A paragraph opens whole, the cursor's line of it marked.
+    go(&mut app, "a [link]");
+    let rows = view(&mut app);
+    assert_eq!(rows[2..4], ["Some **bold** text and", "a [link](x.md) here."]);
+    assert!(on(&mut app, "a [link]", LineCurrent) && on(&mut app, "Some **bold**", Surface));
+    let (x, y) = app.cursor().unwrap();
+    assert_eq!((x, y), cell_at(&mut app, "a [link]"));
+    let area = app.shown_documents()[0].area;
+    assert_eq!(buffer(&mut app)[(area.right() - 1, y)].bg, app.styles().of(LineCurrent).bg.unwrap(), "the row whole");
+    // A blank line, and a code block with its fences.
+    press(&mut app, KeyCode::Down);
+    let (x, y) = app.cursor().unwrap();
+    assert_eq!(buffer(&mut app)[(x, y)].bg, app.styles().of(LineCurrent).bg.unwrap());
+    go(&mut app, "let a");
+    let rows = view(&mut app);
+    let fence = rows.iter().position(|row| row == "```rust").expect("the fence");
+    assert_eq!(rows[fence..fence + 3], ["```rust", "let a = 1;", "```"]);
+    assert!(on(&mut app, "let a", Surface) && on(&mut app, "```rust", Surface));
+    // Highlighted as in Source.
+    let open = cell_at(&mut app, "let a");
+    let open = buffer(&mut app)[open].fg;
+    app.invoke(Cmd::ShowSource, target(&app, PATH));
+    settle(&mut app);
+    let source = cell_at(&mut app, "let a");
+    assert_eq!(open, buffer(&mut app)[source].fg);
+}
+
+/// Acceptance 3: a click on each kind of text puts the cursor on the
+/// character clicked, which stays on the row clicked when its line opens.
+#[test]
+fn a_click_puts_the_cursor_on_the_character_clicked() {
+    let text = "# A *title* 語 tail\n\nOne **bold** `code` word, 語語 wide,\na [link](x.md) &amp; more\nof one paragraph.\n\n- item **one** end\n  1. nested here\n- [ ] a task\n\n> quoted ~~gone~~ said\n\n| Head | 語 two |\n| --- | --- |\n| cell | `x` y |\n\n```rust\nlet\ttab = 語;\n```\n\n<div>html</div>\n\nLast words.\n";
+    // What is drawn, and the bytes of the source it is.
+    let kinds = [
+        ("title", "title"),
+        ("tail", "tail"),
+        ("bold", "bold"),
+        ("code", "code"),
+        ("wide", "wide"),
+        ("link", "link"),
+        ("x.md", "x.md"),
+        ("more", "more"),
+        ("paragraph.", "paragraph."),
+        ("one end", "one** end"),
+        ("end", "end"),
+        ("nested", "nested"),
+        ("task", "task"),
+        ("gone", "gone"),
+        ("said", "said"),
+        ("Head", "Head"),
+        ("two", "two"),
+        ("cell", "cell"),
+        ("y ", "y |"),
+        ("tab", "tab"),
+        ("html", "html"),
+        ("Last", "Last"),
+    ];
+    for (drawn, written) in kinds {
+        for into in 0..2 {
+            let mut app = edit(text);
+            let (x, y) = cell_at(&mut app, drawn);
+            let at = (x + into, y);
+            click(&mut app, at);
+            let offset = text.find(written).unwrap() + usize::from(into);
+            assert_eq!(cursor(&app), offset, "{drawn:?} + {into}");
+            draw(&mut app);
+            assert_eq!(app.cursor().map(|(_, y)| y), Some(y), "{drawn:?}: on the row clicked");
+            // The same place again, now in what is open.
+            let at = app.cursor().unwrap();
+            click(&mut app, at);
+            assert_eq!(cursor(&app), offset, "{drawn:?} + {into}, open");
+        }
+    }
+    // A wide character by either of its cells; right of a line, its end.
+    let mut app = edit(text);
+    let (x, y) = cell_at(&mut app, "wide");
+    for (column, bytes) in [(x - 5, 0), (x - 4, 0), (x - 3, 3), (x - 2, 3)] {
+        let mut app = edit(text);
+        click(&mut app, (column, y));
+        assert_eq!(cursor(&app), text.find("語語").unwrap() + bytes, "{column}");
+    }
+    let (_, y) = cell_at(&mut app, "said");
+    let right = app.shown_documents()[0].area.right();
+    click(&mut app, (right - 1, y));
+    assert_eq!(cursor(&app), text.find(" said").unwrap() + 5);
+}
+
+#[test]
+fn clicks_and_drags_select_the_source_and_open_the_moving_ends_line() {
+    let (down, drag, up) = (
+        MouseEventKind::Down(MouseButton::Left),
+        MouseEventKind::Drag(MouseButton::Left),
+        MouseEventKind::Up(MouseButton::Left),
+    );
+    let mut app = edit(MIXED);
+    // A double-click where opening the line moves the word away.
+    let at = cell_at(&mut app, "link (x.md)");
+    let now = app.now() + Duration::from_secs(2);
+    app.set_now(now);
+    mouse_with(&mut app, down, at, false);
+    draw(&mut app);
+    mouse_with(&mut app, down, at, false);
+    assert_eq!(selected(&app).as_deref(), Some("link"));
+    // The third selects the line with its break, and it stays the open one.
+    draw(&mut app);
+    mouse_with(&mut app, down, at, false);
+    mouse_with(&mut app, up, at, false);
+    assert_eq!(selected(&app).as_deref(), Some("a [link](x.md) here.\n"));
+    assert!(view(&mut app).contains(&"a [link](x.md) here.".to_string()));
+
+    // A drag from the paragraph to the list: only the list's line is open.
+    let at = cell_at(&mut app, "**bold**");
+    click(&mut app, (at.0 + 2, at.1));
+    let two = cell_at(&mut app, "two");
+    mouse_with(&mut app, down, (at.0 + 2, at.1), false);
+    draw(&mut app);
+    let two = (two.0 + 1, cell_at(&mut app, "two").1);
+    mouse_with(&mut app, drag, two, false);
+    draw(&mut app);
+    assert_eq!(app.cursor().map(|(_, y)| y), Some(two.1), "the row under the pointer stays");
+    let range = selected(&app).unwrap();
+    assert!(range.starts_with("bold** text and\na [link]") && range.ends_with("\n- t"), "{range:?}");
+    let rows = view(&mut app);
+    assert!(rows.contains(&"Some bold text and a link (x.md) here.".to_string()), "{rows:?}");
+    assert!(rows.contains(&"- two".to_string()), "{rows:?}");
+    mouse_with(&mut app, up, two, false);
+
+    // Shift+click, back up.
+    let one = cell_at(&mut app, "Notes");
+    mouse_with(&mut app, down, one, true);
+    assert!(selected(&app).unwrap().starts_with("Notes\n\nSome **"), "{:?}", selected(&app));
+    assert_eq!(view(&mut app)[0], "# Notes");
+}
+
+#[test]
+fn the_selection_and_the_matches_are_drawn_on_open_and_formatted_rows() {
+    use style::Role::{LineCurrent, SearchMatch, Selection, Surface};
+    let mut app = edit(MIXED);
+    go(&mut app, "bold**");
+    press_with(&mut app, KeyCode::End, CTRL | SHIFT);
+    press_with(&mut app, KeyCode::Up, SHIFT);
+    // The paragraph is formatted again, from `bold` on selected.
+    assert!(on(&mut app, "bold text", Selection) && on(&mut app, "link (x.md)", Selection));
+    assert!(on(&mut app, "Some bold", Surface) && on(&mut app, "let a", Selection));
+    // The moving end's line, open: before it selected, after it not.
+    assert!(on(&mut app, "Last.", LineCurrent) || !on(&mut app, "Last.", Selection));
+    let (x, y) = cell_at(&mut app, "bold text");
+    assert_eq!(buffer(&mut app)[(x - 1, y)].bg, app.styles().of(Surface).bg.unwrap());
+
+    press_with(&mut app, KeyCode::Home, CTRL);
+    press_with(&mut app, KeyCode::Char('f'), CTRL);
+    typed(&mut app, "o");
+    // `Notes` holds the current match; the rest are marked where formatted.
+    assert!(draw(&mut app).contains("1 of 5"), "{}", draw(&mut app));
+    assert!(on(&mut app, "ome bold", SearchMatch) && on(&mut app, "old text", SearchMatch));
+    assert!(on(&mut app, "one", SearchMatch) && !on(&mut app, "ne ", SearchMatch));
+}
+
+/// Moving and scrolling 1 to 4. Each paragraph is three source lines drawn
+/// as one row, so opening and closing one moves what is around it.
+#[test]
+fn opening_and_closing_keep_the_cursors_row_and_the_text_above_it() {
+    let text = (1..=60).map(|n| format!("Para {n} a\nsecond {n}\nthird {n}.")).collect::<Vec<_>>().join("\n\n") + "\n";
+    let mut app = edit(&text);
+    for _ in 0..8 {
+        app.scroll_document(&key(), 5);
+    }
+    let shown = view(&mut app);
+    let row = shown.iter().position(|row| row.starts_with("Para 27 ")).unwrap();
+    let at = cell_at(&mut app, "Para 27 a");
+    // By a click: the row clicked stays, and the text above it.
+    click(&mut app, at);
+    let opened = view(&mut app);
+    assert_eq!(opened[..row], shown[..row]);
+    assert_eq!(opened[row..row + 4], ["Para 27 a", "second 27", "third 27.", ""], "what is below is pushed down");
+    assert_eq!(app.cursor(), Some(at));
+    // Down through it: one row at a time, then out of it, on to the next.
+    let mut y = at.1;
+    for wanted in ["second 27", "third 27.", "", "Para 28 a"] {
+        press(&mut app, KeyCode::Down);
+        let rows = view(&mut app);
+        y += 1;
+        assert_eq!(app.cursor().unwrap().1, y, "{wanted:?}");
+        assert_eq!(rows[row + usize::from(y - at.1)], wanted);
+    }
+    // Up into one: the text above it does not move, though it opens to more
+    // rows than it had.
+    press(&mut app, KeyCode::Up);
+    let before = view(&mut app);
+    let closed = before.iter().position(|row| row.starts_with("Para 27 ")).unwrap();
+    press(&mut app, KeyCode::Up);
+    let after = view(&mut app);
+    assert_eq!(after[..closed], before[..closed]);
+    assert_eq!(after[closed..closed + 4], ["Para 27 a", "second 27", "third 27.", ""]);
+    // An edit that splits it formats what it leaves behind, above.
+    let y = app.cursor().unwrap().1;
+    press(&mut app, KeyCode::Home);
+    press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Enter);
+    let rows = view(&mut app);
+    assert_eq!(app.cursor().unwrap().1, y + 2, "{rows:?}");
+    press(&mut app, KeyCode::Backspace);
+    press(&mut app, KeyCode::Backspace);
+    view(&mut app);
+    assert_eq!(app.cursor().unwrap().1, y);
+    assert_eq!(text_now(&app), text);
+    // A cursor that a motion takes out of view is scrolled to.
+    press_with(&mut app, KeyCode::End, CTRL);
+    draw(&mut app);
+    assert!(app.cursor().is_some() && view(&mut app).iter().any(|row| row.contains("third 60.")));
+}
+
+#[test]
+fn copy_takes_the_source_and_copy_as_text_the_text_shown() {
+    let text = "# Notes\n\nSome **bold** text and\na [link](x.md) here.\n\n- [ ] one\n- two\n\n| a | b |\n| - | - |\n| 1 | `2` |\n\n![alt text](pic.png)\n\nLast.\n";
+    let mut app = edit(text);
+    assert_eq!(copy(&mut app, "edit.copy-text"), None);
+    assert!(app.notice().unwrap().contains("select text first"), "{:?}", app.notice());
+    go(&mut app, "bold**");
+    press_with(&mut app, KeyCode::End, CTRL | SHIFT);
+    assert_eq!(copy(&mut app, "edit.copy").as_deref(), text.find("bold**").map(|at| &text[at..]));
+    assert_eq!(
+        copy(&mut app, "edit.copy-text").as_deref(),
+        Some("bold text and a link (x.md) here.\n\none\ntwo\n\na\tb\n1\t2\n\nalt text\n\nLast.")
+    );
+    // Part of a word, and one whose marks alone are at the ends.
+    go(&mut app, "ome");
+    press_with(&mut app, KeyCode::Right, SHIFT);
+    press_with(&mut app, KeyCode::Right, SHIFT);
+    assert_eq!(copy(&mut app, "edit.copy-text").as_deref(), Some("om"));
+    go(&mut app, "**bold");
+    for _ in 0..8 {
+        press_with(&mut app, KeyCode::Right, SHIFT);
+    }
+    assert_eq!(copy(&mut app, "edit.copy").as_deref(), Some("**bold**"));
+    assert_eq!(copy(&mut app, "edit.copy-text").as_deref(), Some("bold"));
+    // The menu, over the selection, which a right-click in it keeps.
+    let at = cell_at(&mut app, "bold");
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Right), at);
+    let shown = draw(&mut app);
+    for entry in ["Cut", "Copy", "Copy as text", "Paste", "Add comment here"] {
+        assert!(shown.contains(entry), "{entry}: {shown}");
+    }
+    press(&mut app, KeyCode::Esc);
+    // Cut and paste.
+    let effects = app.invoke(Cmd::Cut, target(&app, PATH));
+    assert!(effects.iter().any(|effect| matches!(effect, Effect::Host(_))), "{effects:?}");
+    assert!(text_now(&app).contains("Some  text"));
+    app.paste("*new*");
+    assert!(text_now(&app).contains("Some *new* text"));
+    app.invoke(Cmd::ShowSource, target(&app, PATH));
+    assert!(app.check(Cmd::by_id("edit.copy-text").unwrap(), &target(&app, PATH)).is_err());
+}
+
+#[test]
+fn find_and_replace_work_on_the_source_and_a_match_not_drawn_opens_its_line() {
+    let mut app =
+        edit("# Notes\n\nA [link](https://x.test/a) and ![pic](img/hidden.png)\n\n[ref]: https://y.test\n\nLast.\n");
+    settle(&mut app);
+    press_with(&mut app, KeyCode::Char('f'), CTRL);
+    typed(&mut app, "y.test");
+    let shown = draw(&mut app);
+    assert!(shown.contains("1 of 1") && shown.contains("[ref]: https://y.test"), "{shown}");
+    assert_eq!(selected(&app).as_deref(), Some("y.test"));
+    press(&mut app, KeyCode::Esc);
+    press_with(&mut app, KeyCode::Char('h'), CTRL);
+    draw(&mut app);
+    assert!(app.docs()[&key()].find.as_ref().is_some_and(|find| find.replacement.is_some()), "{:?}", app.notice());
+    typed(&mut app, "z.test");
+    press(&mut app, KeyCode::Enter);
+    assert!(text_now(&app).contains("[ref]: https://z.test"), "{}", text_now(&app));
+}
+
+#[test]
+fn switching_views_keeps_the_cursor_and_the_line_at_the_top() {
+    let paragraphs: Vec<String> = (1..=80).map(|n| format!("Para **{n}** one\nmore {n}.")).collect();
+    let text = format!("# Top\n\n{}\n", paragraphs.join("\n\n\n"));
+    for down in [40, 41] {
+        // From a paragraph at the top, and from a gap.
+        let mut app = edit(&text);
+        let at = cell_at(&mut app, "Para 5 ");
+        click(&mut app, (at.0 + 5, at.1));
+        app.scroll_document(&key(), down);
+        let first = view(&mut app).iter().find(|row| row.contains("Para")).unwrap().clone();
+        let number: String = first.chars().filter(char::is_ascii_digit).take(2).collect();
+        let was = (cursor(&app), top(&app));
+        assert_eq!(&text[was.0..=was.0], "5");
+        for back in [Cmd::ShowSource, Cmd::ShowDiff] {
+            app.invoke(back, target(&app, PATH));
+            settle(&mut app);
+            if back == Cmd::ShowSource {
+                let shown = draw(&mut app);
+                let line = shown.lines().find(|line| line.contains("Para **")).unwrap();
+                assert!(line.contains(&format!("Para **{number}**")), "{line}");
+                assert_eq!(cursor(&app), was.0);
+            }
+            app.invoke(Cmd::by_id("doc.edit").unwrap(), target(&app, PATH));
+            settle(&mut app);
+            assert_eq!((cursor(&app), top(&app)), was, "{down}, {back:?}");
+        }
+        // Scrolled in Source, then Edit by way of Diff.
+        app.invoke(Cmd::ShowSource, target(&app, PATH));
+        settle(&mut app);
+        let line = text.lines().position(|line| line.contains("**60**")).unwrap();
+        app.documents_mut().get_mut(&key()).unwrap().show_source_line(line);
+        app.invoke(Cmd::ShowDiff, target(&app, PATH));
+        settle(&mut app);
+        app.invoke(Cmd::by_id("doc.edit").unwrap(), target(&app, PATH));
+        settle(&mut app);
+        assert_eq!(view(&mut app)[0], "Para 60 one more 60.");
+    }
+}
+
+#[test]
+fn a_file_that_cannot_be_edited_opens_nothing_and_a_key_says_why() {
+    let mut app = edit(MIXED);
+    app.documents_mut().get_mut(&key()).unwrap().read_only = Some("another client holds the drafts".into());
+    let formatted = view(&mut app);
+    press_with(&mut app, KeyCode::Home, CTRL);
+    press(&mut app, KeyCode::Down);
+    press(&mut app, KeyCode::Down);
+    assert_eq!(view(&mut app), formatted);
+    assert_eq!(app.cursor(), Some(cell_at(&mut app, "Some bold")), "a cursor moves over what is drawn");
+    press_with(&mut app, KeyCode::End, SHIFT);
+    assert_eq!(copy(&mut app, "edit.copy-text").as_deref(), Some("Some bold text and a link (x.md) here."));
+    press(&mut app, KeyCode::Char('x'));
+    assert_eq!(app.notice(), Some("Not edited: another client holds the drafts"));
+    assert_eq!(text_now(&app), MIXED);
+
+    // Bytes that are not UTF-8.
+    let mut app = coloured();
+    open(&mut app, PATH, "p1");
+    let effects = settle(&mut app);
+    let request = reads(&effects)[0].0;
+    let bytes = b"# Notes\n\nSome **caf\xe9** text.\n".to_vec();
+    answer(&mut app, request, Ok(Fetched::Bytes(version("x", "rev1"), bytes)));
+    settle(&mut app);
+    let formatted = view(&mut app);
+    assert_eq!(formatted[..3], ["Notes", "", "Some caf\u{fffd} text."]);
+    let (x, y) = cell_at(&mut app, "Some caf");
+    click(&mut app, (x + 5, y));
+    press_with(&mut app, KeyCode::Right, CTRL | SHIFT);
+    assert_eq!(view(&mut app), formatted);
+    assert_eq!(copy(&mut app, "edit.copy-text").as_deref(), Some("caf"));
+    press(&mut app, KeyCode::Char('x'));
+    assert!(app.notice().unwrap().starts_with("Not edited: the file is not UTF-8"), "{:?}", app.notice());
+    press(&mut app, KeyCode::Right);
+    press_with(&mut app, KeyCode::Char('f'), CTRL);
+    typed(&mut app, "text");
+    assert!(draw(&mut app).contains("1 of 1"));
+}
+
+/// The Edit view 2 and 3: only what is typed changes, one undo history,
+/// and moving through a document writes nothing.
+#[test]
+fn only_what_is_typed_changes_the_text() {
+    let text = "# Notes  \r\n\r\nSome text  \r\nand more\r\n\r\n7. seven\r\n7. again\r\n\r\n* star\t\r\n";
+    let mut app = edit(text);
+    press_with(&mut app, KeyCode::Home, CTRL);
+    for _ in 0..12 {
+        press(&mut app, KeyCode::Down);
+        draw(&mut app);
+    }
+    for _ in 0..12 {
+        press(&mut app, KeyCode::Up);
+        draw(&mut app);
+    }
+    assert_eq!((text_now(&app).as_str(), app.docs()[&key()].state), (text, State::Following));
+    go(&mut app, "and more");
+    typed(&mut app, "x ");
+    assert_eq!(text_now(&app), text.replace("and more", "x and more"));
+    assert_eq!(app.docs()[&key()].state, State::Editing);
+    let at = cell_at(&mut app, "seven");
+    click(&mut app, at);
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(text_now(&app), text.replace("and more", "x and more").replace("7. seven", "7. \r\nseven"));
+    // Undone from Source, the other view of the same text.
+    app.invoke(Cmd::ShowSource, target(&app, PATH));
+    press_with(&mut app, KeyCode::Char('z'), CTRL);
+    press_with(&mut app, KeyCode::Char('z'), CTRL);
+    assert_eq!(text_now(&app), text);
+}
+
+/// Keys and clicks that come before the next draw or layout act on the
+/// text as it is, never on a layout of an earlier one.
+#[test]
+fn a_layout_older_than_the_text_is_never_read() {
+    let mut app = edit(MIXED);
+    let last = cell_at(&mut app, "Last.");
+    press_with(&mut app, KeyCode::Char('a'), CTRL);
+    press(&mut app, KeyCode::Backspace);
+    assert_eq!(text_now(&app), "");
+    // No draw since: the click is where the text was.
+    click(&mut app, last);
+    for code in [KeyCode::Down, KeyCode::Up, KeyCode::End, KeyCode::Home, KeyCode::PageDown, KeyCode::Left] {
+        press(&mut app, code);
+        press_with(&mut app, code, SHIFT);
+    }
+    typed(&mut app, "# New\nmore");
+    for text in ["", "short\n", MIXED] {
+        // As when the file is read again.
+        let doc = app.documents_mut().get_mut(&key()).unwrap();
+        doc.publish(Content::new(version(text, "rev2"), text.as_bytes().to_vec()), Some(40));
+        press(&mut app, KeyCode::Down);
+        click(&mut app, last);
+        draw(&mut app);
+    }
+    press_with(&mut app, KeyCode::End, CTRL);
+    typed(&mut app, "**end**");
+    assert!(view(&mut app).contains(&"**end**".to_string()));
+    press(&mut app, KeyCode::Enter);
+    assert!(view(&mut app).contains(&"Last. end".to_string()), "formatted once the cursor leaves it");
+}
+
+/// A view of another width lays the text out again and keeps its top.
+#[test]
+fn another_width_keeps_the_top() {
+    let words = "a word or two that wrap where the view is narrow ".repeat(6);
+    let text = (1..=60).map(|n| format!("Para {n} {words}")).collect::<Vec<_>>().join("\n\n") + "\n";
+    let mut app = edit(&text);
+    let row = view(&mut app).iter().position(|row| row.starts_with("Para 5 ")).unwrap();
+    app.scroll_document(&key(), isize::try_from(row).unwrap());
+    assert!(view(&mut app)[0].starts_with("Para 5 "));
+    for width in [120, 170] {
+        let mut terminal = Terminal::new(TestBackend::new(width, 40)).unwrap();
+        for _ in 0..2 {
+            terminal.draw(|frame| app.render(frame)).unwrap();
+            for effect in app.reconcile() {
+                if let Effect::Render(job) = effect {
+                    let outcome = render::run(job.work, &job.cancel, &Limits::default());
+                    app.rendered(Done { doc: job.doc, what: job.what, stamp: job.stamp, outcome });
+                }
+            }
+        }
+        terminal.draw(|frame| app.render(frame)).unwrap();
+        let area = app.shown_documents()[0].area;
+        let drawn = terminal.backend().buffer();
+        let first: String = (area.x..area.right()).map(|x| drawn[(x, area.y)].symbol()).collect();
+        assert!(first.starts_with("Para 5 "), "{width}: {first:?}");
+    }
+}
+
+/// A layout saved before Edit, with a Markdown file and a data file in
+/// Preview, restores with the first in Edit and the second as it was.
+#[test]
+fn a_saved_layout_from_before_edit_restores_in_edit() {
+    const DATA: &str = "/s/atlas/data.json";
+    let mut app = edit(MIXED);
+    opened(&mut app, DATA, "{\"a\": 1}\n");
+    app.invoke(Cmd::ShowPreview, target(&app, DATA));
+    let mut state = app.state();
+    // As it was written when Markdown had a Preview to choose.
+    state.panels.presentation.insert(file(PATH).key(), Presentation::Preview);
+    let saved = crate::tui::persist::to_text(&state).unwrap();
+    assert_eq!(saved.matches("= \"preview\"").count(), 2, "{saved}");
+
+    let now = Instant::now();
+    let mut alpha = Workspace::new("alpha", id("w1"), true);
+    alpha.apply(Update::Snapshot(rows()), now);
+    alpha.apply(Update::Link(Link::Connected), now);
+    let mut again = App::new(vec![alpha], GlyphSet::Unicode, BTreeMap::new(), false, true);
+    again.configure(crate::tui::layout::Layouts::built_in(), Some(toml::from_str(&saved).unwrap()));
+    assert_eq!(again.showing(&key()), Showing::Edit);
+    assert_eq!(again.showing(&("alpha".into(), DATA.into())), Showing::Preview);
+    opened(&mut again, PATH, MIXED);
+    let shown = draw(&mut again);
+    assert!(shown.contains("◉ Edit │ ≡ Source │ ± Diff"), "{shown}");
+}
+
+/// Whatever keys, clicks and commands come in whatever order, drawn after
+/// each or not: the layout read is of the text, the cursor stays in it and
+/// in view, and undoing everything gives the text as it was.
+#[test]
+fn any_order_of_keys_and_clicks_keeps_the_cursor_in_view_and_undoes() {
+    let text = "---\ntitle: x\n---\n\n# A *title* \u{8a9e}\n\nOne **bold** and\na [link](x.md) \u{8a9e}\u{8a9e}\n\n\n- one\n  - two\n- [ ] three\n\n> said\n> more\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\n```rust\nlet\ta = 1;\n```\n\n![alt](p.png)\n\n<div>\nx\n</div>\n\n[r]: https://x.test\n\nLast.\n".repeat(3);
+    let keys = [
+        (KeyCode::Up, NONE),
+        (KeyCode::Down, NONE),
+        (KeyCode::Down, SHIFT),
+        (KeyCode::Left, NONE),
+        (KeyCode::Right, CTRL),
+        (KeyCode::PageDown, NONE),
+        (KeyCode::PageUp, SHIFT),
+        (KeyCode::Home, NONE),
+        (KeyCode::End, NONE),
+        (KeyCode::Enter, NONE),
+        (KeyCode::Backspace, NONE),
+        (KeyCode::Delete, NONE),
+        (KeyCode::Tab, NONE),
+        (KeyCode::Char('#'), NONE),
+        (KeyCode::Char('`'), NONE),
+        (KeyCode::Char(' '), NONE),
+        (KeyCode::Char('\u{8a9e}'), NONE),
+        (KeyCode::Char('z'), CTRL),
+        (KeyCode::Char('y'), CTRL),
+    ];
+    for seed in 1..=6_usize {
+        let mut app = edit(&text);
+        press_with(&mut app, KeyCode::Home, CTRL);
+        let area = app.shown_documents()[0].area;
+        // Numbers from a fixed start, the same on every run.
+        let mut state = seed;
+        let mut next = |below: usize| {
+            state = (state * 1_103_515_245 + 12_345) % 2_147_483_648;
+            (state / 65_536) % below
+        };
+        for step in 0..250 {
+            if next(8) == 0 {
+                let x = area.x + u16::try_from(next(usize::from(area.width))).unwrap();
+                let y = area.y + u16::try_from(next(usize::from(area.height))).unwrap();
+                let (down, drag, up) = (
+                    MouseEventKind::Down(MouseButton::Left),
+                    MouseEventKind::Drag(MouseButton::Left),
+                    MouseEventKind::Up(MouseButton::Left),
+                );
+                mouse_with(&mut app, down, (x, y), next(3) == 0);
+                mouse_with(&mut app, drag, (x, y + 3), false);
+                mouse_with(&mut app, up, (x, y + 3), false);
+            } else {
+                let (code, modifiers) = keys[next(keys.len())];
+                press_with(&mut app, code, modifiers);
+            }
+            if next(3) > 0 {
+                draw(&mut app);
+                let doc = &app.docs()[&key()];
+                assert_eq!(doc.layout_generation(), Some(doc.generation), "{seed}, {step}");
+                assert!(app.cursor().is_some(), "{seed}, {step}: the cursor is in view: {:?}", doc.scroll);
+            }
+        }
+        while app.docs()[&key()].buffer.as_ref().unwrap().can_undo() {
+            press_with(&mut app, KeyCode::Char('z'), CTRL);
+        }
+        assert_eq!(text_now(&app), text, "{seed}");
+    }
+}

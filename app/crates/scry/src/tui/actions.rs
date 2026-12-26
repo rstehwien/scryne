@@ -10,7 +10,7 @@ use serde_json::json;
 use super::app::{App, Creation, Effect, Hit, Overlay, Pick, Point, nav_item};
 use super::attention;
 use super::commands::{Category, Cmd, Item, Kind, LAYOUT, Needs, Target, context, context_more};
-use super::document::{DiffTarget, Presentation};
+use super::document::{DiffTarget, Presentation, Showing};
 use super::glyphs::{Glyph, GlyphSet};
 use super::host::{Action, Open};
 use super::layout::{Request, Role};
@@ -338,8 +338,15 @@ impl App {
                 };
                 let doc = self.documents().get(&(workspace.clone(), path.clone())).ok_or_else(gone)?;
                 let binary = doc.binary(path);
+                let markdown = super::document::format_of(path) == super::document::Format::Markdown;
+                if cmd == Cmd::ShowPreview && markdown {
+                    return Err("a Markdown file shows formatted in Edit".into());
+                }
+                if cmd == Cmd::ShowEdit && !markdown {
+                    return Err("Edit is for Markdown files; Source edits this one".into());
+                }
                 if cmd == Cmd::ShowPreview && !super::document::format_of(path).previews() && !binary {
-                    return Err("Preview renders Markdown, images and data files; this file shows as Source".into());
+                    return Err("Preview renders images and data files; this file shows as Source".into());
                 }
                 // Spec 023, Binary files 2: the reason the switch names on hover.
                 if cmd == Cmd::ShowSource && binary {
@@ -776,13 +783,13 @@ impl App {
                     return vec![Effect::Link(index, Command::Mutate { method: method.into(), params })];
                 }
             }
-            Cmd::ShowSource | Cmd::ShowPreview | Cmd::ShowDiff => {
+            Cmd::ShowEdit | Cmd::ShowSource | Cmd::ShowPreview | Cmd::ShowDiff => {
                 if let Item::File { workspace, path } = &target.item {
                     let resource = Resource::File { workspace: workspace.clone(), path: path.clone() };
                     if let Some(tab) = self.panels().find(&resource) {
                         let presentation = match cmd {
                             Cmd::ShowSource => Presentation::Source,
-                            Cmd::ShowPreview => Presentation::Preview,
+                            Cmd::ShowEdit | Cmd::ShowPreview => Presentation::Preview,
                             _ => Presentation::Diff,
                         };
                         self.present(tab, presentation);
@@ -852,7 +859,7 @@ impl App {
             | Cmd::Redo
             | Cmd::Cut
             | Cmd::Copy
-            | Cmd::CopyAsMarkdown
+            | Cmd::CopyAsText
             | Cmd::Paste
             | Cmd::ToggleCheckbox
             | Cmd::AddComment
@@ -1188,14 +1195,12 @@ impl App {
             .is_some_and(|tab| tab.view == Resource::Projects);
         match &target.item {
             Item::File { path, .. } if navigator && super::document::is_scratch(path) => Kind::Scratch,
-            Item::File { workspace, path } => {
-                let resource = Resource::File { workspace: workspace.clone(), path: path.clone() };
-                match super::editing::shown_as(self.presentation_of(&resource), path) {
-                    Presentation::Source => Kind::Source,
-                    Presentation::Preview => Kind::Preview,
-                    Presentation::Diff => Kind::Diff,
-                }
-            }
+            Item::File { workspace, path } => match self.showing(&(workspace.clone(), path.clone())) {
+                Showing::Source => Kind::Source,
+                Showing::Edit => Kind::Edit,
+                Showing::Preview => Kind::Preview,
+                Showing::Diff => Kind::Diff,
+            },
             item => Kind::of(item),
         }
     }

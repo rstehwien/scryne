@@ -111,11 +111,12 @@ pub enum Cmd {
     Redo,
     Cut,
     Copy,
-    CopyAsMarkdown,
+    CopyAsText,
     Paste,
     ToggleCheckbox,
     AddComment,
     Reply,
+    ShowEdit,
     ShowSource,
     ShowPreview,
     FindInDocument,
@@ -285,7 +286,7 @@ pub struct Meta {
 const RETIRED: [(&str, &str); 1] = [("view.close-tab", "view.close")];
 
 impl Cmd {
-    pub const ALL: [Self; 110] = [
+    pub const ALL: [Self; 111] = [
         Self::FindFile,
         Self::ShowAllFiles,
         Self::ShowHiddenFiles,
@@ -317,11 +318,12 @@ impl Cmd {
         Self::Redo,
         Self::Cut,
         Self::Copy,
-        Self::CopyAsMarkdown,
+        Self::CopyAsText,
         Self::Paste,
         Self::ToggleCheckbox,
         Self::AddComment,
         Self::Reply,
+        Self::ShowEdit,
         Self::ShowSource,
         Self::ShowPreview,
         Self::FindInDocument,
@@ -674,7 +676,7 @@ impl Cmd {
             },
             Self::Undo => Meta {
                 bindings: const { &[Binding::ctrl('z', "Ctrl+Z")] },
-                ..m("edit.undo", "Undo", Edit, 'u', Needs::Document, "Undo the last edit, in Source or Preview")
+                ..m("edit.undo", "Undo", Edit, 'u', Needs::Document, "Undo the last edit, in Source or Edit")
             },
             Self::Redo => Meta {
                 bindings: const {
@@ -713,15 +715,15 @@ impl Cmd {
                     "The selection to this machine's clipboard, or through the terminal (OSC 52)",
                 )
             },
-            Self::CopyAsMarkdown => Meta {
-                aliases: "clipboard selection source markdown",
+            Self::CopyAsText => Meta {
+                aliases: "clipboard selection plain rendered without markdown",
                 ..m(
-                    "edit.copy-markdown",
-                    "Copy as Markdown",
+                    "edit.copy-text",
+                    "Copy as text",
                     Edit,
                     'm',
                     Needs::Document,
-                    "The Markdown source lines behind Preview's selection",
+                    "What Edit shows for the selection, without the Markdown",
                 )
             },
             Self::Paste => Meta {
@@ -744,7 +746,7 @@ impl Cmd {
                     Edit,
                     'x',
                     Needs::Document,
-                    "The task at the cursor in Preview; also Space",
+                    "The task at the cursor in Edit",
                 )
             },
             Self::AddComment => Meta {
@@ -755,7 +757,7 @@ impl Cmd {
                     Edit,
                     'c',
                     Needs::Document,
-                    "A quoted comment after the block at Preview's cursor; also Enter",
+                    "A quoted comment after the block at Edit's cursor",
                 )
             },
             Self::Reply => Meta {
@@ -766,16 +768,27 @@ impl Cmd {
                     Edit,
                     'a',
                     Needs::Document,
-                    "A reply inside the quoted comment at Preview's cursor; also Enter on it",
+                    "A reply inside the quoted comment at Edit's cursor",
+                )
+            },
+            Self::ShowEdit => Meta {
+                aliases: "preview rendered formatted markdown write",
+                ..m(
+                    "doc.edit",
+                    "Edit",
+                    Edit,
+                    'e',
+                    Needs::Document,
+                    "A Markdown file formatted, the line at the cursor as written",
                 )
             },
             Self::ShowSource => Meta {
                 aliases: "text raw markdown open source here",
-                ..m("doc.source", "Source", Edit, 's', Needs::Document, "The text, at what Preview showed at its top")
+                ..m("doc.source", "Source", Edit, 's', Needs::Document, "The text as written, at what was at the top")
             },
             Self::ShowPreview => Meta {
-                aliases: "rendered markdown images diagrams",
-                ..m("doc.preview", "Preview", Edit, 'p', Needs::Document, "Markdown rendered, with images and diagrams")
+                aliases: "rendered images data",
+                ..m("doc.preview", "Preview", Edit, 'p', Needs::Document, "An image, data file or archive as it shows")
             },
             Self::FindInDocument => Meta {
                 aliases: "search look for match",
@@ -1558,6 +1571,7 @@ pub enum Kind {
     Tab,
     /// A document's text, by how it is shown.
     Source,
+    Edit,
     Preview,
     Diff,
     /// A group with nothing in it, or a panel's area off its rows.
@@ -1573,7 +1587,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::File,
         Self::Folder,
         Self::ProjectFolder,
@@ -1582,6 +1596,7 @@ impl Kind {
         Self::Session,
         Self::Tab,
         Self::Source,
+        Self::Edit,
         Self::Preview,
         Self::Diff,
         Self::Empty,
@@ -1619,6 +1634,7 @@ impl Kind {
             Self::Session => "Agent or shell",
             Self::Tab => "Tab",
             Self::Source => "Source text",
+            Self::Edit => "Edit text",
             Self::Preview => "Preview text",
             Self::Diff => "Diff text",
             Self::Empty => "Empty panel area",
@@ -1668,12 +1684,17 @@ const SESSION: [Cmd; 10] = [
 /// A text selection's clipboard commands (020 Clipboard 1).
 const CLIPBOARD: [Cmd; 3] = [Cmd::Cut, Cmd::Copy, Cmd::Paste];
 
-/// An open document's commands, however it is shown.
-const DOCUMENT: [Cmd; 11] = [
+/// Edit's clipboard commands.
+const EDIT: [Cmd; 4] = [Cmd::Cut, Cmd::Copy, Cmd::CopyAsText, Cmd::Paste];
+
+/// An open document's commands, however it is shown; Edit is a Markdown
+/// file's, Preview any other's.
+const DOCUMENT: [Cmd; 12] = [
     Cmd::Save,
     Cmd::SaveAs,
     Cmd::Undo,
     Cmd::Redo,
+    Cmd::ShowEdit,
     Cmd::ShowSource,
     Cmd::ShowPreview,
     Cmd::ShowDiff,
@@ -1754,17 +1775,19 @@ pub fn context_more(kind: Kind, item: &Item) -> Vec<Cmd> {
             commands
         }
         Kind::Source => [&CLIPBOARD[..], &text, &DOCUMENT].concat(),
-        Kind::Diff => [&[Cmd::Copy][..], &text, &DOCUMENT].concat(),
-        Kind::Preview => {
-            [&[Cmd::Copy, Cmd::CopyAsMarkdown, Cmd::ToggleCheckbox, Cmd::AddComment, Cmd::Reply][..], &text, &DOCUMENT]
-                .concat()
-        }
+        Kind::Preview | Kind::Diff => [&[Cmd::Copy][..], &text, &DOCUMENT].concat(),
+        Kind::Edit => [&EDIT[..], &[Cmd::ToggleCheckbox, Cmd::AddComment, Cmd::Reply], &text, &DOCUMENT].concat(),
         Kind::Empty => [&text[..], &[NewFolder, LayoutMenu], &TAB[6..], &[HideArea, ShowAreas, UseGroup]].concat(),
         Kind::Filter => vec![ShowAllFiles, ShowChanges, ShowHiddenFiles, NewFileHere, NewFolder],
         Kind::Result => [&[Open, OpenToSide, ShowChanges][..], &PATH].concat(),
         Kind::Scratch => vec![Open, Cmd::DiscardScratch],
         Kind::Profile => vec![Cmd::CopySettingsEntry, WorkspaceSettings],
     };
+    if let Item::File { path, .. } = item {
+        let markdown = super::document::format_of(path) == super::document::Format::Markdown;
+        let other = if markdown { Cmd::ShowPreview } else { Cmd::ShowEdit };
+        commands.retain(|cmd| *cmd != other);
+    }
     // A daemon's settings file is outside every root: it has no path or
     // folder here, starts nothing, and saves only in place.
     if let Item::File { path, .. } = item
@@ -1784,15 +1807,15 @@ pub fn applies(cmd: Cmd, kind: Kind, item: &Item) -> bool {
 /// A context menu's entries for a target, in groups a separator line
 /// divides, in the order of spec 019's Context menus table: at most
 /// [`CONTEXT_MOST`], then More…. Source text starts with Cut, Copy and
-/// Paste (019 questions 03, 3), Preview text with Copy and Copy as
-/// Markdown, Diff text with Copy (020 Phase 03), an agent or shell with
+/// Paste (019 questions 03, 3), Edit's with Copy as text among them,
+/// Preview and Diff text with Copy (020 Phase 03), an agent or shell with
 /// Copy (020 Phase 04); commands that do not apply to the item are left
 /// out.
 pub fn context(kind: Kind, item: &Item) -> Vec<Vec<Cmd>> {
     use Cmd::{
-        ActivateProject, AddComment, AddFolder, AddWorkspace, CloseOthers, CloseView, Copy, CopyAsMarkdown, CopyPath,
-        DiscardScratch, EndSession, ForgetWorkspace, KeepOpen, LayoutMenu, MovePanel, MoveSession, MoveTo, MoveToTrash,
-        NewAgentHere, NewFileHere, NewFolder, NewProject, NewShellHere, Open, OpenToSide, Reconnect, RemoveFromProject,
+        ActivateProject, AddComment, AddFolder, AddWorkspace, CloseOthers, CloseView, Copy, CopyPath, DiscardScratch,
+        EndSession, ForgetWorkspace, KeepOpen, LayoutMenu, MovePanel, MoveSession, MoveTo, MoveToTrash, NewAgentHere,
+        NewFileHere, NewFolder, NewProject, NewShellHere, Open, OpenToSide, Reconnect, RemoveFromProject,
         RemoveProject, RemoveSession, RemoveWorkspace, Rename, RenameProject, RenameSession, RenameWorkspace,
         ResumeSession, RevealInFiles, ScrollHistory, ShowAllFiles, ShowChanges, ShowHiddenFiles, SplitDown, SplitRight,
         ToggleCheckbox, WorkspaceSettings,
@@ -1830,8 +1853,8 @@ pub fn context(kind: Kind, item: &Item) -> Vec<Vec<Cmd>> {
             vec![DiscardScratch],
         ],
         Kind::Source => vec![CLIPBOARD.to_vec(), text],
-        Kind::Diff => vec![vec![Copy], text],
-        Kind::Preview => vec![vec![Copy, CopyAsMarkdown], vec![ToggleCheckbox, AddComment], text],
+        Kind::Edit => vec![EDIT.to_vec(), vec![ToggleCheckbox, AddComment], vec![NewAgentHere, NewShellHere]],
+        Kind::Preview | Kind::Diff => vec![vec![Copy], text],
         Kind::Empty => vec![text, vec![LayoutMenu]],
         Kind::Filter => vec![vec![ShowAllFiles, ShowChanges, ShowHiddenFiles], vec![NewFileHere, NewFolder]],
         Kind::Result => vec![vec![Open, OpenToSide], vec![CopyPath, RevealInFiles]],
@@ -1961,7 +1984,8 @@ mod tests {
             (Kind::Tab, session),
             (Kind::Tab, Item::None),
             (Kind::Source, file.clone()),
-            (Kind::Preview, file.clone()),
+            (Kind::Edit, file.clone()),
+            (Kind::Preview, Item::File { workspace: workspace(), path: "/s/data.json".into() }),
             (Kind::Diff, file.clone()),
             (Kind::Empty, Item::None),
             (Kind::Filter, Item::Files { workspace: workspace(), project: id("p1") }),
@@ -2027,9 +2051,17 @@ mod tests {
             [vec!["Cut", "Copy", "Paste"], vec!["New file here", "New agent here", "New shell here"]]
         );
         assert_eq!(
-            labels(Kind::Preview, &file)[..2],
-            [vec!["Copy", "Copy as Markdown"], vec!["Toggle checkbox", "Add comment here"]]
+            labels(Kind::Edit, &file)[..2],
+            [vec!["Cut", "Copy", "Copy as text", "Paste"], vec!["Toggle checkbox", "Add comment here"]]
         );
+        let data = Item::File { workspace: "alpha".into(), path: "/s/data.json".into() };
+        assert_eq!(labels(Kind::Preview, &data)[0], ["Copy"]);
+        // A Markdown file has Edit, any other Preview.
+        let shows = |item| {
+            let more = context_more(Kind::Source, item);
+            (more.contains(&Cmd::ShowEdit), more.contains(&Cmd::ShowPreview))
+        };
+        assert_eq!((shows(&file), shows(&data)), ((true, false), (false, true)));
         assert_eq!(labels(Kind::Diff, &file)[0], ["Copy"]);
         assert_eq!(
             labels(Kind::Empty, &Item::None),
@@ -2080,7 +2112,7 @@ mod tests {
             Item::File { workspace: "alpha".into(), path: crate::tui::document::scratch_path("p1", "Scratch-1") };
         for (kind, item) in [
             (Kind::Source, &file),
-            (Kind::Preview, &file),
+            (Kind::Edit, &file),
             (Kind::Diff, &file),
             (Kind::Tab, &file),
             (Kind::Tab, &scratch),

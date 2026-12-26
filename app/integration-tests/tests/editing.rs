@@ -110,11 +110,11 @@ fn source_copies_through_osc_52_cuts_in_one_step_and_a_paste_replaces_the_select
     });
 }
 
-/// Clipboard 5 against a real daemon, with no clipboard: Preview's
-/// selection goes out as OSC 52 as rendered, without Markdown markers, and
-/// Copy as Markdown sends the source lines behind it.
+/// Spec 024 against a real daemon, with no clipboard: Edit's selection goes
+/// out as OSC 52 as the source it is, and Copy as text sends what is shown,
+/// without Markdown's markers.
 #[test]
-fn preview_copies_rendered_text_and_copy_as_markdown_the_source_lines_through_osc_52() {
+fn edit_copies_the_source_and_copy_as_text_what_is_shown_through_osc_52() {
     let alpha = World::new();
     let _daemon = serve(&alpha, settings());
     let secret = alpha.mint();
@@ -157,11 +157,10 @@ fn preview_copies_rendered_text_and_copy_as_markdown_the_source_lines_through_os
         let tab = app.panels().find(&file).unwrap();
         let target =
             Target { item: Item::File { workspace: "alpha".into(), path: path.clone() }, tab: Some(tab), group: None };
-        driver.drive(&mut app, &mut updates, "the Preview", |app| screen(app).contains("Some bold words.")).await;
+        driver.drive(&mut app, &mut updates, "the text", |app| screen(app).contains("Some bold words.")).await;
         assert_eq!(app.presentation_of(&file), Presentation::Preview);
 
-        // From `bold` to the end: no `**`, bullet or checkbox, the table's
-        // cells separated by tabs.
+        // From `**bold**` to the end.
         press(&mut app, &mut driver, KeyCode::Home, KeyModifiers::CONTROL);
         press(&mut app, &mut driver, KeyCode::Down, KeyModifiers::NONE);
         press(&mut app, &mut driver, KeyCode::Down, KeyModifiers::NONE);
@@ -169,13 +168,14 @@ fn preview_copies_rendered_text_and_copy_as_markdown_the_source_lines_through_os
         press(&mut app, &mut driver, KeyCode::Right, KeyModifiers::NONE);
         press(&mut app, &mut driver, KeyCode::End, KeyModifiers::CONTROL | KeyModifiers::SHIFT);
         press(&mut app, &mut driver, KeyCode::Char('c'), KeyModifiers::CONTROL);
-        assert_eq!(driver.take_copies(), ["bold words.\n\na task\n\na\tb\n1\t2"]);
+        assert_eq!(driver.take_copies(), ["**bold** words.\n\n- [ ] a task\n\n| a | b |\n| - | - |\n| 1 | 2 |\n"]);
         assert_eq!(app.notice(), Some("Copied the selection through the terminal (OSC 52)"));
 
-        // Copy as Markdown: the source lines behind the same selection.
-        let effects = app.invoke(Cmd::CopyAsMarkdown, target);
+        // Copy as text: no `**`, bullet or checkbox, the table's cells
+        // separated by tabs.
+        let effects = app.invoke(Cmd::CopyAsText, target);
         driver.perform(&mut app, effects);
-        assert_eq!(driver.take_copies(), ["Some **bold** words.\n\n- [ ] a task\n\n| a | b |\n| - | - |\n| 1 | 2 |"]);
+        assert_eq!(driver.take_copies(), ["bold words.\n\na task\n\na\tb\n1\t2"]);
         assert_eq!(app.docs()[&("alpha".to_string(), path.clone())].state, State::Following, "nothing edited");
         drop(commands);
     });
@@ -187,7 +187,7 @@ fn open_readme(tty: &scryne_integration_tests::Tty) {
     tty.wait_for("FILES");
     tty.click(tty.wait_for("· README.md").locate("README.md"));
     tty.key(Key::Enter);
-    tty.wait_for("Source │ Preview │ Diff   Following file");
+    tty.wait_for("≡ Source │ ± Diff    Following file");
     tty.wait_for("A fixture repository for the Scry TUI");
 }
 
@@ -240,6 +240,31 @@ fn a_long_markdown_line_is_read_whole_in_source_and_edited_as_one_line() {
     tty.key(Key::Ctrl('s'));
     tty.wait_for("Following file");
     assert_eq!(std::fs::read_to_string(&readme).unwrap(), format!("{question} Yes.\n\nAfter.\n"));
+}
+
+/// Spec 024 acceptance 3 in the built `scry tui`: a click in a formatted
+/// paragraph opens its line as source where it was clicked, what is typed
+/// lands there, and Save changes those bytes of the file and no others.
+#[test]
+fn typing_in_a_formatted_paragraph_saves_only_what_was_typed() {
+    let sandbox = Sandbox::new();
+    let readme = sandbox.alpha.work.join("atlas").join("README.md");
+    // Bytes a formatter would tidy: a trailing space, `*` and `+` bullets,
+    // an uneven table, a tab and no last line break.
+    let before = "Title\n=====\n\nA fixture repository for the Scry TUI \n\n*  one\n+ two\n\n\nSome **bold** words.\n\n|a|b|\n|-|:-:|\n| 1|2 |\n\n\tcode\n\nlast";
+    std::fs::write(&readme, before).unwrap();
+    let tty = sandbox.started(120, 32);
+    open_readme(&tty);
+    let shot = tty.wait_for("Some bold words.");
+    tty.click(shot.locate("words."));
+    let shot = tty.wait_for("Some **bold** words.");
+    assert!(!shot.contains("====="), "only the cursor's line is source:\n{}", shot.text());
+    tty.type_text("typed ");
+    tty.wait_for("Some **bold** typed words.");
+    tty.key(Key::Ctrl('s'));
+    tty.wait_for("Saved README.md");
+    let saved = std::fs::read(&readme).unwrap();
+    assert_eq!(saved, before.replace("** words", "** typed words").into_bytes());
 }
 
 /// The rows of `shot` holding each of `entries`, one after another.

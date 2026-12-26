@@ -19,6 +19,8 @@ use crate::tui::model::fixtures::*;
 use crate::tui::model::{Link, Message, Update, Workspace};
 use crate::tui::render::{self, Done, Limits};
 
+mod edit;
+
 pub(crate) const CHECKER: &[u8] = include_bytes!("../../../../../integration-tests/fixtures/repo/images/checker.png");
 
 pub(crate) fn rows() -> Vec<scryne_protocol::types::Row> {
@@ -190,7 +192,7 @@ fn following_file_refreshes_by_the_timings_without_taking_focus() {
     assert_eq!(segments(&location), ["README.md"]);
     let shown = draw(&mut app);
     assert!(shown.contains("Title") && shown.contains("First version."), "{shown}");
-    assert!(shown.contains("Following file") && shown.contains(" Preview "), "{shown}");
+    assert!(shown.contains("Following file") && shown.contains(" Edit "), "{shown}");
 
     app.focus_group("projects");
     let start = app.now();
@@ -258,7 +260,7 @@ fn preview_pictures_images_and_diagrams_and_shows_fallbacks_with_reasons() {
     assert_eq!(reads(&settle(&mut app)).len(), 0, "each image is read once");
     let shown = draw(&mut app);
     assert!(shown.contains('▀') || shown.contains('▄'), "the checker and the diagram as half blocks:\n{shown}");
-    assert!(shown.contains("external image; Preview never fetches"), "{shown}");
+    assert!(shown.contains("external image; it is never fetched"), "{shown}");
     assert!(shown.contains("/s/atlas/images/missing.png could not be read: no such file"), "{shown}");
     assert!(shown.contains("/outside.png is not under a registered root of alpha"), "{shown}");
     assert!(!shown.contains("A --> B"), "the diagram is a picture:\n{shown}");
@@ -514,8 +516,8 @@ fn source_preview_and_diff_present_one_document() {
             .any(|effect| matches!(effect, Effect::Link(0, Command::Files(FileCommand::Diff { target: "index", .. })))),
         "{effects:?}"
     );
-    // Back in Preview, still at the text it showed.
-    app.invoke(Cmd::ShowPreview, target(&app, "/s/atlas/README.md"));
+    // Back in Edit, still at the text it showed.
+    app.invoke(Cmd::ShowEdit, target(&app, "/s/atlas/README.md"));
     settle(&mut app);
     assert!(draw(&mut app).contains(&format!("Paragraph {top}.")));
 }
@@ -566,7 +568,7 @@ fn the_presentation_switch_is_a_control_that_hovers_and_switches_on_click() {
     let mut app = app();
     opened(&mut app, "/s/atlas/README.md", "# Notes\n\nText.\n");
     let shown = draw(&mut app);
-    assert!(shown.contains("┃  ≡ Source │ ◉ Preview │ ± Diff    Following file"), "a segmented control: {shown}");
+    assert!(shown.contains("┃  ◉ Edit │ ≡ Source │ ± Diff    Following file"), "a segmented control: {shown}");
     let cell = |app: &mut App, choice: Presentation| {
         let rect = segment(app, choice);
         buffer(app)[(rect.x + 1, rect.y)].style()
@@ -1034,9 +1036,9 @@ fn press_with(
     app.key(crossterm::event::KeyEvent::new(code, modifiers))
 }
 
-/// The caret of the shown document's view as it presents it.
-fn caret_of(app: &App, presentation: Presentation) -> &super::super::buffer::Buffer {
-    text::current(&app.docs()[&shown_key()], presentation).expect("a caret")
+/// The text's cursor and selection, which Edit moves.
+fn caret_of(app: &App) -> &super::super::buffer::Buffer {
+    text::current(&app.docs()[&shown_key()], Showing::Edit).expect("a caret")
 }
 
 /// What Copy (Ctrl+C) sends out, if anything.
@@ -1048,13 +1050,13 @@ fn copied(app: &mut App, cmd: Cmd) -> Option<String> {
     })
 }
 
-/// Puts the cursor at the start of the Preview line holding `needle`.
+/// Puts Edit's cursor at the first `needle` of the source.
 fn caret_to(app: &mut App, needle: &str) {
     let doc = app.documents_mut().get_mut(&shown_key()).unwrap();
-    let buffer = text::preview(doc).unwrap();
+    let buffer = doc.buffer.as_mut().unwrap();
     let at = buffer.text().find(needle).unwrap_or_else(|| panic!("no {needle}"));
-    let line = buffer.position(at).0;
-    buffer.set_cursor(buffer.line_start(line));
+    buffer.set_cursor(at);
+    doc.placed = true;
 }
 
 fn cell_at(app: &mut App, needle: &str) -> (u16, u16) {
@@ -1069,13 +1071,12 @@ fn mouse_with(app: &mut App, kind: crossterm::event::MouseEventKind, (column, ro
     app.mouse(crossterm::event::MouseEvent { kind, column, row, modifiers });
 }
 
-/// Selection 1, 4 and 5 in Preview: the cursor keys move through the text
-/// shown, Shift extends, Ctrl moves by word, Ctrl+A selects all; Copy
-/// gives the rendered text without Markdown markers, a table's cells
-/// separated by tabs and the image as its alt text; Space and Enter act on
-/// the cursor's block.
+/// Selection 1, 4 and 5 in Edit: the cursor keys move through the source,
+/// Shift extends, Ctrl moves by word, Ctrl+A selects all; Copy gives the
+/// source, and Copy as text what is shown for it, a table's cells
+/// separated by tabs and the image as its alt text.
 #[test]
-fn preview_keys_move_a_cursor_through_the_text_and_select_as_source_does() {
+fn edit_keys_move_the_cursor_through_the_source_and_select_as_source_does() {
     use crossterm::event::{KeyCode, KeyModifiers};
     let (none, shift, ctrl) = (KeyModifiers::NONE, KeyModifiers::SHIFT, KeyModifiers::CONTROL);
     let both = KeyModifiers::CONTROL | KeyModifiers::SHIFT;
@@ -1084,94 +1085,69 @@ fn preview_keys_move_a_cursor_through_the_text_and_select_as_source_does() {
     assert_eq!(app.notice(), Some("Copy: select text first"));
     press_with(&mut app, KeyCode::Home, ctrl);
     press_with(&mut app, KeyCode::End, shift);
-    assert_eq!(copied(&mut app, Cmd::Copy).as_deref(), Some("Notes"), "the heading without its #");
-    assert_eq!(caret_of(&app, Presentation::Preview).position(caret_of(&app, Presentation::Preview).cursor()), (0, 5));
+    assert_eq!(copied(&mut app, Cmd::Copy).as_deref(), Some("# Notes"));
+    assert_eq!(copied(&mut app, Cmd::CopyAsText).as_deref(), Some("Notes"), "the heading without its #");
 
     // By word, with and without Shift.
     caret_to(&mut app, "Some");
     press_with(&mut app, KeyCode::Right, both);
     press_with(&mut app, KeyCode::Right, both);
-    assert_eq!(copied(&mut app, Cmd::Copy).as_deref(), Some("Some bold"), "no ** around bold");
+    assert_eq!(copied(&mut app, Cmd::Copy).as_deref(), Some("Some **"));
     press_with(&mut app, KeyCode::Right, ctrl);
     press_with(&mut app, KeyCode::Left, ctrl);
-    let caret = caret_of(&app, Presentation::Preview);
-    assert_eq!((caret.position(caret.cursor()).1, caret.selection()), (10, None), "at `text`, nothing selected");
+    assert_eq!((caret_of(&app).position(caret_of(&app).cursor()).1, caret_of(&app).selection()), (7, None));
     press_with(&mut app, KeyCode::Right, shift);
     press_with(&mut app, KeyCode::Left, both);
     assert_eq!(copied(&mut app, Cmd::Copy).as_deref(), None, "back where it started: nothing selected");
     press_with(&mut app, KeyCode::End, none);
     press_with(&mut app, KeyCode::Home, shift);
-    assert_eq!(copied(&mut app, Cmd::Copy).as_deref(), Some("Some bold text and a link (x) here."));
+    assert_eq!(copied(&mut app, Cmd::Copy).as_deref(), Some("Some **bold** text and a [link](x) here."));
+    assert_eq!(copied(&mut app, Cmd::CopyAsText).as_deref(), Some("Some bold text and a link (x) here."));
 
-    // Up and Down by line, a list's bullets and checkbox left out.
-    caret_to(&mut app, "one");
+    // Up and Down by row; pages to the ends.
+    caret_to(&mut app, "- [ ] one");
     press_with(&mut app, KeyCode::Down, shift);
     press_with(&mut app, KeyCode::End, shift);
-    assert_eq!(copied(&mut app, Cmd::Copy).as_deref(), Some("one\ntwo"));
-    press_with(&mut app, KeyCode::Up, none);
-    press_with(&mut app, KeyCode::Up, shift);
+    assert_eq!(copied(&mut app, Cmd::Copy).as_deref(), Some("- [ ] one\n- two"));
+    assert_eq!(copied(&mut app, Cmd::CopyAsText).as_deref(), Some("one\ntwo"), "no bullets or checkbox");
     press_with(&mut app, KeyCode::PageDown, shift);
     press_with(&mut app, KeyCode::PageUp, shift);
-    let caret = caret_of(&app, Presentation::Preview);
-    assert_eq!(caret.position(caret.cursor()).0, 0, "PageDown went to the last line and PageUp to the first");
+    assert_eq!(caret_of(&app).position(caret_of(&app).cursor()).0, 0, "the first line");
     press_with(&mut app, KeyCode::End, both);
-    let caret = caret_of(&app, Presentation::Preview);
-    assert_eq!(caret.position(caret.cursor()), (caret.lines() - 1, 5), "Ctrl+Shift+End: the end of `Last.`");
+    assert_eq!(caret_of(&app).cursor(), SHOWN.len(), "Ctrl+Shift+End: the end of the text");
 
     // Across a list, a table and an image.
     caret_to(&mut app, "two");
     press_with(&mut app, KeyCode::End, both);
-    assert_eq!(copied(&mut app, Cmd::Copy).as_deref(), Some("two\n\na\tb\n1\t2\n\nalt text\n\nLast."));
+    assert_eq!(copied(&mut app, Cmd::CopyAsText).as_deref(), Some("two\n\na\tb\n1\t2\n\nalt text\n\nLast."));
     press_with(&mut app, KeyCode::Char('a'), ctrl);
-    let all = copied(&mut app, Cmd::Copy).unwrap();
+    assert_eq!(copied(&mut app, Cmd::Copy).as_deref(), Some(SHOWN));
+    let all = copied(&mut app, Cmd::CopyAsText).unwrap();
     assert!(all.starts_with("Notes\n\nSome bold") && all.ends_with("Last."), "{all}");
     assert!(!all.contains("**") && !all.contains("[ ]") && !all.contains('#'), "{all}");
     assert_eq!(app.docs()[&shown_key()].state, State::Following, "selecting edits nothing");
-
-    // Space and Enter act on the cursor's block, as the selected row's before.
-    caret_to(&mut app, "one");
-    press_with(&mut app, KeyCode::Right, none);
-    press_with(&mut app, KeyCode::Char(' '), none);
-    assert!(app.docs()[&shown_key()].text().unwrap().contains("- [x] one"));
-    settle(&mut app);
-    caret_to(&mut app, "Some");
-    press_with(&mut app, KeyCode::Enter, none);
-    let Some(super::super::app::Overlay::Comment(comment)) = app.overlay() else { panic!("{:?}", app.overlay()) };
-    let block = &SHOWN[comment.target.source.clone()];
-    assert!(block.starts_with("Some **bold**"), "{block}");
 }
 
-/// Copy as Markdown copies the source lines behind Preview's selection;
-/// Cut and Paste stay Source's; the menus start with the copies.
+/// Copy as text is Edit's; the menus start with the clipboard's commands.
 #[test]
-fn copy_as_markdown_gives_the_source_lines_and_the_menus_start_with_copy() {
+fn copy_as_text_is_for_edit_and_the_menus_start_with_the_clipboard() {
     use crate::tui::commands::Kind;
-    use crossterm::event::{KeyCode, KeyModifiers};
     let mut app = shown_app();
-    caret_to(&mut app, "two");
-    press_with(&mut app, KeyCode::Right, KeyModifiers::SHIFT);
-    press_with(&mut app, KeyCode::Down, KeyModifiers::SHIFT);
-    press_with(&mut app, KeyCode::Down, KeyModifiers::SHIFT);
-    assert_eq!(copied(&mut app, Cmd::Copy).as_deref(), Some("two\n\na"));
-    assert_eq!(copied(&mut app, Cmd::CopyAsMarkdown).as_deref(), Some("- two\n\n| a | b |"));
-    let preview = target(&app, SHOWN_PATH);
-    for cmd in [Cmd::Cut, Cmd::Paste] {
-        assert!(app.check(cmd, &preview).unwrap_err().contains("use Source"), "{cmd:?}");
-    }
-    let menu = |app: &App| crate::tui::commands::context(app.context_kind(&target(app, SHOWN_PATH)), &preview.item);
-    assert_eq!(app.context_kind(&preview), Kind::Preview);
-    assert_eq!(menu(&app)[0], [Cmd::Copy, Cmd::CopyAsMarkdown]);
+    let document = target(&app, SHOWN_PATH);
+    let menu = |app: &App| crate::tui::commands::context(app.context_kind(&target(app, SHOWN_PATH)), &document.item);
+    assert_eq!(app.context_kind(&document), Kind::Edit);
+    assert_eq!(menu(&app)[0], [Cmd::Cut, Cmd::Copy, Cmd::CopyAsText, Cmd::Paste]);
     app.invoke(Cmd::ShowSource, target(&app, SHOWN_PATH));
     settle(&mut app);
-    assert!(app.check(Cmd::CopyAsMarkdown, &preview).unwrap_err().contains("from Preview"));
+    assert!(app.check(Cmd::CopyAsText, &document).unwrap_err().contains("from Edit"));
     assert_eq!(menu(&app)[0], [Cmd::Cut, Cmd::Copy, Cmd::Paste]);
 }
 
-/// Selection 2 and 5 in Preview: a drag selects without moving the tab, a
+/// Selection 2 and 5 in Edit: a drag selects without moving the tab, a
 /// double-click a word, a triple-click a line, Shift+click extends, a
 /// right-click inside the selection keeps it.
 #[test]
-fn preview_mouse_drags_double_triple_and_shift_clicks_select() {
+fn edit_mouse_drags_double_triple_and_shift_clicks_select() {
     use crossterm::event::{MouseButton, MouseEventKind};
     let (down, drag, up) = (
         MouseEventKind::Down(MouseButton::Left),
@@ -1180,53 +1156,45 @@ fn preview_mouse_drags_double_triple_and_shift_clicks_select() {
     );
     let mut app = shown_app();
     let tabs = app.panels().tabs.clone();
-    let (x, y) = cell_at(&mut app, "Some bold");
-    let (_, two) = cell_at(&mut app, "two");
-    mouse_with(&mut app, down, (x + 5, y), false);
-    mouse_with(&mut app, drag, (x + 2, two), false);
+    let (x, y) = cell_at(&mut app, "bold text");
+    let two = cell_at(&mut app, "two");
+    mouse_with(&mut app, down, (x, y), false);
+    mouse_with(&mut app, drag, (two.0 + 1, two.1), false);
     assert!(matches!(app.dragging(), Some(crate::tui::app::Drag::Select { .. })), "{:?}", app.dragging());
-    mouse_with(&mut app, drag, (x + 7, two), false);
-    mouse_with(&mut app, up, (x + 7, two), false);
-    assert_eq!(copied(&mut app, Cmd::Copy).as_deref(), Some("bold text and a link (x) here.\n\none\ntwo"));
+    mouse_with(&mut app, drag, (two.0 + 3, two.1), false);
+    mouse_with(&mut app, up, (two.0 + 3, two.1), false);
+    assert_eq!(copied(&mut app, Cmd::Copy).as_deref(), Some("bold** text and a [link](x) here.\n\n- [ ] one\n- two"));
     assert_eq!(app.panels().tabs, tabs, "a drag in the text moves no tab");
 
-    mouse_with(&mut app, down, (x + 6, y), false);
-    mouse_with(&mut app, up, (x + 6, y), false);
-    assert_eq!(copied(&mut app, Cmd::Copy), None, "a click clears the selection");
-    mouse_with(&mut app, down, (x + 6, y), false);
-    mouse_with(&mut app, up, (x + 6, y), false);
-    assert_eq!(copied(&mut app, Cmd::Copy).as_deref(), Some("bold"), "double-click");
-    // A right-click inside the selection keeps it for its menu.
-    app.mouse(crossterm::event::MouseEvent {
-        kind: MouseEventKind::Down(MouseButton::Right),
-        column: x + 6,
-        row: y,
-        modifiers: crossterm::event::KeyModifiers::NONE,
-    });
-    app.close_overlay();
-    assert_eq!(copied(&mut app, Cmd::Copy).as_deref(), Some("bold"));
-    // Later, three clicks in a row.
-    let later = app.now() + Duration::from_secs(2);
-    app.set_now(later);
-    mouse_with(&mut app, down, (x + 6, y), false);
-    mouse_with(&mut app, up, (x + 6, y), false);
-    mouse_with(&mut app, down, (x + 6, y), false);
-    mouse_with(&mut app, up, (x + 6, y), false);
-    mouse_with(&mut app, down, (x + 6, y), false);
-    mouse_with(&mut app, up, (x + 6, y), false);
-    assert_eq!(copied(&mut app, Cmd::Copy).as_deref(), Some("Some bold text and a link (x) here.\n"), "triple-click");
+    let (x, y) = cell_at(&mut app, "bold text");
+    for clicks in ["", "bold", "Some **bold** text and a [link](x) here.\n"] {
+        mouse_with(&mut app, down, (x + 1, y), false);
+        mouse_with(&mut app, up, (x + 1, y), false);
+        assert_eq!(copied(&mut app, Cmd::Copy).unwrap_or_default(), clicks);
+        if clicks == "bold" {
+            // A right-click inside the selection keeps it for its menu.
+            let bold = cell_at(&mut app, "bold");
+            mouse_with(&mut app, MouseEventKind::Down(MouseButton::Right), (bold.0 + 1, bold.1), false);
+            app.close_overlay();
+            assert_eq!(copied(&mut app, Cmd::Copy).as_deref(), Some("bold"));
+            // Later, three clicks in a row.
+            let later = app.now() + Duration::from_secs(2);
+            app.set_now(later);
+            for _ in 0..2 {
+                mouse_with(&mut app, down, (x + 1, y), false);
+                mouse_with(&mut app, up, (x + 1, y), false);
+            }
+        }
+    }
 
     // Shift+click extends from the cursor, here across the image.
-    let (lx, ly) = cell_at(&mut app, "Last.");
     let (tx, ty) = cell_at(&mut app, "1 │ 2");
     mouse_with(&mut app, down, (tx + 4, ty), false);
     mouse_with(&mut app, up, (tx + 4, ty), false);
+    let (lx, ly) = cell_at(&mut app, "Last.");
     mouse_with(&mut app, down, (lx + 4, ly), true);
-    assert_eq!(
-        copied(&mut app, Cmd::Copy).as_deref(),
-        Some("2\n\nalt text\n\nLast"),
-        "the cell whole, the image whole"
-    );
+    assert_eq!(copied(&mut app, Cmd::Copy).as_deref(), Some("2 |\n\n![alt text](pic.png)\n\nLast"));
+    assert_eq!(copied(&mut app, Cmd::CopyAsText).as_deref(), Some("2\n\nalt text\n\nLast"));
 }
 
 /// Diff: the cursor keys and the mouse select its lines as shown, and Copy
@@ -1257,7 +1225,7 @@ fn diff_keys_and_mouse_select_and_copy_its_lines() {
     assert_eq!(copied(&mut app, Cmd::Copy).as_deref(), Some(patch.trim_end()));
     let diff = target(&app, SHOWN_PATH);
     assert!(app.check(Cmd::Cut, &diff).unwrap_err().contains("use Source"));
-    assert!(app.check(Cmd::CopyAsMarkdown, &diff).is_err());
+    assert!(app.check(Cmd::CopyAsText, &diff).is_err());
 
     // A double-click selects a word of a line; a drag runs across lines.
     let (x, y) = cell_at(&mut app, "-# Old title");
@@ -1280,10 +1248,9 @@ fn diff_keys_and_mouse_select_and_copy_its_lines() {
     assert!(draw(&mut app).contains("1 of 1"));
 }
 
-/// The cursor is drawn on `cursor` and the selection on `selection` in
-/// Preview, over a visual in the column left of it, and in Diff.
+/// The selection is drawn on `selection` in Edit, over a visual too.
 #[test]
-fn preview_and_diff_draw_the_cursor_and_the_selection_on_their_roles() {
+fn edit_draws_the_selection_on_its_role() {
     use crossterm::event::{KeyCode, KeyModifiers};
     use style::Role as Paint;
     let mut app = coloured();
@@ -1291,13 +1258,13 @@ fn preview_and_diff_draw_the_cursor_and_the_selection_on_their_roles() {
     let on = |cell: &ratatui::buffer::Cell, role: Style| {
         role.bg.is_none_or(|bg| cell.bg == bg) && cell.modifier.contains(role.add_modifier)
     };
-    let (selection, cursor) = (app.styles().of(Paint::Selection), app.styles().of(Paint::Cursor));
+    let selection = app.styles().of(Paint::Selection);
     caret_to(&mut app, "Some");
     press_with(&mut app, KeyCode::Right, KeyModifiers::CONTROL | KeyModifiers::SHIFT);
-    let (x, y) = cell_at(&mut app, "Some bold");
+    let (x, y) = cell_at(&mut app, "Some **bold");
     let drawn = buffer(&mut app);
     assert!((0..4).all(|dx| on(&drawn[(x + dx, y)], selection)), "`Some` selected");
-    assert!(on(&drawn[(x + 4, y)], cursor) && !on(&drawn[(x + 5, y)], selection), "the cursor after it");
+    assert!(!on(&drawn[(x + 4, y)], selection));
     // The image, selected whole: the column left of its rows.
     caret_to(&mut app, "two");
     press_with(&mut app, KeyCode::End, KeyModifiers::CONTROL | KeyModifiers::SHIFT);
@@ -1307,52 +1274,41 @@ fn preview_and_diff_draw_the_cursor_and_the_selection_on_their_roles() {
     assert!(on(&drawn[(fx, fy - 1)], selection), "its note");
 }
 
-/// Find in Preview matches a diagram's stand-in text where it is drawn as
-/// text (020 Phase 12, from the walkthrough: README's flowchart): the
-/// diagram is a match, selected whole and highlighted, beside the
-/// paragraph's; drawn as a picture, it is not.
+/// Find in Edit matches a diagram in its source, which opens, whether it
+/// is drawn as text or as a picture.
 #[test]
-fn find_in_preview_matches_a_diagrams_stand_in_text_where_it_is_drawn() {
+fn find_in_edit_matches_a_diagram_in_its_source() {
     use crossterm::event::{KeyCode, KeyModifiers};
     let path = "/s/atlas/README.md";
     let markdown =
         "# Flow\n\nThe Navigator lists.\n\n```mermaid\nflowchart LR\n  A[Navigator] --> B\n```\n\nThe end.\n";
     let mut app = coloured();
     opened(&mut app, path, markdown);
-    let key: DocKey = ("alpha".into(), path.into());
-    app.invoke(Cmd::ToggleGraphics, target(&app, path));
-    settle(&mut app);
-    assert!(draw(&mut app).contains("A[Navigator] --> B"), "graphics off: the diagram's text");
-    press_with(&mut app, KeyCode::Char('f'), KeyModifiers::CONTROL);
-    for c in "navigator".chars() {
-        press_with(&mut app, KeyCode::Char(c), KeyModifiers::NONE);
+    for graphics in [true, false] {
+        if !graphics {
+            app.invoke(Cmd::ToggleGraphics, target(&app, path));
+        }
+        settle(&mut app);
+        press_with(&mut app, KeyCode::Home, KeyModifiers::CONTROL);
+        press_with(&mut app, KeyCode::Char('f'), KeyModifiers::CONTROL);
+        for c in "navigator".chars() {
+            press_with(&mut app, KeyCode::Char(c), KeyModifiers::NONE);
+        }
+        assert!(draw(&mut app).contains("1 of 2"), "the paragraph's and the diagram's");
+        press_with(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+        let shown = draw(&mut app);
+        assert!(shown.contains("2 of 2") && shown.contains("```mermaid"), "{shown}");
+        let (x, y) = cell_at(&mut app, "  A[Navigator] --> B");
+        let selection = app.styles().of(style::Role::Selection).bg.unwrap();
+        assert_eq!(buffer(&mut app)[(x + 4, y)].bg, selection);
+        press_with(&mut app, KeyCode::Esc, KeyModifiers::NONE);
     }
-    assert!(draw(&mut app).contains("1 of 2"), "the paragraph's and the diagram's");
-    press_with(&mut app, KeyCode::Enter, KeyModifiers::NONE);
-    assert!(draw(&mut app).contains("2 of 2"));
-    let doc = app.documents_mut().get_mut(&key).unwrap();
-    let caret = text::preview(doc).unwrap();
-    let selected = caret.selection().map(|range| caret.text()[range].to_string());
-    assert_eq!(selected, Some(text::VISUAL.to_string()), "the diagram, selected whole");
-    let (x, y) = cell_at(&mut app, "A[Navigator]");
-    let drawn = buffer(&mut app);
-    let selection = app.styles().of(style::Role::Selection);
-    assert!(selection.bg.is_none_or(|bg| drawn[(x, y)].bg == bg), "its stand-in text is selected");
-
-    // Drawn as a picture, the diagram has no text to match.
-    press_with(&mut app, KeyCode::Esc, KeyModifiers::NONE);
-    app.invoke(Cmd::ToggleGraphics, target(&app, path));
-    settle(&mut app);
-    let shown = draw(&mut app);
-    assert!(!shown.contains("A[Navigator]"), "{shown}");
-    press_with(&mut app, KeyCode::Char('f'), KeyModifiers::CONTROL);
-    assert!(draw(&mut app).contains("1 of 1"));
 }
 
-/// 020 Find and replace 4: find in Preview matches the rendered text and
-/// scrolls to the block holding the match.
+/// 020 Find and replace 4: find in Edit scrolls to the match, whose line
+/// opens.
 #[test]
-fn find_in_preview_scrolls_to_the_block_holding_the_match() {
+fn find_in_edit_scrolls_to_the_match() {
     use crossterm::event::{KeyCode, KeyModifiers};
     let path = "/s/atlas/long.md";
     let paragraphs: Vec<String> = (1..=60).map(|n| format!("Paragraph {n}.")).collect();
@@ -1368,14 +1324,13 @@ fn find_in_preview_scrolls_to_the_block_holding_the_match() {
         press_with(&mut app, KeyCode::Char(c), KeyModifiers::NONE);
     }
     let shown = draw(&mut app);
-    assert!(shown.contains("The needle is here.") && shown.contains("1 of 1"), "{shown}");
+    assert!(shown.contains("The **needle** is here.") && shown.contains("1 of 1"), "{shown}");
     assert!(app.docs()[&key].scroll(Presentation::Preview) > 0, "scrolled down to it");
-    let doc = app.documents_mut().get_mut(&key).unwrap();
-    let caret = text::preview(doc).unwrap();
+    let caret = app.docs()[&key].buffer.as_ref().unwrap();
     let selected = caret.selection().map(|range| caret.text()[range].to_string());
-    assert_eq!(selected.as_deref(), Some("needle"), "the match is selected in the rendered text");
+    assert_eq!(selected.as_deref(), Some("needle"));
 
-    // Back to the top and Enter again: the same block, scrolled to again.
+    // Back to the top, and another.
     press_with(&mut app, KeyCode::Esc, KeyModifiers::NONE);
     press_with(&mut app, KeyCode::Home, KeyModifiers::CONTROL);
     draw(&mut app);

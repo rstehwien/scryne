@@ -31,7 +31,7 @@ use super::browse::host_path;
 use super::chrome;
 use super::commands::{Item, Target};
 use super::docview::text;
-use super::editing::{choice_dialog, shown_as};
+use super::editing::choice_dialog;
 use super::glyphs::{GlyphSet, width};
 use super::jobs::{self, Job, News, Searched, Work};
 use super::layout::Role as Routing;
@@ -383,10 +383,8 @@ impl App {
     /// The focused document's selection, when it is on one line.
     fn selected_line(&self) -> Option<String> {
         let Some(Resource::File { workspace, path }) = self.focused_resource() else { return None };
-        let doc = self.documents().get(&(workspace.clone(), path.clone()))?;
-        let shown =
-            shown_as(self.presentation_of(&Resource::File { workspace: workspace.clone(), path: path.clone() }), path);
-        let buffer = text::current(doc, shown)?;
+        let key = (workspace.clone(), path.clone());
+        let buffer = text::current(self.documents().get(&key)?, self.showing(&key))?;
         let range = buffer.selection()?;
         let selected = buffer.text().get(range)?;
         (!selected.is_empty() && !selected.contains(['\n', '\r'])).then(|| selected.to_string())

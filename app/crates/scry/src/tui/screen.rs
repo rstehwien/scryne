@@ -684,8 +684,8 @@ impl App {
                 let doc = self.documents().get(&(workspace.clone(), path.clone()));
                 let editable = doc.is_some_and(|doc| doc.editable().is_ok());
                 let finding = doc.and_then(|doc| doc.find.as_ref()).is_some_and(|find| find.active);
-                // Source, Preview and Diff each move a cursor through their
-                // text; an image's Preview only scrolls.
+                // Every view moves a cursor through its text; an image's
+                // Preview only scrolls.
                 let pictured = presentation == super::document::Presentation::Preview
                     && matches!(
                         super::document::format_of(path),
@@ -707,10 +707,8 @@ impl App {
                     "↑↓ move the cursor · Enter or a click on a marker folds · Ctrl+C copies"
                 } else if !editable || table {
                     "↑↓ move the cursor · Shift selects · Ctrl+C copies"
-                } else if super::editing::shows_source(presentation, path) {
+                } else if super::document::Showing::of(presentation, path).typed() {
                     "type to edit · Ctrl+S saves · Ctrl+Z undoes"
-                } else if presentation == super::document::Presentation::Preview {
-                    "↑↓ move the cursor · Space checkbox · Enter comment or reply · Ctrl+Z undoes"
                 } else {
                     "↑↓ move the cursor · Shift selects · Ctrl+C copies"
                 };
@@ -1119,7 +1117,7 @@ pub fn help_lines(styles: &Styles, keyboard: Keyboard) -> Vec<Line<'static>> {
             "Terminals keep their size until you resize the window, drag a divider, finish Resize split or run Fit; with another client in control, the size is refused: Take control, then Fit.",
         ),
         Line::from(
-            "Mouse: click a tab or view to focus it; click Source, Preview or Diff in a document's header to switch; drag a tab onto a group to move it, onto a group's tabs to place it among them, onto a group's right or bottom edge to split it; click a tab's × or middle-click the tab to close it, and ‹ › to scroll tabs that do not fit; drag a divider to resize; click a scrollbar's track to page and drag its thumb to scroll; the horizontal wheel scrolls sideways what has a bar along its bottom; right-click selects the row or block under the pointer and opens its context actions.",
+            "Mouse: click a tab or view to focus it; click Edit, Source, Preview or Diff in a document's header to switch; drag a tab onto a group to move it, onto a group's tabs to place it among them, onto a group's right or bottom edge to split it; click a tab's × or middle-click the tab to close it, and ‹ › to scroll tabs that do not fit; drag a divider to resize; click a scrollbar's track to page and drag its thumb to scroll; the horizontal wheel scrolls sideways what has a bar along its bottom; right-click selects the row or block under the pointer and opens its context actions.",
         ),
         Line::from("Every drag has a command: Move panel to group, Split right or down, Resize split."),
         Line::from(""),

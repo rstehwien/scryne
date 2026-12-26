@@ -2,8 +2,8 @@
 //! language chip.
 //!
 //! Go to line is the palette's `:` mode: `:42`, or `:42:7` with a column,
-//! moves Source's cursor there, or scrolls Preview to the block holding
-//! the line. Typing `:` after the palette's `>`, or first in Find file,
+//! moves the cursor of Source or Edit there, or scrolls Preview to the block
+//! holding the line. Typing `:` after the palette's `>`, or first in Find file,
 //! turns either into it; Backspace past its `:` lists commands again.
 //!
 //! A Find in files hit opens at its line and byte column: at once when
@@ -16,8 +16,9 @@
 use super::app::{App, Overlay, Pick, Point};
 use super::buffer::columns;
 use super::commands::{Cmd, Item, Target};
-use super::document::{self, DocKey, Format, Presentation};
-use super::editing::{key_resource, name_of, shown_as};
+use super::document::{self, DocKey, Format, Showing};
+use super::docview::{edit, text};
+use super::editing::{key_resource, name_of};
 use super::highlight;
 use super::palette::{Choice, Picker};
 
@@ -73,10 +74,10 @@ impl App {
         let binary = doc.binary(&key.1);
         let format = document::format_of(&key.1);
         match cmd {
-            Cmd::GoToLine => match shown_as(self.presentation_of(&key_resource(key)), &key.1) {
-                Presentation::Diff => Err("Go to line moves in Source and Preview; this shows Diff".into()),
-                Presentation::Preview if format.remote() => Err("a binary file has no lines".into()),
-                Presentation::Preview if !matches!(format, Format::Markdown | Format::Data | Format::Table) => {
+            Cmd::GoToLine => match self.showing(key) {
+                Showing::Diff => Err("Go to line moves in the file's text; this shows Diff".into()),
+                Showing::Preview if format.remote() => Err("a binary file has no lines".into()),
+                Showing::Preview if !matches!(format, Format::Data | Format::Table) => {
                     Err("an image has no lines; Source shows an SVG's text".into())
                 }
                 _ if binary => Err("a binary file has no lines".into()),
@@ -129,11 +130,10 @@ impl App {
                     label,
                     Pick::GoToLine { workspace: workspace.clone(), path: path.clone(), line, column },
                 );
-                let shown = shown_as(self.presentation_of(&key_resource(&(workspace.clone(), path.clone()))), path);
-                choice.about = if shown == Presentation::Preview {
-                    "Preview scrolls to the block holding the line".into()
-                } else {
-                    "Source's cursor goes there".into()
+                choice.about = match self.showing(&(workspace.clone(), path.clone())) {
+                    Showing::Preview => "Preview scrolls to the block holding the line".into(),
+                    Showing::Edit => "Edit's cursor goes there".into(),
+                    _ => "Source's cursor goes there".into(),
                 };
                 choice
             }
@@ -160,26 +160,28 @@ impl App {
     }
 
     /// Moves a document to a line, counted from 1, and a column in cells:
-    /// Source's cursor goes there, scrolled into view; Preview scrolls to
+    /// the cursor of Source or Edit goes there, scrolled into view; Preview scrolls to
     /// the block holding the line and puts its cursor at the block. A line
     /// past the end is the last.
     pub(super) fn go_to_line(&mut self, key: &DocKey, line: usize, column: Option<usize>) {
         let resource = key_resource(key);
-        let shown = shown_as(self.presentation_of(&resource), &key.1);
+        let showing = self.showing(key);
+        self.relaid(key);
         let Some(doc) = self.documents_mut().get_mut(key) else {
             self.notify("Go to line: the document was closed");
             return;
         };
         let Some(text) = doc.text().cloned() else { return };
         let wanted = line.saturating_sub(1);
-        let lines = match (&doc.buffer, shown) {
-            (Some(buffer), Presentation::Source) => buffer.lines(),
+        let before = if showing == Showing::Edit { edit::before(doc) } else { None };
+        let lines = match text::current(doc, showing) {
+            Some(buffer) if showing.typed() => buffer.lines(),
             _ => text.lines().count(),
         };
         let last = lines.saturating_sub(1);
         let index = wanted.min(last);
-        match (shown, doc.buffer.as_mut()) {
-            (Presentation::Preview, _) => {
+        match (showing, if showing.typed() { text::caret(doc, showing) } else { None }) {
+            (Showing::Preview, _) => {
                 let offset: usize = text.split_inclusive('\n').take(index).map(str::len).sum();
                 doc.anchor = Some(offset);
                 doc.pick = Some(offset);
@@ -187,6 +189,10 @@ impl App {
             (_, Some(buffer)) => {
                 let offset = buffer.offset_at(index, column.map_or(0, |column| column.saturating_sub(1)));
                 buffer.set_cursor(offset);
+                doc.placed = true;
+                if before.is_some() {
+                    edit::moved(doc, before);
+                }
                 doc.reveal = true;
             }
             (_, None) => doc.show_source_line(index),

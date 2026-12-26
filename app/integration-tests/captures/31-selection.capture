@@ -1,5 +1,5 @@
 # Selections (020 Phase 10): a mouse selection over two lines of README.md
-# in Source, in Preview (its rendered text, the cursor at the drag's end)
+# in Source, in Edit (the line the drag ends on open as source)
 # and in Diff; a shell's output selected on its live screen, the status
 # line saying Ctrl+C copies; the shell's history view opened by Scroll
 # history, its cursor on the bottom line shown; and a selection dragged
@@ -18,7 +18,7 @@ wait " 1 # Atlas"
 drag "fixture repository" to "Every file here" +10,0
 drop
 capture source
-key Ctrl+K e p
+key Ctrl+K e e
 wait "Following file"
 drag "fixture repository" to "fixture repository" +12,1
 drop

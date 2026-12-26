@@ -216,18 +216,18 @@ Decisions and limits:
 Goal: a Markdown file opens in Edit, which can be read, moved through, clicked, selected, searched and typed in.
 
 ### Tasks
-- [ ] The switch shows `Edit │ Source │ Diff` for Markdown; the command, menu
+- [x] The switch shows `Edit │ Source │ Diff` for Markdown; the command, menu
       and help names follow. Other files are unchanged.
-- [ ] Nothing is open until a click or key places the cursor.
-- [ ] Drawing with `line.current`, the selection and matches on open and
+- [x] Nothing is open until a click or key places the cursor.
+- [x] Drawing with `line.current`, the selection and matches on open and
       formatted rows.
-- [ ] Keys go to the buffer as in Source, with motions by the rows drawn;
+- [x] Keys go to the buffer as in Source, with motions by the rows drawn;
       click, double, triple and Shift click, and drag.
-- [ ] Opening and closing keep the cursor's row on screen where it was.
-- [ ] Copy takes source, Copy as text the text shown. Find and Replace work
+- [x] Opening and closing keep the cursor's row on screen where it was.
+- [x] Copy takes source, Copy as text the text shown. Find and Replace work
       on the source; a match in hidden source opens its line.
-- [ ] Switching views keeps the cursor's character and the top line.
-- [ ] Read-only and non-UTF-8 files open nothing, and a typed key says why.
+- [x] Switching views keeps the cursor's character and the top line.
+- [x] Read-only and non-UTF-8 files open nothing, and a typed key says why.
 
 ### Acceptance criteria
 - Acceptance 3, and model tests for The Edit view and Moving and scrolling.
@@ -245,6 +245,74 @@ Goal: a Markdown file opens in Edit, which can be read, moved through, clicked, 
 ### Notes
 - Find in Preview matches the rendered text today, so
   `editing/tests.rs:1314` and `:1979` change by design.
+
+### Evidence
+
+Modules changed:
+- New `tui/docview/edit.rs`: lays a changed text out again before anything
+  reads its layout (`relay`), keeps rows where they were (`before`, `moved`,
+  `changed`, `hold`), and draws Edit.
+- `tui/document.rs`: `Showing` (`Source`, `Edit`, `Preview`, `Diff`), from the
+  presentation and the path, is what keys, Find, Copy and menus ask;
+  `Presentation` is saved as before. `placed` says the cursor was put
+  somewhere, `viewed` holds the text of a file that is not UTF-8.
+- `tui/docview/live.rs`: `lead`, `cells`, `lines_of`, `gap_in`, `block`.
+- `tui/docview.rs`, `docview/text.rs`, `editing.rs`, `find.rs`, `goto.rs`,
+  `infiles.rs`, `actions.rs`, `commands.rs`, `screen.rs`, `app/mouse.rs`: Edit
+  in place of Markdown's Preview. Commands `doc.edit` (Ctrl+K e e) and
+  `edit.copy-text` (in place of Copy as Markdown).
+
+Tests added in `docview/tests/edit.rs`. Thirteen were seen failing first:
+- `a_markdown_file_opens_in_edit_and_other_files_keep_source_preview_and_diff`
+- `nothing_is_open_until_a_key_or_a_click_places_the_cursor`
+- `the_cursors_line_is_on_line_current_and_a_block_on_its_own_background`
+- `a_click_puts_the_cursor_on_the_character_clicked`
+- `clicks_and_drags_select_the_source_and_open_the_moving_ends_line`
+- `the_selection_and_the_matches_are_drawn_on_open_and_formatted_rows`
+- `opening_and_closing_keep_the_cursors_row_and_the_text_above_it`
+- `copy_takes_the_source_and_copy_as_text_the_text_shown`
+- `find_and_replace_work_on_the_source_and_a_match_not_drawn_opens_its_line`
+- `switching_views_keeps_the_cursor_and_the_line_at_the_top`
+- `a_file_that_cannot_be_edited_opens_nothing_and_a_key_says_why`
+- `only_what_is_typed_changes_the_text`
+- `a_layout_older_than_the_text_is_never_read`
+
+Three came after the code and passed on it: `another_width_keeps_the_top`,
+`a_saved_layout_from_before_edit_restores_in_edit` and
+`any_order_of_keys_and_clicks_keeps_the_cursor_in_view_and_undoes`. So did the
+end-to-end `typing_in_a_formatted_paragraph_saves_only_what_was_typed` in
+`integration-tests/tests/editing.rs`, on a file with bytes a formatter would
+tidy.
+
+Tests changed, because what they describe changed:
+- The two in Notes: Find and Replace in Edit are on the source
+  (`find_and_replace_work_in_edit_on_the_source`); the test of a match that
+  comes with a later layout now uses a JSON Preview.
+- `docview/tests.rs`, `editing/tests.rs`: Markdown cases of cursor keys,
+  mouse, Copy, selection, Find, the switch, right-click and the status line
+  follow Edit. Comments and the checkbox are reached by command, since Enter
+  and Space type. Text at the cursor is expected as source.
+- `app/tests.rs`: `README.md`'s text menu is Edit's; Go to line moves Edit's
+  cursor; the help list is one command longer. `commands.rs`: the menu tables.
+- `tests/tui.rs`, `tests/editing.rs`, `tests/arrangement.rs`: the switch, Copy
+  and Copy as text, the toggled task shown as source, and Source keeping the
+  top line where it used to jump to the cursor.
+- Eleven capture scripts, in their waits, keys and comments only: `cargo test`
+  runs them. New captures are Phase 07's.
+
+Checks: every command in AGENTS.md "Verification" passes; `cargo test
+--workspace` has 1488 passed, none failed or ignored.
+
+Deviations and limits:
+- Every change lays out the whole document before it is drawn. Phase 04
+  replaces this.
+- Enter and Space no longer open the comment panel or toggle a checkbox in a
+  Markdown file, and a click on a checkbox places the cursor. The commands
+  and the menu still do both until Phase 06.
+- A short document can be scrolled past its end, by as many rows as keep the
+  cursor's row in place, until it is next scrolled.
+- Diff's own top line is not mapped to the source; coming back from it
+  returns to the line Edit or Source had at the top.
 
 ## Phase 04 - Typing at speed, and changes from outside
 

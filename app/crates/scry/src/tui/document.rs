@@ -55,11 +55,21 @@ pub enum Presentation {
 }
 
 impl Presentation {
-    pub const ALL: [Self; 3] = [Self::Source, Self::Preview, Self::Diff];
+    /// The switch's segments for the file at a path, in order: a Markdown
+    /// file's Edit first, as it opens in it.
+    pub fn segments(path: &str) -> [Self; 3] {
+        if format_of(path) == Format::Markdown {
+            [Self::Preview, Self::Source, Self::Diff]
+        } else {
+            [Self::Source, Self::Preview, Self::Diff]
+        }
+    }
 
-    pub fn label(self) -> &'static str {
+    /// Its name for the file at a path: a Markdown file's Preview is Edit.
+    pub fn label(self, path: &str) -> &'static str {
         match self {
             Self::Source => "Source",
+            Self::Preview if format_of(path) == Format::Markdown => "Edit",
             Self::Preview => "Preview",
             Self::Diff => "Diff",
         }
@@ -71,6 +81,46 @@ impl Presentation {
             Self::Preview => 1,
             Self::Diff => 2,
         }
+    }
+}
+
+/// What a view of a file shows, which its presentation and its format say.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Showing {
+    /// The text as written: also the Preview of a file it does not draw.
+    Source,
+    /// A Markdown file laid out, the cursor's line as source. It is the
+    /// file's Preview wherever a presentation is kept.
+    Edit,
+    /// Another file as Preview draws it, read only.
+    Preview,
+    Diff,
+}
+
+impl Showing {
+    /// What a presentation of the file at a path shows. A binary file's
+    /// Source draws the fallback, and its document has no text to edit.
+    pub fn of(presentation: Presentation, path: &str) -> Self {
+        match (presentation, format_of(path)) {
+            (Presentation::Diff, _) => Self::Diff,
+            (Presentation::Preview, Format::Markdown) => Self::Edit,
+            (Presentation::Preview, format) if format.previews() => Self::Preview,
+            _ => Self::Source,
+        }
+    }
+
+    /// The presentation whose place in the document it scrolls.
+    pub fn presentation(self) -> Presentation {
+        match self {
+            Self::Source => Presentation::Source,
+            Self::Edit | Self::Preview => Presentation::Preview,
+            Self::Diff => Presentation::Diff,
+        }
+    }
+
+    /// Whether the file's text is typed in there.
+    pub fn typed(self) -> bool {
+        matches!(self, Self::Source | Self::Edit)
     }
 }
 
@@ -544,9 +594,20 @@ pub struct Document {
     /// The pixel size a PDF's or video's preview was last asked for: a
     /// view of another size asks again.
     pub asked: Option<(u32, u32)>,
-    /// The text Source and Preview show and edit; none for bytes that are
-    /// not UTF-8 text.
+    /// The text Source and Edit show and edit; none for bytes that are not
+    /// UTF-8 text.
     pub buffer: Option<Buffer>,
+    /// The text of a file that is not UTF-8, for the cursor and selection
+    /// Edit has in it; it is never changed.
+    pub viewed: Option<Buffer>,
+    /// A key or a click has placed the cursor, so Edit opens its line.
+    pub placed: bool,
+    /// The last place a click put Edit's cursor, which a second and third
+    /// click there act on: opening its line may have moved the text.
+    pub pressed: Option<usize>,
+    /// Edit's top row, when it is further down than the rows alone would
+    /// scroll, as it is to keep the cursor's row where it was.
+    pub over: usize,
     /// The server's text, read while editing, when it is not the base.
     pub server: Option<Content>,
     /// The file changed on the server under the draft.
@@ -582,7 +643,8 @@ pub struct Document {
     pub jobs: BTreeMap<For, (String, Cancel)>,
     /// Top row of each presentation.
     pub scroll: [usize; 3],
-    /// A source position for Preview to return to once it is laid out again.
+    /// A source position for Edit or Preview to have at the top once it is
+    /// laid out again.
     pub anchor: Option<usize>,
     /// Preview's cursor and selection through the text it shows, as
     /// made from the layout of that stamp; rendered edits act on the
@@ -748,6 +810,31 @@ impl Document {
         self.wrapped.as_ref().map_or(top, |rows| rows.row(top).line)
     }
 
+    /// The byte of the text at Source's top.
+    pub fn source_offset(&self) -> Option<usize> {
+        let top = self.scroll(Presentation::Source);
+        let (line, byte) = self.wrapped.as_ref().map_or((top, 0), |rows| {
+            let row = rows.row(top);
+            (row.line, row.bytes.start)
+        });
+        let start = match &self.buffer {
+            Some(buffer) => buffer.line_start(line),
+            None => self.text()?.split_inclusive('\n').take(line).map(str::len).sum(),
+        };
+        Some(start + byte)
+    }
+
+    /// Scrolls Source to start with the row a byte of the text is on.
+    pub fn show_source_offset(&mut self, offset: usize) {
+        self.wrapped_now();
+        let Some(text) = self.text() else { return };
+        let before = text.get(..offset).unwrap_or(text);
+        let line = before.matches('\n').count();
+        let byte = before.len() - before.rfind('\n').map_or(0, |at| at + 1);
+        let top = self.wrapped.as_ref().map_or(line, |rows| rows.row_of(line, byte));
+        self.set_scroll(Presentation::Source, top);
+    }
+
     /// Scrolls Source to start with a line.
     pub fn show_source_line(&mut self, line: usize) {
         let top = self.wrapped.as_ref().map_or(line, |rows| rows.row_of(line, 0));
@@ -821,6 +908,11 @@ impl Document {
             Some(buffer) => Some(buffer.text()),
             None => self.content.as_ref().map(|content| &content.text),
         }
+    }
+
+    /// Whether Edit shows the cursor's line as source.
+    pub fn opens(&self) -> bool {
+        self.placed && self.editable().is_ok()
     }
 
     /// Why the text cannot be edited, if it cannot.
@@ -924,6 +1016,8 @@ impl Document {
             buffer.set_cursor(cursor);
             buffer
         });
+        self.viewed = (content.lossy && !content.binary()).then(|| Buffer::new(&content.text));
+        self.pressed = None;
         self.content = Some(content);
         self.server = None;
         self.changed = false;
@@ -931,7 +1025,7 @@ impl Document {
         self.problem = None;
         self.unshown = None;
         self.stale = None;
-        self.anchor = top;
+        self.anchor = top.or(self.anchor);
         // Pictures stay until their replacements are ready; assets are
         // read again in case they changed with the document.
         self.assets.clear();

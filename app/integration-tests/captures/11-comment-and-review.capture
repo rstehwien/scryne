@@ -1,4 +1,4 @@
-# A comment added to a Preview block, then Review of a draft whose file a
+# A comment added to a block in Edit, then Review of a draft whose file a
 # shell changed on disk: base, draft and server side by side.
 click "atlas"
 key Right
@@ -6,15 +6,15 @@ key Right
 wait "· README.md"
 click "README.md"
 key Enter
-wait "Source │ Preview │ Diff   Following file"
+wait "≡ Source │ ± Diff    Following file"
 click "A fixture repository"
-key Enter
+key Ctrl+K e c
 wait "Add comment here"
 key Tab
 type "Is this the right fixture?"
 capture comment
 key Esc
-wait "Note: Is this the right fixture?"
+wait "> **Note:** Is this the right fixture?"
 capture commented
 key Ctrl+K a t
 wait "control free"

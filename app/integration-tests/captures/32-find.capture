@@ -1,8 +1,8 @@
 # Find and replace in a document (020 Phases 05 and 06): the find bar
 # over README.md's Source, its query matched and counted, with line
 # numbers in the gutter; the bar with Replace's second row; an invalid
-# regular expression saying why; find in Preview, Replace drawn
-# unavailable; Go to line… from the palette's `:`; Set language… from the
+# regular expression saying why; find in Edit, a match's line
+# open as source; Go to line… from the palette's `:`; Set language… from the
 # language chip; and, after a restart with `[documents] line-numbers =
 # false`, Source with no gutter.
 themes tokyo-night catppuccin-latte terminal
@@ -31,7 +31,7 @@ capture invalid
 key Backspace Alt+r Alt+a
 wait "Replaced 2 matches"
 key Esc
-key Ctrl+K e p
+key Ctrl+K e e
 key Ctrl+F
 type "sample"
 wait " of 2"

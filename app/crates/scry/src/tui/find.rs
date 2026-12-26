@@ -2,10 +2,11 @@
 //! `Aa` (case) and `.*` (regular expression) toggles, the matches in the
 //! text the view shows, and the replacement field Replace adds.
 //!
-//! Matching runs over the text a presentation's cursor moves through:
-//! Source's buffer, Diff's lines as shown, or Preview's rendered text, one
-//! line per laid-out line ([`super::docview::text`]), where an image or
-//! diagram drawn as text matches by that text, selected whole. The
+//! Matching runs over the text a view's cursor moves through: the file's
+//! in Source and Edit, Diff's lines as shown, or Preview's rendered text,
+//! one line per laid-out line ([`super::docview::text`]). In Edit a match
+//! in text it does not show, such as a link's address, is selected as any
+//! other, and so its line opens. The
 //! pattern is the `regex` crate's, built as `search.text` builds it: the
 //! query escaped unless `.*` is on, case-insensitive unless `Aa` is on,
 //! with `^` and `$` at line ends. An invalid expression's error shows in
@@ -16,7 +17,7 @@
 //! The current match is the one the cursor's selection covers: Enter and
 //! Shift+Enter select the next and previous from there, wrapping around,
 //! and typing selects the first match from where the cursor was when the
-//! bar opened. Replace replaces the current match in Source as one undo
+//! bar opened. Replace replaces the current match, in Source and Edit, as one undo
 //! step and goes to the next; Replace all replaces every match as one.
 
 use std::ops::Range;
@@ -31,9 +32,8 @@ use regex::{Regex, RegexBuilder};
 use super::app::{App, Effect, Hit, Point};
 use super::buffer::Buffer;
 use super::chrome;
-use super::document::{self, DocKey, Document, Format, Presentation};
-use super::docview::text;
-use super::editing::shown_as;
+use super::document::{self, DocKey, Document, Format, Showing};
+use super::docview::{edit, text};
 use super::glyphs::Glyph;
 use super::panels::Resource;
 use super::style::Role;
@@ -91,7 +91,6 @@ impl Part {
 #[derive(Debug)]
 struct Found {
     text: Arc<str>,
-    stand_ins: Vec<(Range<usize>, String)>,
     pattern: (String, bool, bool),
     matches: Arc<[Range<usize>]>,
     error: Option<String>,
@@ -147,34 +146,22 @@ impl Find {
             .map_err(|error| short(&error))
     }
 
-    /// The matches in `text`, found again only when the text, its stand-ins
-    /// or the pattern changed since the last time. A stand-in (Preview's
-    /// text drawn for a visual with no picture) that matches makes its
-    /// range in `text` a match, the visual selected whole.
-    pub fn refresh(&mut self, text: &Arc<str>, stand_ins: &[(Range<usize>, String)]) -> Arc<[Range<usize>]> {
+    /// The matches in `text`, found again only when the text or the pattern
+    /// changed since the last time.
+    pub fn refresh(&mut self, text: &Arc<str>) -> Arc<[Range<usize>]> {
         let pattern = (self.query.clone(), self.case, self.regex);
-        if let Some(found) = self
-            .found
-            .as_ref()
-            .filter(|found| Arc::ptr_eq(&found.text, text) && found.pattern == pattern && found.stand_ins == stand_ins)
+        if let Some(found) =
+            self.found.as_ref().filter(|found| Arc::ptr_eq(&found.text, text) && found.pattern == pattern)
         {
             return found.matches.clone();
         }
         let (matches, error) = match self.pattern() {
-            Ok(Some(regex)) => {
-                let mut matches = find_all(&regex, text);
-                let visuals = stand_ins.iter().filter(|(_, shown)| regex.is_match(shown));
-                matches.extend(visuals.map(|(range, _)| range.clone()));
-                matches.sort_by_key(|found| (found.start, found.end));
-                matches.dedup();
-                (matches, None)
-            }
+            Ok(Some(regex)) => (find_all(&regex, text), None),
             Ok(None) => (Vec::new(), None),
             Err(error) => (Vec::new(), Some(error)),
         };
         let matches: Arc<[Range<usize>]> = matches.into();
-        let stand_ins = stand_ins.to_vec();
-        self.found = Some(Found { text: text.clone(), stand_ins, pattern, matches: matches.clone(), error });
+        self.found = Some(Found { text: text.clone(), pattern, matches: matches.clone(), error });
         matches
     }
 
@@ -323,18 +310,11 @@ pub fn line_cells(buffer: &Buffer, matches: &[Range<usize>], line: usize) -> Vec
 
 /// The matches in the text a document's view shows, found again if that
 /// text changed; none without a find bar.
-pub fn shown(doc: &mut Document, presentation: Presentation) -> Arc<[Range<usize>]> {
+pub fn shown(doc: &mut Document, showing: Showing) -> Arc<[Range<usize>]> {
     let Some(mut find) = doc.find.take() else { return Arc::from([]) };
-    let stand_ins = stand_ins(doc, presentation);
-    let matches =
-        text::caret(doc, presentation).map_or_else(|| Arc::from([]), |buffer| find.refresh(buffer.text(), &stand_ins));
+    let matches = text::caret(doc, showing).map_or_else(|| Arc::from([]), |buffer| find.refresh(buffer.text()));
     doc.find = Some(find);
     matches
-}
-
-/// What a view draws in place of its visuals: Preview's stand-ins.
-fn stand_ins(doc: &Document, presentation: Presentation) -> Vec<(Range<usize>, String)> {
-    if presentation == Presentation::Preview { text::stand_ins(doc) } else { Vec::new() }
 }
 
 /// Typing goes to the document again, as when its text is clicked.
@@ -344,36 +324,22 @@ pub fn release(doc: &mut Document) {
     }
 }
 
-fn resource(key: &DocKey) -> Resource {
-    Resource::File { workspace: key.0.clone(), path: key.1.clone() }
-}
-
 impl App {
-    /// What a document's view shows its text as, for finding in it.
-    fn find_presentation(&self, key: &DocKey) -> Presentation {
-        shown_as(self.presentation_of(&resource(key)), &key.1)
-    }
-
     /// Why Find cannot run on a document as it is shown, if it cannot.
     pub(super) fn findable(&self, key: &DocKey) -> Result<(), String> {
         let doc = self.documents().get(key).ok_or("the document is not open")?;
-        match self.find_presentation(key) {
-            Presentation::Source if doc.binary(&key.1) => Err("a binary file has no text to find in".into()),
-            Presentation::Source if doc.buffer.is_none() => Err("the document has no text yet".into()),
-            Presentation::Preview
-                if !matches!(
-                    document::format_of(&key.1),
-                    Format::Markdown | Format::Data | Format::Table | Format::Archive
-                ) =>
-            {
-                Err(match document::format_of(&key.1) {
-                    Format::Pdf | Format::Video | Format::Audio => "a PDF or media file has no text to find in",
-                    _ => "an image has no text to find in",
-                }
-                .into())
+        match self.showing(key) {
+            Showing::Source | Showing::Edit if doc.binary(&key.1) => Err("a binary file has no text to find in".into()),
+            showing @ (Showing::Source | Showing::Edit) if text::current(doc, showing).is_none() => {
+                Err("the document has no text yet".into())
             }
-            Presentation::Preview if doc.rendered().is_none() => Err("Preview is still laying it out".into()),
-            Presentation::Diff if doc.patch.as_ref().is_none_or(|made| made.value.is_err()) => {
+            Showing::Preview if !document::format_of(&key.1).formatted() => Err(match document::format_of(&key.1) {
+                Format::Pdf | Format::Video | Format::Audio => "a PDF or media file has no text to find in",
+                _ => "an image has no text to find in",
+            }
+            .into()),
+            Showing::Preview if doc.rendered().is_none() => Err("Preview is still laying it out".into()),
+            Showing::Diff if doc.patch.as_ref().is_none_or(|made| made.value.is_err()) => {
                 Err("the diff has not been read yet".into())
             }
             _ => Ok(()),
@@ -384,15 +350,26 @@ impl App {
     /// shows, the matches found in that text first; the view then scrolls
     /// to its cursor. None without a bar or a caret.
     fn with_find<R>(&mut self, key: &DocKey, act: impl FnOnce(&mut Find, &mut Buffer) -> R) -> Option<R> {
-        let presentation = self.find_presentation(key);
+        let showing = self.showing(key);
+        if showing == Showing::Edit {
+            self.relaid(key);
+        }
         let doc = self.documents_mut().get_mut(key)?;
         let mut find = doc.find.take()?;
-        let stand_ins = stand_ins(doc, presentation);
-        let result = text::caret(doc, presentation).map(|buffer| {
-            find.refresh(&buffer.text().clone(), &stand_ins);
+        let before = if showing == Showing::Edit { edit::before(doc) } else { None };
+        let was = text::current(doc, showing).map(|buffer| (buffer.cursor(), buffer.anchor()));
+        let result = text::caret(doc, showing).map(|buffer| {
+            find.refresh(&buffer.text().clone());
             act(&mut find, buffer)
         });
         doc.find = Some(find);
+        // A match selected places the cursor; a search with none does not.
+        if showing.typed() && was != text::current(doc, showing).map(|buffer| (buffer.cursor(), buffer.anchor())) {
+            doc.placed = true;
+        }
+        if showing == Showing::Edit && before.is_some() {
+            edit::moved(doc, before);
+        }
         doc.reveal = true;
         result
     }
@@ -401,11 +378,10 @@ impl App {
     /// with typing in it, its query the selection when that is on one
     /// line, and selects the first match from the cursor.
     pub(super) fn open_find(&mut self, key: &DocKey, replace: bool) {
-        let presentation = self.find_presentation(key);
+        let showing = self.showing(key);
         let Some(doc) = self.documents_mut().get_mut(key) else { return };
         let mut find = doc.find.take();
-        let stand_ins = stand_ins(doc, presentation);
-        let Some(buffer) = text::caret(doc, presentation) else {
+        let Some(buffer) = text::caret(doc, showing) else {
             doc.find = find;
             return;
         };
@@ -414,7 +390,7 @@ impl App {
         // A selection of the current match leaves the query as it is, so
         // Ctrl+F after Enter never turns an expression into its match.
         let on_match = find.as_mut().is_some_and(|find| {
-            let matches = find.refresh(&buffer.text().clone(), &stand_ins);
+            let matches = find.refresh(&buffer.text().clone());
             current(&matches, selection.as_ref()).is_some()
         });
         let seed = selection
@@ -448,17 +424,16 @@ impl App {
     /// layout comes after the query was typed: with no match current, the
     /// first from where the cursor was is selected, as typing would have.
     pub(super) fn find_relaid(&mut self, key: &DocKey) {
-        if self.find_presentation(key) != Presentation::Preview {
+        if self.showing(key) != Showing::Preview {
             return;
         }
         let Some(doc) = self.documents_mut().get_mut(key) else { return };
         let Some(mut find) = doc.find.take() else { return };
-        let stand_ins = stand_ins(doc, Presentation::Preview);
         let mut selected = false;
-        if let Some(buffer) = text::caret(doc, Presentation::Preview)
+        if let Some(buffer) = text::caret(doc, Showing::Preview)
             && !find.query.is_empty()
         {
-            let matches = find.refresh(&buffer.text().clone(), &stand_ins);
+            let matches = find.refresh(&buffer.text().clone());
             if current(&matches, buffer.selection().as_ref()).is_none()
                 && let Some(index) = nearest(&matches, find.origin)
             {
@@ -509,7 +484,7 @@ impl App {
 
     /// Why Replace cannot change the document, if it cannot.
     pub(super) fn replaceable(&self, key: &DocKey) -> Result<(), String> {
-        if self.find_presentation(key) != Presentation::Source {
+        if !self.showing(key).typed() {
             return Err("Preview and Diff are not edited as text; Replace works in Source".into());
         }
         self.findable(key)?;
@@ -708,10 +683,10 @@ impl App {
     }
 
     /// The rows a document's find bar takes in its view: none without one,
-    /// two with Replace shown in Source.
+    /// two with Replace shown where the text is typed in.
     pub(super) fn find_rows(&self, key: &DocKey) -> u16 {
         let Some(find) = self.documents().get(key).and_then(|doc| doc.find.as_ref()) else { return 0 };
-        1 + u16::from(find.replacement.is_some() && self.find_presentation(key) == Presentation::Source)
+        1 + u16::from(find.replacement.is_some() && self.showing(key).typed())
     }
 
     /// Whether typing goes to a document's find bar.
@@ -724,18 +699,18 @@ impl App {
     /// error, `‹` `›` and close; then the replacement with Replace and
     /// Replace all. `focused` draws where typing goes.
     pub(super) fn draw_find(&mut self, key: &DocKey, tab: u64, rect: Rect, focused: bool, buf: &mut Cells) {
-        let presentation = self.find_presentation(key);
+        let showing = self.showing(key);
         let replace_ok = self.replaceable(key).is_ok();
         let Some(doc) = self.documents_mut().get_mut(key) else { return };
-        shown(doc, presentation);
-        let selection = text::current(doc, presentation).and_then(Buffer::selection);
+        shown(doc, showing);
+        let selection = text::current(doc, showing).and_then(Buffer::selection);
         let Some(find) = doc.find.as_ref() else { return };
         let label = find.label(current(find.matches(), selection.as_ref()));
         let (query, replacement) = (find.query.clone(), find.replacement.clone());
         let (case, regex, field, error) = (find.case, find.regex, find.field, find.error().is_some());
         let any = !find.matches().is_empty();
         let typing = focused && find.active;
-        let replacing = replacement.is_some() && presentation == Presentation::Source;
+        let replacing = replacement.is_some() && showing.typed();
         let styles = self.styles().clone();
         let ascii = self.glyphs().is_ascii();
         let close = self.glyphs().get(Glyph::Close).to_string();
@@ -869,7 +844,7 @@ mod tests {
         let mut find = Find::new(query.into(), 0);
         find.case = case;
         find.regex = regex;
-        let matches = find.refresh(&Arc::from(text), &[]).iter().map(|found| (found.start, found.end)).collect();
+        let matches = find.refresh(&Arc::from(text)).iter().map(|found| (found.start, found.end)).collect();
         (find, matches)
     }
 
@@ -938,14 +913,14 @@ mod tests {
     fn matches_are_kept_until_the_text_or_the_pattern_changes() {
         let mut find = Find::new("a".into(), 0);
         let text: Arc<str> = Arc::from("a b a");
-        let first = find.refresh(&text, &[]);
-        assert!(Arc::ptr_eq(&first, &find.refresh(&text, &[])), "the same text: the same matches");
+        let first = find.refresh(&text);
+        assert!(Arc::ptr_eq(&first, &find.refresh(&text)), "the same text: the same matches");
         let same_words: Arc<str> = Arc::from("a b a");
-        assert!(!Arc::ptr_eq(&first, &find.refresh(&same_words, &[])), "another text: found again");
+        assert!(!Arc::ptr_eq(&first, &find.refresh(&same_words)), "another text: found again");
         find.case = true;
-        assert!(!Arc::ptr_eq(&first, &find.refresh(&same_words, &[])));
+        assert!(!Arc::ptr_eq(&first, &find.refresh(&same_words)));
         find.query.push('x');
-        assert!(find.refresh(&same_words, &[]).is_empty());
+        assert!(find.refresh(&same_words).is_empty());
     }
 
     /// Typing and pasting go into the field typing goes to, one line.
