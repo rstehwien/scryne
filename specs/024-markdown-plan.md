@@ -1,7 +1,7 @@
 # Plan 024-markdown
 
 Spec: [024-markdown-spec.md](024-markdown-spec.md).
-Status: approved; implementation in progress.
+Status: Phases 01–08 complete; Phase 09, the developer's observations, waits.
 
 ## Run rules
 
@@ -778,7 +778,21 @@ warnings.
 Goal: every finding of the final review is fixed, or deferred or declined with its reason.
 
 ### Tasks
-- [ ] One item for each finding taken on, added from the final review.
+- [x] I1: Tab, Shift+Tab and Enter treat an item with no text yet as an item,
+      whatever its bullet, also in a quote.
+- [x] I2: Tab on a numbered item leaves it an item, and Shift+Tab takes it out.
+- [x] I3: Emptying a cell of a table without outer pipes keeps the cells.
+- [x] I4: A paste over a selection that reaches out of a cell has the file's own
+      line breaks.
+- [x] I5: A double click in a table's cell selects no pipe.
+- [x] I6: A comment with no label is drawn between its blank lines.
+- [x] C1: The first key or paste in a file that starts with a table goes into its
+      first cell.
+- [x] C2: A `\` left or typed in a cell cannot break the table.
+- [x] C3: A comment that a block without an end would take in is refused.
+- [x] C4: A comment in a footnote's definition stays in it.
+- [x] C5: `docs/tui-design.md` and `TODO.md` are right about an open block and
+      about Enter in Source.
 
 ### Acceptance criteria
 - Each fixed bug has a regression test that failed first.
@@ -790,6 +804,79 @@ Goal: every finding of the final review is fixed, or deferred or declined with i
 
 ### Risks / blockers
 - A finding that needs a change to the spec is deferred to the developer.
+
+### Evidence
+
+Paths are under `app/crates/scry/src/tui/`. Every regression test was run and
+seen failing before the code changed, for the reason the review gives. The
+second of I6 was written after the code and seen failing with the old
+`places.rs` put back. As a test stops at its first failing case, the other
+kinds of I1, I3, C1, C2 and C3 were tried one by one on the old code, where
+each fails too.
+
+| Finding | Fix | Regression test |
+| --- | --- | --- |
+| I1 | `docview/lists.rs`: `started` knows any bullet or number with no text. `in_list` reads it as an item only if it is one once it has text | `an_item_with_no_text_yet_is_one_for_tab_and_enter_whatever_its_bullet`: `-`, `*`, `+`, `1.`, `1)`, in and out of a quote, LF and CRLF |
+| I2 | `docview/lists.rs`: `renumbered`, used by `shift` | `tab_leaves_a_numbered_item_an_item_and_shift_tab_takes_it_out` |
+| I3 | `docview/cell.rs`: `blanked` writes the missing pipe in the step that empties the cell | `an_emptied_cell_stays_one_in_a_table_without_outer_pipes`: body and head rows, in a quote and an item, by Backspace, Delete, Cut and a blank |
+| I4 | `docview/cell.rs`: `insert` beyond the cell uses the buffer's line break | `a_paste_over_rows_has_the_files_line_breaks`: LF and CRLF, by triple click and Shift+↑ |
+| I5 | `docview/live/cells.rs`: `word_in_cell`; `docview/edit.rs`: `word_at`, used by `source_press` | `a_double_click_in_a_cell_selects_no_pipe` |
+| I6 | `markdown/places.rs`: in `fall`, a quote with nothing in it is after its own gap, and the blank lines after it have the next | `a_comment_with_no_label_is_drawn_where_it_is_once_typed_in`, `a_quote_with_nothing_in_it_falls_between_the_gaps_around_it` |
+| C1 | `editing.rs`: `open_cell` places the cursor before it asks which cell is open, for keys that type and for a paste | `the_first_key_in_a_file_that_starts_with_a_table_goes_into_its_first_cell` |
+| C2 | `docview/cell.rs`: `whole` widens a selection of the `\` alone to the `\|`; `taken` also counts the end of a head row | `a_backslash_never_breaks_a_cell` |
+| C3 | `docview/lists.rs`: `comment` lays the text out with the comment in it, and refuses with a notice where that is no quote | `a_comment_is_refused_where_a_block_without_an_end_would_take_it_in`: fences, a diagram, `<!--`, `<script>`, in an item, and a reply |
+| C4 | `markdown.rs`: `footnote_at`; `below` indents the quote as the definition's text | `a_comment_in_a_footnotes_definition_leaves_it_whole` |
+| C5 | `docs/tui-design.md`, `TODO.md` | None: documents, read again |
+
+Choices for I2, within decision 9:
+- Only the moved item's own number changes, and on Tab only right below the
+  text of the item above, where another number is no item. Below a blank line
+  or beside other items it stays as written.
+- Shift+Tab gives the first item of a numbered list the number after the item
+  it comes out of, so Tab then Shift+Tab gives back `2.` for `1. a`, `2. b`.
+  Any other item, and one coming out of a list of another kind, keeps its
+  number.
+- When the number has more or fewer digits, the item's other lines move by
+  that much less or more, so they stay in it.
+
+Other choices:
+- I3 also adds a closing pipe, after the head's last cell or a row's only one,
+  as without it the table ends there.
+- C2's blank at a row's end is only for the head; other rows are not broken.
+- C4: the comment goes below the cursor's paragraph, in the definition.
+
+Tests changed: `tab_and_shift_tab_indent_and_outdent_an_item_with_what_is_in_it`
+expected `1. a`, `   2. b`, the defect of I2, in two cases. It now expects `1.`,
+and the new test checks that as many items are drawn as before. No other
+expectation changed.
+
+No integration test was added: these are edge cases of what
+`integration-tests/tests/editing.rs` runs end to end (a comment, table cells),
+and the tests above drive the app by keys, clicks and pastes.
+
+Tried once and not kept: the random-edit test of `markdown/splice.rs` with
+1,500 seeds, which passed; and Add comment here and Reply from each region of the
+93 smaller files of `docs/` and `specs/` and 17 awkward texts, which was refused only
+in a footnote defined inside another's list.
+
+Documents: `docs/tui-design.md`, the walkthrough's 6.1 and `TODO.md`. No capture
+script shows what changed.
+
+Checks: every command in AGENTS.md "Verification" passes; `cargo test
+--workspace` has 1554 passed, none failed or ignored; `cargo audit` 8 allowed
+warnings. `docview/tests/speed.rs` passes with its limit unchanged.
+
+Found and not changed:
+- With the cursor in the last block of a file that ends in a line break,
+  adding a comment scrolls the view down a row, and pressing Enter twice
+  scrolls the text out of sight, although all of it fits. A label makes no
+  difference. The empty last line has no row in the layout, so its row before
+  the change is taken as the row above (`changed` in `docview/edit.rs`). It
+  was there before this phase, and is near C6.
+- In a footnote defined inside a list of another footnote, a comment is
+  refused with the notice for a block without an end.
+
+Deviations: none.
 
 ## Phase 09 - Developer observations
 

@@ -135,7 +135,11 @@ pub(super) fn find(text: &str, mut leaves: Vec<Leaf>, leads: &BTreeMap<usize, us
             }
         }
     }
-    fall(text, &starts, &mut regions, &mut drawn, out.pieces.len());
+    // The lines a quote in no other block starts on. One that draws nothing
+    // still has the gap before it.
+    let quotes = out.blocks.iter().filter(|block| block.kind == Kind::Quote && block.parent.is_none());
+    let quotes: Vec<usize> = quotes.map(|block| starts.line(block.source.start)).collect();
+    fall((text, &starts, &quotes), &mut regions, &mut drawn, out.pieces.len());
 
     out.lines = regions
         .iter()
@@ -150,8 +154,14 @@ pub(super) fn find(text: &str, mut leaves: Vec<Leaf>, leads: &BTreeMap<usize, us
 }
 
 /// Gives the lines drawn nowhere the place they fall at: blank lines the
-/// gap drawn before the next block, if one is.
-fn fall(text: &str, starts: &Starts, regions: &mut [Region], drawn: &mut [Range<usize>], pieces: usize) {
+/// gap drawn before the next block, if one is. A quote with nothing in it is
+/// drawn as the gap before it alone, so its line falls after that gap.
+fn fall(
+    (text, starts, quotes): (&str, &Starts, &[usize]),
+    regions: &mut [Region],
+    drawn: &mut [Range<usize>],
+    pieces: usize,
+) {
     let mut at = 0;
     let mut index = 0;
     while index < regions.len() {
@@ -168,22 +178,35 @@ fn fall(text: &str, starts: &Starts, regions: &mut [Region], drawn: &mut [Range<
             index += 1;
             continue;
         }
-        // The regions up to the next one drawn. What is between is a gap.
+        // The regions up to the next one drawn. What is between is gaps: one
+        // before each quote but at the document's start, and one before what
+        // is drawn next.
         let run = regions[index..].iter().take_while(|region| region.pieces.is_empty()).count();
         let next = regions.get(index + run).map_or(pieces, |region| region.pieces.start);
-        let (mut found, mut past) = (false, false);
+        let lines = regions[index].lines.start..regions[index + run - 1].lines.end;
+        let quotes = &quotes[quotes.partition_point(|line| *line < lines.start)..];
+        let quotes = &quotes[..quotes.partition_point(|line| *line < lines.end)];
+        // Where a quote of these falls, after its gap.
+        let falls = |quote: usize| (at + quote + usize::from(at > 0)).min(next);
+        let (mut passed, mut found, mut past) = (0, false, false);
         for region in &mut regions[index..index + run] {
+            let quote = quotes.partition_point(|line| *line < region.lines.end);
+            if quote > passed {
+                (passed, found, past) = (quote, false, false);
+            }
+            let from = passed.checked_sub(1).map_or(at, falls);
+            let to = if passed < quotes.len() { falls(passed) } else { next };
             let start = starts.0[region.lines.start];
             let end = starts.0.get(region.lines.end).copied().unwrap_or(text.len());
             let blank = region.block.is_none() && text[start..end].trim().is_empty();
             past |= found && !blank;
             region.pieces = if past {
-                next..next
-            } else if blank && at < next {
+                to..to
+            } else if blank && from < to {
                 found = true;
-                at..next
+                from..to
             } else {
-                at..at
+                from..from
             };
             drawn[region.lines.clone()].fill(region.pieces.clone());
         }
@@ -250,6 +273,35 @@ mod tests {
                 .collect();
             assert_eq!(found, expected);
             check(&text, &rendered).unwrap();
+        }
+    }
+
+    /// Review I6: a quote with nothing in it is between the gap before it and
+    /// the one after, where it is drawn once it has text.
+    #[test]
+    fn a_quote_with_nothing_in_it_falls_between_the_gaps_around_it() {
+        for (text, expected) in [
+            ("a\n\n> \n\nb\n", vec![0..1, 1..2, 2..2, 2..3, 3..4, 4..4]),
+            ("a\n\n\n>\n>\n\n\nb", vec![0..1, 1..2, 1..2, 2..2, 2..2, 2..3, 2..3, 3..4]),
+            ("a\n>\nb", vec![0..1, 2..2, 3..4]),
+            ("a\n\n> ", vec![0..1, 1..2, 2..2]),
+            (">\n\nb", vec![0..0, 0..1, 1..2]),
+            (">\n\n>\n\nb", vec![0..0, 0..1, 1..1, 1..2, 2..3]),
+            ("a\n\n>\n\n>\n\nb", vec![0..1, 1..2, 2..2, 2..3, 3..3, 3..4, 4..5]),
+            // A link's definition has no gap of its own.
+            ("a\n\n[x]: y\n\n>\n\nb", vec![0..1, 1..2, 2..2, 2..2, 2..2, 2..3, 3..4]),
+            // The end of a quote with text, and one that starts blank.
+            ("> a\n>\n\n>\n\nb", vec![0..1, 1..1, 1..2, 2..2, 2..3, 3..4]),
+            ("a\n\n>\n> b", vec![0..1, 1..2, 2..2, 2..3]),
+            // In an item no gap is drawn.
+            ("- a\n\n  >\n\n- b", vec![0..1, 1..1, 1..1, 1..1, 1..2]),
+        ] {
+            for text in [text.to_string(), text.replace('\n', "\r\n")] {
+                let rendered = render(&text, 40, &Styles::terminal(true));
+                let found: Vec<Range<usize>> = rendered.lines.iter().map(|place| place.pieces.clone()).collect();
+                assert_eq!(found, expected, "{text:?}");
+                check(&text, &rendered).unwrap();
+            }
         }
     }
 

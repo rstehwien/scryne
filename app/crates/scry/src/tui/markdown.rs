@@ -1265,6 +1265,27 @@ pub fn render(text: &str, width: u16, styles: &Styles) -> Rendered {
     Rendered { text: Arc::from(text), ..whole.lay_out(width, styles) }
 }
 
+/// What of Markdown a text is read with.
+fn options() -> Options {
+    Options::ENABLE_TABLES
+        | Options::ENABLE_TASKLISTS
+        | Options::ENABLE_STRIKETHROUGH
+        | Options::ENABLE_FOOTNOTES
+        | Options::ENABLE_GFM
+}
+
+/// Where the footnote's definition that a byte of `text` is in starts, the
+/// innermost; a layout has no block for one.
+pub fn footnote_at(text: &str, offset: usize) -> Option<usize> {
+    let start = front_matter(text).map_or(0, |front| front.end);
+    let events = Parser::new_ext(&text[start..], options()).into_offset_iter();
+    let notes = events.filter_map(|(event, range)| {
+        let note = start + range.start..start + range.end;
+        (matches!(event, Event::Start(Tag::FootnoteDefinition(_))) && note.contains(&offset)).then_some(note.start)
+    });
+    notes.last()
+}
+
 /// Blocks of a document to lay out: all of it, or some that follow one
 /// another, for a layout that has the rest.
 struct Part<'a> {
@@ -1280,11 +1301,6 @@ struct Part<'a> {
 impl Part<'_> {
     /// Its layout, counted from its own start and without its text.
     fn lay_out(&self, width: u16, styles: &Styles) -> Rendered {
-        let options = Options::ENABLE_TABLES
-            | Options::ENABLE_TASKLISTS
-            | Options::ENABLE_STRIKETHROUGH
-            | Options::ENABLE_FOOTNOTES
-            | Options::ENABLE_GFM;
         let text = self.text;
         let mut layout = Layout::new(text, width, styles);
         layout.highlight = self.highlight;
@@ -1297,7 +1313,8 @@ impl Part<'_> {
             let dest = self.references.get(&label(&link.reference))?;
             Some((dest.clone().into(), "".into()))
         };
-        let events = Parser::new_with_broken_link_callback(&text[start..], options, Some(elsewhere)).into_offset_iter();
+        let events =
+            Parser::new_with_broken_link_callback(&text[start..], options(), Some(elsewhere)).into_offset_iter();
         // Link definitions are not drawn, and may take several lines.
         let mut leaves = Vec::new();
         let mut references = BTreeMap::new();

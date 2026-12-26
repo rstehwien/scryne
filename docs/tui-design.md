@@ -463,7 +463,7 @@ Document state is Following file / Editing draft, independently of Temporary / K
 
 ## Editing Markdown in Edit
 
-Decision (spec 024): a Markdown file opens in Edit, which draws it formatted and is where it is read and edited. Its switch reads `Edit │ Source │ Diff`. Edit, Source and Diff share one buffer, one undo history and one draft; switching keeps the cursor on its character and the line at the top. Only what the user edits changes in the file: nothing is reformatted or renumbered. A read-only file, or one that is not UTF-8, opens nothing and says why when a key is typed.
+Decision (spec 024): a Markdown file opens in Edit, which draws it formatted and is where it is read and edited. Its switch reads `Edit │ Source │ Diff`. Edit, Source and Diff share one buffer, one undo history and one draft; switching keeps the cursor on its character and the line at the top. Only what the user edits changes in the file: nothing is reformatted, and no item but the one Tab moves is renumbered. A read-only file, or one that is not UTF-8, opens nothing and says why when a key is typed.
 
 What the cursor is in is open, shown as source; the rest is formatted. Nothing is open until a click or a key places the cursor.
 
@@ -480,10 +480,10 @@ Up and Down move by the rows drawn, keeping the column; Left and Right by source
 | Key or command | Does |
 | --- | --- |
 | Enter in a list item or quote | Starts the next item, with the same bullet, the next number or an unchecked box; ends the list on an empty item; goes on with the `>` of a quote |
-| Tab, Shift+Tab in a list item | Puts the item under the one above, or takes it out |
-| Tab, Shift+Tab, Enter in a table | The next cell, the previous one, the row below; a typed `\|` is escaped. Rows and columns are added, moved and removed in Source |
+| Tab, Shift+Tab in a list item | Puts the item under the one above, or takes it out. A number that starts a list right below text becomes 1, as Markdown takes any other for more of that text, and the first item of a numbered list taken out gets the number after the item it was in |
+| Tab, Shift+Tab, Enter in a table | The next cell, the previous one, the row below; a typed `\|` is escaped. A cell emptied in a row without outer pipes gets the pipe that keeps it a cell. Rows and columns are added, moved and removed in Source |
 | A click on a checkbox, Space on it | Toggles it; a click leaves the cursor where it was |
-| Add comment here, Reply to comment | Insert an ordinary blockquote below the cursor's block, or inside the comment, and leave the cursor in it with its label selected; Tab changes the label (Note, Question, Decision, Reply, none) until text is typed. A new comment starts with `Decision:` in a file whose name contains `questions`, and with no label elsewhere |
+| Add comment here, Reply to comment | Insert an ordinary blockquote below the cursor's block, or inside the comment, and leave the cursor in it with its label selected; Tab changes the label (Note, Question, Decision, Reply, none) until text is typed. A new comment starts with `Decision:` in a file whose name contains `questions`, and with no label elsewhere. In a footnote's definition the quote is a part of it. Below a block with no end, such as a code fence not closed, none is added, and a notice says why |
 
 Each is one undo step, and the first change enters Editing draft. A typed character lays out only the blocks around it before it is drawn; the whole follows in the background.
 
@@ -650,7 +650,7 @@ Every interactive or stateful element, the states it draws, and the reference to
 | Filter bar | under `FILES` | All, Changed, name filter; Show hidden files in its menu | replaces the separate Changes section |
 | Text view | Source, Diff, terminal history | cursor, selection, search match, gutter, current line | selection by drag, double and triple click, Shift+click; Source wraps a Markdown file's long lines at words (`word-wrap` in `[documents]`), other files scroll sideways, and Toggle word wrap switches the document shown |
 | Diff view | Diff | added, removed, changed-word, hunk header | background tints, not only foreground colour |
-| Edit | Markdown | open line, paragraph, block or table cell on `line.current`, or a block on its own background; loading, fallback reason | [Editing Markdown in Edit](#editing-markdown-in-edit) |
+| Edit | Markdown | open line, paragraph's line or table cell on `line.current`; an open block on the view's background, as a drawn one is; loading, fallback reason | [Editing Markdown in Edit](#editing-markdown-in-edit) |
 | Preview | images; data files, tables, archives, PDF and media ([Previews](#previews)) | loading, fallback reason | |
 | Menu | Ctrl+K, context menus, the Layout menu | item normal, hover, selected, disabled (reason in the status line); separator; More… | label and key only, the key in `text.muted`; a visible "Command palette  /" row at the Ctrl+K root; a context menu holds at most eight entries in groups divided by `text.muted` lines, then More… |
 | Palette and pickers | palette, Find file, Go to tab, Theme | input, scope chips, results with match highlight | Fresh's one palette: `>` for commands, no prefix for files; command rows are label and key only |

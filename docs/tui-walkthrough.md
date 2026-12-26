@@ -650,8 +650,8 @@ Spec area: Editing and saving 1–3.
   Right-click moves the cursor to the block under the pointer, so the menu's
   commands act on it.
 - Step 4: Enter starts the next item, unchecked; Tab puts an item under the
-  one above and Shift+Tab takes it out again; Enter on an empty item ends the
-  list. In a quote Enter goes on with its `>`.
+  one above and Shift+Tab takes it out again (a numbered item becomes 1 there,
+  and gets the next number back out); Enter on an empty item ends the list. In a quote Enter goes on with its `>`.
 - Step 5: a quote with the cursor in it is added below the paragraph, with no
   dialog, its label selected. The status line says `Tab changes the label`
   until text is typed. The comment with its label is one undo step.

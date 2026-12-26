@@ -4,6 +4,7 @@
 
 use crossterm::event::{KeyCode, MouseButton, MouseEventKind};
 
+use super::super::super::markdown::Kind;
 use super::edit::{CTRL, SHIFT, cell_at, click, cursor, edit, go, key, on, press, selected, text_now, typed, view};
 use super::*;
 
@@ -191,9 +192,10 @@ fn tab_and_shift_tab_indent_and_outdent_an_item_with_what_is_in_it() {
             ("- a\n- ^\n", "- a\n  - ^\n"),
             ("- a\n^- b\n", "- a\n^  - b\n"),
             ("- a\n- [ ] b^\n", "- a\n  - [ ] b^\n"),
-            // As far as the text of the item above; numbers as written.
-            ("1. a\n2. b^\n3. c\n", "1. a\n   2. b^\n3. c\n"),
-            ("10. a\n11. b^\n", "10. a\n    11. b^\n"),
+            // As far as the text of the item above; only its own number is
+            // written anew, as a list right below text starts at 1.
+            ("1. a\n2. b^\n3. c\n", "1. a\n   1. b^\n3. c\n"),
+            ("10. a\n11. b^\n", "10. a\n    1. b^\n"),
             // Beside the items that one has.
             ("- a\n    - s\n- b^\n", "- a\n    - s\n    - b^\n"),
             // Its other lines and items with it, blank lines as they are.
@@ -224,6 +226,90 @@ fn tab_and_shift_tab_indent_and_outdent_an_item_with_what_is_in_it() {
     let mut app = at("- a^\n");
     press(&mut app, KeyCode::Tab);
     assert!(app.notice().unwrap_or_default().contains("first of its list"), "{:?}", app.notice());
+}
+
+/// How many list items are drawn.
+fn items(app: &mut App) -> usize {
+    draw(app);
+    let blocks = &app.docs()[&key()].rendered().unwrap().blocks;
+    blocks.iter().filter(|block| matches!(block.kind, Kind::Item | Kind::Task { .. })).count()
+}
+
+/// Review I2: Markdown reads a number other than 1 right below text as more
+/// of that text, so the number of an item that starts a list there is 1.
+/// Shift+Tab gives it the number after the item it comes out of.
+#[test]
+fn tab_leaves_a_numbered_item_an_item_and_shift_tab_takes_it_out() {
+    for (was, under, back) in [
+        ("1. a\n2. b^", "1. a\n   1. b^", "1. a\n2. b^"),
+        ("1. a\n2. b^\n3. c\n", "1. a\n   1. b^\n3. c\n", "1. a\n2. b^\n3. c\n"),
+        ("1. a\n2. ^b\n", "1. a\n   1. ^b\n", "1. a\n2. ^b\n"),
+        ("4) a\n5) [ ] b^\n", "4) a\n   1) [ ] b^\n", "4) a\n5) [ ] b^\n"),
+        ("08. a\n09. b^\n", "08. a\n    01. b^\n", "08. a\n09. b^\n"),
+        ("> 1. a\n> 2. b^\n", "> 1. a\n>    1. b^\n", "> 1. a\n> 2. b^\n"),
+        ("1. a\n   more\n2. b^\n", "1. a\n   more\n   1. b^\n", "1. a\n   more\n2. b^\n"),
+        // A number with fewer digits: what is in the item stays in it.
+        (
+            "10. a\n11. b^\n    more\n\n    - c\n\n          code\n",
+            "10. a\n    1. b^\n       more\n\n       - c\n\n             code\n",
+            "10. a\n11. b^\n    more\n\n    - c\n\n          code\n",
+        ),
+        // Below a blank line, or beside other items, any number is an item's.
+        ("1. a\n\n2. b^\n", "1. a\n\n   2. b^\n", "1. a\n\n2. b^\n"),
+        ("1. a\n   1. s\n2. b^\n", "1. a\n   1. s\n   2. b^\n", "1. a\n   1. s\n2. b^\n"),
+        ("1. a\n   - s\n2. b^\n", "1. a\n   - s\n   2. b^\n", "1. a\n   - s\n2. b^\n"),
+        ("- a\n- b^\n", "- a\n  - b^\n", "- a\n- b^\n"),
+    ] {
+        each(KeyCode::Tab, &[(was, under)]);
+        each(KeyCode::BackTab, &[(under, back)]);
+        let mut app = at(was);
+        let count = items(&mut app);
+        press(&mut app, KeyCode::Tab);
+        assert_eq!(items(&mut app), count, "{:?} has as many items", text_now(&app));
+        press(&mut app, KeyCode::BackTab);
+        assert_eq!((shown(&app).as_str(), items(&mut app)), (back, count));
+    }
+    // The next item goes on from it, and it is drawn as one.
+    let mut app = at("1. a\n2. b^\n");
+    press(&mut app, KeyCode::Tab);
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(shown(&app), "1. a\n   1. b\n   2. ^\n");
+    press_with(&mut app, KeyCode::Home, CTRL);
+    assert_eq!(view(&mut app)[1], "   1. b");
+    // Out of a list of another kind a number stays as written.
+    each(KeyCode::BackTab, &[("- a\n  1. b^\n", "- a\n1. b^\n"), ("1) a\n   1. b^\n", "1) a\n1. b^\n")]);
+    each(KeyCode::BackTab, &[("1. a\n   1. s\n   7. b^\n", "1. a\n   1. s\n7. b^\n")]);
+}
+
+/// Review I1: Markdown reads a mark with no text, right below text, as more
+/// of that text, or as the line under a heading; the keys of a list know it
+/// for the item that Tab made of it.
+#[test]
+fn an_item_with_no_text_yet_is_one_for_tab_and_enter_whatever_its_bullet() {
+    for (first, second, under) in
+        [("-", "-", "-"), ("*", "*", "*"), ("+", "+", "+"), ("1.", "2.", "1."), ("1)", "2)", "1)"), ("9.", "10.", "1.")]
+    {
+        for quote in ["", "> "] {
+            let indent = " ".repeat(first.len() + 1);
+            let apart = format!("{quote}{first} a\n{quote}{second} ^\n");
+            let started = format!("{quote}{first} a\n{quote}{indent}{under} ^\n");
+            each(KeyCode::Tab, &[(&apart, &started), (&started, &started)]);
+            each(KeyCode::BackTab, &[(&started, &apart)]);
+            // Enter makes it the next item of the list around it, as an
+            // empty item among others there.
+            each(KeyCode::Enter, &[(&started, &apart)]);
+            let mut app = at(&apart);
+            let count = items(&mut app);
+            for code in [KeyCode::Tab, KeyCode::BackTab, KeyCode::Tab] {
+                press(&mut app, code);
+            }
+            typed(&mut app, "b");
+            assert_eq!(shown(&app), started.replace('^', "b^"));
+            assert_eq!(items(&mut app), count, "with its text it is drawn as an item");
+        }
+    }
+    // Not an item, with text to come or without: a line of the text above.
+    each(KeyCode::Enter, &[("1. a\n   2. ^\n", "1. a\n   2. \n2. ^\n"), ("- a\n  *^\n", "- a\n  *\n- ^\n")]);
 }
 
 /// Several lines selected indent as in Source, in the file's own style.

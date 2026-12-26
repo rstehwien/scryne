@@ -29,6 +29,8 @@ pub struct OpenCell {
     /// written.
     pub line: usize,
     pub column: usize,
+    /// It is in the head, whose cells say how many columns there are.
+    pub head: bool,
     pub written: Written,
     /// Where the cursor is in it.
     pub caret: usize,
@@ -91,6 +93,18 @@ impl<'a> Live<'a> {
         }
     }
 
+    /// What a double click at a byte selects in a table's cell: the word
+    /// there, without the pipes around the cell; right of the cell's text its
+    /// last. None where no cell is.
+    pub fn word_in_cell(&self, offset: usize) -> Option<Range<usize>> {
+        let (_, written) = cell_of(self.table_line(self.line(offset))?, offset)?;
+        let text = &written.text;
+        let last = self.buffer.text()[text.clone()].chars().next_back();
+        let Some(last) = last else { return Some(offset..offset) };
+        let word = self.buffer.word_at(offset.clamp(text.start, text.end - last.len_utf8()));
+        Some(word.start.max(text.start)..word.end.min(text.end))
+    }
+
     /// The source lines of the table an open cell is in.
     fn table_lines(&self, cell: &OpenCell) -> Range<usize> {
         self.rendered.regions[self.rendered.lines[cell.line].region].lines.clone()
@@ -113,7 +127,8 @@ impl<'a> Live<'a> {
             written.text = caret..caret;
         }
         let shown = written.text.start.min(caret)..written.text.end.max(caret);
-        Some(OpenCell { line, column, written, caret, shown })
+        let head = self.rendered.regions[self.rendered.lines[line].region].lines.start == line;
+        Some(OpenCell { line, column, head, written, caret, shown })
     }
 
     /// How wide the open cell's column is, and how much wider than drawn

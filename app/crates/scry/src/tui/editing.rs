@@ -440,19 +440,30 @@ impl App {
         }
     }
 
-    /// The table's cell open at Edit's cursor, in the text as it is now.
+    /// The table's cell open at Edit's cursor, in the text as it is now, for
+    /// something about to be typed there: that places the cursor, so that the
+    /// first key in a document finds the cell too.
     fn open_cell(&mut self, key: &DocKey) -> Option<OpenCell> {
         if self.showing(key) != Showing::Edit {
             return None;
         }
         self.relaid(key);
-        self.documents().get(key).and_then(edit::cell)
+        let doc = self.documents_mut().get_mut(key)?;
+        doc.placed |= doc.editable().is_ok();
+        edit::cell(doc)
     }
 
     /// A key in an open cell of a table: what is typed or deleted stays in
     /// the cell, Tab and Shift+Tab go to the next and the one before, and
     /// Enter to the one below. False when no cell is open.
     fn cell_key(&mut self, key: &DocKey, code: KeyCode) -> bool {
+        // Any other key types nothing, and so opens nothing.
+        if !matches!(
+            code,
+            KeyCode::Char(_) | KeyCode::Backspace | KeyCode::Delete | KeyCode::Enter | KeyCode::Tab | KeyCode::BackTab
+        ) {
+            return false;
+        }
         let Some(open) = self.open_cell(key) else { return false };
         let along = match code {
             KeyCode::Char(c) => {
@@ -540,9 +551,9 @@ impl App {
             self.notify("Comment: Edit is still laying it out");
             return;
         }
-        let Some(comment) = lists::comment(doc, reply, name_of(&key.1)) else {
-            self.notify("Reply: put the cursor in a quoted comment to reply to");
-            return;
+        let comment = match lists::comment(doc, reply, name_of(&key.1)) {
+            Ok(comment) => comment,
+            Err(why) => return self.notify(why),
         };
         if self.change(key, |buffer| comment.apply(buffer)) {
             self.commented(key, comment);
@@ -1544,6 +1555,12 @@ impl App {
             return true;
         }
         let pressed = doc.pressed.take();
+        // Never the pipes around a table's cell (024 What opens 4).
+        let words = match showing {
+            Showing::Edit => [Some(offset), pressed].map(|at| edit::word_at(doc, at?)),
+            _ => [None, None],
+        };
+        let [mut word, word_pressed] = words;
         let Some(buffer) = text::caret(doc, showing) else { return true };
         let click = clicks.saturating_sub(1) % 3;
         if shift {
@@ -1554,13 +1571,14 @@ impl App {
             if showing == Showing::Edit
                 && click > 0
                 && let Some(at) = pressed
-                && (buffer.cursor() == at || buffer.selection() == Some(buffer.word_at(at)))
+                && (buffer.cursor() == at || buffer.selection() == word_pressed)
             {
                 (line, offset) = (buffer.position(at).0, at);
+                word = word_pressed;
             }
             match click {
                 0 => buffer.set_cursor(offset),
-                1 => buffer.select(buffer.word_at(offset)),
+                1 => buffer.select(word.unwrap_or_else(|| buffer.word_at(offset))),
                 // The cursor stays on the line in Edit, which keeps it open.
                 _ if showing == Showing::Edit => {
                     let range = buffer.line_range(line);

@@ -1,7 +1,8 @@
 //! Typing in a table's cell in Edit (024 What opens 4): the change stays
 //! within the cell. A `|` is written `\|`, a line break as a blank, and
 //! deleting stops at the cell's edges, so the pipes and the blanks around
-//! its text stay as they are.
+//! its text stay as they are. Only a cell emptied where its row has no pipe
+//! beside it gets one, without which it would be no cell.
 //!
 //! A selection that reaches out of the cell is one of source: what replaces
 //! or deletes it does so as in Source.
@@ -17,10 +18,39 @@ fn beyond(cell: &OpenCell, buffer: &Buffer) -> bool {
     buffer.selection().is_some_and(|range| range.start < within.start || range.end > within.end)
 }
 
-/// Whether what is left without `range` has a `\` right before the cell's
-/// closing pipe, which would then close nothing.
-fn joins(text: &str, range: &Range<usize>) -> bool {
-    text[..range.start].ends_with('\\') && text[range.end..].starts_with('|')
+/// Whether a `\` before `at` would take what is there for its own: the
+/// cell's closing pipe, or in the head without one the line's break, with
+/// either of which the table is no more.
+fn taken(cell: &OpenCell, text: &str, at: usize) -> bool {
+    let rest = &text[at..];
+    rest.starts_with('|') || cell.head && (rest.is_empty() || rest.starts_with(['\n', '\r']))
+}
+
+/// A range of a cell with both marks of an escaped pipe, when it has only
+/// the first: the pipe left would end the cell.
+fn whole(text: &str, range: Range<usize>) -> Range<usize> {
+    if !range.is_empty() && in_pipe(text, range.end) { range.start..range.end + 1 } else { range }
+}
+
+/// Puts `with` in place of a range of the cell when that leaves it blank and
+/// a pipe is missing that a blank cell needs to be one, and adds that pipe
+/// in the same step: before the first cell, or the row's next would take its
+/// place, and after the last in the head or in a row with no other, which
+/// would be a cell or a row fewer. False, with nothing changed, otherwise.
+fn blanked(cell: &OpenCell, buffer: &mut Buffer, range: &Range<usize>, with: &str) -> bool {
+    let text = buffer.text().clone();
+    let within = &cell.written.within;
+    let (before, after) = (&text[within.start..range.start], &text[range.end..within.end]);
+    let blank = |part: &str| part.chars().all(|c| matches!(c, ' ' | '\t'));
+    let first = cell.column == 0;
+    let opens = first && !text[..within.start].ends_with('|');
+    let closes = (first || cell.head) && !text[within.end..].starts_with('|');
+    if !(blank(before) && blank(with) && blank(after) && (opens || closes)) {
+        return false;
+    }
+    let (open, close) = (if opens { "|" } else { "" }, if closes { "|" } else { "" });
+    let cursor = range.start + open.len() + with.len();
+    buffer.replace(within.clone(), &format!("{open}{before}{with}{after}{close}"), Some(cursor)).is_some()
 }
 
 /// The text as written in a cell after `before`.
@@ -37,28 +67,35 @@ fn escaped(text: &str, before: &str) -> String {
     out
 }
 
-/// Types or pastes text at the cursor; false when nothing changes. A blank
-/// typed before the cell's text is none of it, and is left out.
+/// Types or pastes text, its lines ending in LF, at the cursor; false when
+/// nothing changes. A blank typed before the cell's text is none of it, and
+/// is left out.
 pub fn insert(cell: &OpenCell, buffer: &mut Buffer, text: &str) -> bool {
     if beyond(cell, buffer) {
-        buffer.insert(text);
+        buffer.insert(&text.replace('\n', buffer.newline()));
         return true;
     }
     let selected = buffer.selection();
     if selected.is_none() && buffer.cursor() != cell.caret {
         buffer.set_cursor(cell.caret);
     }
-    let range = selected.clone().unwrap_or(cell.caret..cell.caret);
     let now = buffer.text().clone();
+    let range = whole(&now, selected.clone().unwrap_or(cell.caret..cell.caret));
     if text == " " && selected.is_none() && cell.caret <= cell.written.text.start {
         return false;
     }
     let mut with = escaped(text, &now[..range.start]);
-    if with.ends_with('\\') && now[range.end..].starts_with('|') {
+    if blanked(cell, buffer, &range, &with) {
+        return true;
+    }
+    if with.ends_with('\\') && taken(cell, &now, range.end) {
         // A blank keeps it from taking the pipe after it.
         let cursor = range.start + with.len();
         with.push(' ');
         return buffer.replace(range, &with, Some(cursor)).is_some();
+    }
+    if selected.is_some_and(|selected| selected != range) {
+        buffer.select(range);
     }
     buffer.insert(&with);
     true
@@ -73,7 +110,7 @@ pub fn remove(cell: &OpenCell, buffer: &mut Buffer, forward: bool) -> bool {
     let text = buffer.text().clone();
     let at = cell.caret;
     let range = if let Some(range) = buffer.selection() {
-        range
+        whole(&text, range)
     } else if forward {
         let Some(c) = text[at..cell.written.text.end.max(at)].chars().next() else { return false };
         let end = at + c.len_utf8();
@@ -86,7 +123,10 @@ pub fn remove(cell: &OpenCell, buffer: &mut Buffer, forward: bool) -> bool {
         let start = at - c.len_utf8();
         if in_pipe(&text, start) { start - 1..at } else { start..at }
     };
-    if joins(&text, &range) {
+    if blanked(cell, buffer, &range, "") {
+        return true;
+    }
+    if text[..range.start].ends_with('\\') && taken(cell, &text, range.end) {
         return text[range.clone()] != *" " && buffer.replace(range.clone(), " ", Some(range.start)).is_some();
     }
     if buffer.selection().is_none() {
@@ -96,6 +136,8 @@ pub fn remove(cell: &OpenCell, buffer: &mut Buffer, forward: bool) -> bool {
         if buffer.cursor() != at {
             buffer.set_cursor(at);
         }
+    } else if buffer.selection().as_ref() != Some(&range) {
+        buffer.select(range);
     }
     take(buffer)
 }

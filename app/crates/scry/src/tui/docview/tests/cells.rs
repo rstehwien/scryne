@@ -2,8 +2,9 @@
 //! between cells, what is typed, pasted and deleted in one, how it is drawn
 //! while it grows, and a wide table that follows the cursor.
 
-use crossterm::event::KeyCode;
+use crossterm::event::{KeyCode, MouseButton, MouseEventKind};
 
+use super::super::super::markdown::Piece;
 use super::edit::{CTRL, SHIFT, cell_at, click, cursor, edit, go, key, on, press, selected, text_now, typed, view};
 use super::*;
 
@@ -296,5 +297,233 @@ fn typing_in_a_cell_moves_no_row() {
         press(&mut app, KeyCode::Char('x'));
         draw(&mut app);
         assert_eq!(app.cursor().unwrap().1, q.1);
+    }
+}
+
+/// How many rows are drawn as a table's, and in how many columns.
+fn table(app: &mut App) -> (usize, usize) {
+    draw(app);
+    let rendered = app.docs()[&key()].rendered().unwrap();
+    let lines = rendered.pieces.iter().filter_map(|piece| match piece {
+        Piece::Line(line) if !line.cells.is_empty() => Some(line.cells.len()),
+        _ => None,
+    });
+    (lines.clone().count(), lines.max().unwrap_or(0))
+}
+
+fn ended(text: &str, crlf: bool) -> String {
+    if crlf { text.replace('\n', "\r\n") } else { text.to_string() }
+}
+
+/// Edit with the cursor at the `^` of a text.
+fn with_cursor(marked: &str) -> App {
+    let (before, after) = marked.split_once('^').expect("a cursor");
+    let mut app = edit(&format!("{before}{after}"));
+    let doc = app.documents_mut().get_mut(&key()).unwrap();
+    doc.buffer.as_mut().unwrap().set_cursor(before.len());
+    doc.placed = true;
+    app
+}
+
+/// Review I3: a cell emptied where its row has no pipe around it gets the
+/// one that keeps it a cell, in the same step, so what is typed next goes
+/// into it and the others stay in their columns.
+#[test]
+fn an_emptied_cell_stays_one_in_a_table_without_outer_pipes() {
+    for (was, emptied) in [
+        ("a | b\n--|--\nc^ | d\n", "a | b\n--|--\n|^ | d\n"),
+        ("a|b\n-|-\nc^|d\n", "a|b\n-|-\n|^|d\n"),
+        ("> a | b\n> --|--\n> c^ | d\n", "> a | b\n> --|--\n> |^ | d\n"),
+        ("- a | b\n  --|--\n  c^ | d\n", "- a | b\n  --|--\n  |^ | d\n"),
+        // The head row, where a cell fewer is no table.
+        ("a^ | b\n--|--\nc | d\n", "|^ | b\n--|--\nc | d\n"),
+        ("a | b^\n--|--\nc | d\n", "a | ^|\n--|--\nc | d\n"),
+        ("| a | b^\n|---|---|\n| c | d |\n", "| a | ^|\n|---|---|\n| c | d |\n"),
+        ("> a | b^\n> --|--\n> c | d\n", "> a | ^|\n> --|--\n> c | d\n"),
+        // A row with nothing else in it, which would end the table.
+        ("a | b\n--|--\nc^\nd | e\n", "a | b\n--|--\n|^|\nd | e\n"),
+        ("| a | b |\n|---|---|\n| c^\n| d | e |\n", "| a | b |\n|---|---|\n| ^|\n| d | e |\n"),
+        // Those that are cells without.
+        ("a | b\n--|--\nc | d^\n", "a | b\n--|--\nc | ^\n"),
+        ("| a | b |\n|---|---|\n| c^ | d |\n", "| a | b |\n|---|---|\n| ^ | d |\n"),
+    ] {
+        for crlf in [false, true] {
+            let (was, emptied) = (ended(was, crlf), ended(emptied, crlf));
+            let mut app = with_cursor(&was);
+            let drawn = table(&mut app);
+            press(&mut app, KeyCode::Backspace);
+            assert_eq!(at(&app), emptied);
+            assert_eq!(table(&mut app), drawn, "{emptied:?} is drawn as the same table");
+            typed(&mut app, "xy");
+            assert_eq!(at(&app), emptied.replace('^', "xy^"), "typed into it");
+            assert_eq!(table(&mut app), drawn);
+            press_with(&mut app, KeyCode::Char('z'), CTRL);
+            press_with(&mut app, KeyCode::Char('z'), CTRL);
+            assert_eq!(at(&app), was, "the pipe and the text go in one step");
+        }
+    }
+    // By Delete, by Cut, and by a blank in place of the text.
+    let select = || {
+        let mut app = with_cursor("a | b\n--|--\n^cc | d\n");
+        press_with(&mut app, KeyCode::End, SHIFT);
+        assert_eq!(selected(&app).as_deref(), Some("cc"));
+        app
+    };
+    let mut app = select();
+    press(&mut app, KeyCode::Delete);
+    assert_eq!(at(&app), "a | b\n--|--\n|^ | d\n");
+    let mut app = select();
+    app.invoke(Cmd::Cut, target(&app, "/s/atlas/plan.md"));
+    assert_eq!(at(&app), "a | b\n--|--\n|^ | d\n");
+    let mut app = select();
+    press(&mut app, KeyCode::Char(' '));
+    assert_eq!(at(&app), "a | b\n--|--\n| ^ | d\n");
+}
+
+/// Review I4: a paste over a selection that reaches out of a cell is one of
+/// source, in the file's own line breaks.
+#[test]
+fn a_paste_over_rows_has_the_files_line_breaks() {
+    for crlf in [false, true] {
+        let text = ended("| a | b |\n|---|---|\n| c | d |\n| e | f |\n\nEnd.\n", crlf);
+        let pasted = ended("| 1 | 2 |\n| 3 | 4 |\n", crlf);
+        // As terminals send a line break.
+        for sent in ["\n", "\r", "\r\n"] {
+            // A row by a triple click.
+            let mut app = edit(&text);
+            let c = cell_at(&mut app, "c │");
+            for _ in 0..3 {
+                mouse_with(&mut app, MouseEventKind::Down(MouseButton::Left), c, false);
+                mouse_with(&mut app, MouseEventKind::Up(MouseButton::Left), c, false);
+                draw(&mut app);
+            }
+            assert_eq!(selected(&app), Some(ended("| c | d |\n", crlf)));
+            app.paste(&"| 1 | 2 |\n| 3 | 4 |\n".replace('\n', sent));
+            assert_eq!(text_now(&app), text.replace(&ended("| c | d |\n", crlf), &pasted), "{sent:?}");
+            // Up into the table from below it.
+            let mut app = edit(&text);
+            go(&mut app, "End.");
+            for _ in 0..2 {
+                press_with(&mut app, KeyCode::Up, SHIFT);
+            }
+            let taken = selected(&app).unwrap();
+            app.paste(&"x\ny\n".replace('\n', sent));
+            assert_eq!(text_now(&app), text.replace(&taken, &ended("x\ny\n", crlf)), "{sent:?} for {taken:?}");
+        }
+    }
+}
+
+/// Review I5: a double click takes a word of the cell, never the pipes
+/// around it, however little is between them.
+#[test]
+fn a_double_click_in_a_cell_selects_no_pipe() {
+    let text = "|a long one|b|\n|---|---|\n|one|b|\n||x|\n|**|y|\n| two | z |\n";
+    for (row, column, word, typed_in) in [
+        // On the word, right of it, on marks beside the pipes, and in a cell
+        // with nothing in it.
+        (2, 1, "one", "|z|b|"),
+        (2, 5, "one", "|z|b|"),
+        (3, 2, "", "|z|x|"),
+        (4, 0, "**", "|z|y|"),
+        (4, 5, "**", "|z|y|"),
+        (5, 5, "two", "| z | z |"),
+    ] {
+        let mut app = edit(text);
+        let (x, y) = cell_at(&mut app, "a long one");
+        let spot = (x + column, y + row);
+        for _ in 0..2 {
+            mouse_with(&mut app, MouseEventKind::Down(MouseButton::Left), spot, false);
+            mouse_with(&mut app, MouseEventKind::Up(MouseButton::Left), spot, false);
+            draw(&mut app);
+        }
+        assert_eq!(selected(&app).unwrap_or_default(), word, "row {row}, column {column}");
+        typed(&mut app, "z");
+        assert_eq!(text_now(&app).lines().nth(usize::from(row)), Some(typed_in), "row {row}, column {column}");
+    }
+    // The third click still takes the line.
+    let mut app = edit(text);
+    let one = cell_at(&mut app, "one  ");
+    for _ in 0..3 {
+        mouse_with(&mut app, MouseEventKind::Down(MouseButton::Left), one, false);
+        mouse_with(&mut app, MouseEventKind::Up(MouseButton::Left), one, false);
+        draw(&mut app);
+    }
+    assert!(selected(&app).unwrap().ends_with("|b|\n"), "{:?}", selected(&app));
+}
+
+/// Review C1: before a click or a key placed the cursor nothing is open; the
+/// first key opens the first cell and goes into it.
+#[test]
+fn the_first_key_in_a_file_that_starts_with_a_table_goes_into_its_first_cell() {
+    let text = "| a | b |\n|---|---|\n| c | d |\n";
+    for (typed_in, is) in [("x", "| x^a | b |"), ("|", "| \\|^a | b |")] {
+        let mut app = edit(text);
+        draw(&mut app);
+        typed(&mut app, typed_in);
+        assert_eq!(at(&app).lines().next(), Some(is), "{typed_in:?}");
+    }
+    let mut app = edit(text);
+    draw(&mut app);
+    app.paste("p\nq");
+    assert_eq!(at(&app).lines().next(), Some("| p q^a | b |"));
+    for (code, is) in [(KeyCode::Tab, "| a | b^ |"), (KeyCode::Enter, "| c^ |"), (KeyCode::Delete, "| ^ | b |")] {
+        let mut app = edit(text);
+        draw(&mut app);
+        press(&mut app, code);
+        is_at(&mut app, is, "the first key");
+    }
+    // A key that types nothing opens nothing.
+    let mut app = edit(text);
+    press(&mut app, KeyCode::Esc);
+    draw(&mut app);
+    assert_eq!((text_now(&app).as_str(), app.cursor()), (text, None));
+}
+
+/// Review C2: no `\` is left or typed where it would take a pipe, or the
+/// line break after the head's last cell, for its own.
+#[test]
+fn a_backslash_never_breaks_a_cell() {
+    let row = "| k\\|m | n |";
+    let text = format!("| a | b |\n|---|---|\n{row}\n");
+    let select = || {
+        let mut app = edit(&text);
+        let at = text.find("\\|m").unwrap();
+        let doc = app.documents_mut().get_mut(&key()).unwrap();
+        doc.buffer.as_mut().unwrap().select(at..at + 1);
+        doc.placed = true;
+        app
+    };
+    let mut app = select();
+    press(&mut app, KeyCode::Delete);
+    assert_eq!(at(&app), text.replace(row, "| k^m | n |"));
+    press_with(&mut app, KeyCode::Char('z'), CTRL);
+    assert_eq!(text_now(&app), text);
+    let mut app = select();
+    press(&mut app, KeyCode::Backspace);
+    assert_eq!(at(&app), text.replace(row, "| k^m | n |"));
+    let mut app = select();
+    typed(&mut app, "x");
+    assert_eq!(at(&app), text.replace(row, "| kx^m | n |"));
+
+    // At the end of a row with no closing pipe.
+    for crlf in [false, true] {
+        for (was, is) in [
+            ("a | b^\n--|--\nc | d\n", "a | b\\^ \n--|--\nc | d\n"),
+            ("> a | b^\n> --|--\n> c | d\n", "> a | b\\^ \n> --|--\n> c | d\n"),
+        ] {
+            let mut app = with_cursor(&ended(was, crlf));
+            let drawn = table(&mut app);
+            typed(&mut app, "\\");
+            assert_eq!(at(&app), ended(is, crlf));
+            assert_eq!(table(&mut app), drawn, "still a table");
+            typed(&mut app, "x");
+            press(&mut app, KeyCode::Backspace);
+            assert_eq!((at(&app), table(&mut app)), (ended(is, crlf), drawn));
+        }
+        // The `\` left by a deletion.
+        let mut app = with_cursor(&ended("a | b\\x^\n--|--\nc | d\n", crlf));
+        let drawn = table(&mut app);
+        press(&mut app, KeyCode::Backspace);
+        assert_eq!((at(&app), table(&mut app)), (ended("a | b\\^ \n--|--\nc | d\n", crlf), drawn));
     }
 }

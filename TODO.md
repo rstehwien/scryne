@@ -23,7 +23,7 @@ history.
 | [021 protocol 0.3](specs/021-protocol-next-plan.md) | Phases 01–15 complete (2026-12-11); Phase 16 deferred by the developer until the daily driver is ready |
 | [022 getting started](specs/022-getting-started-plan.md) | Phases 01–13 complete (2026-12-11); Phase 14 deferred by the developer until the daily driver is ready |
 | [023 previews](specs/023-previews-plan.md) | Phases 01–08 complete (2026-12-19); Phase 09 deferred by the developer until the daily driver is ready |
-| [024 Markdown editing](specs/024-markdown-plan.md) | Phases 01–07 complete (2026-12-26); Phase 08, fixes from the final review, is next, and Phase 09 is the developer's |
+| [024 Markdown editing](specs/024-markdown-plan.md) | Phases 01–08 complete (2026-12-26); Phase 09, developer observations, waits for the developer, as do four decisions in the [final review](specs/024-markdown-final-review.md#resolution) |
 | GPUI desktop client | Not built since 013; protocol 0.1 and the client are in the commit tagged `gpui-protocol-0.1-final`. Its backlog is [frozen](#frozen-with-the-gpui-01-client) |
 
 ## Toward daily use of `scry`, in order
@@ -133,9 +133,9 @@ it), then `generate-plan` and `implement-spec`.
     ([questions](specs/024-markdown-questions-01.md)): Edit in place of
     Preview for a Markdown file, formatted with the cursor's line, paragraph,
     block or table cell as source; lists, checkboxes and comments typed in
-    place. Phases 01–07 are done (Scenarios 6.1 and 15.2 of the
-    [walkthrough](docs/tui-walkthrough.md)); Phase 08, fixes from the final
-    review, and Phase 09, developer testing, wait.
+    place. Phases 01–08 are done (Scenarios 6.1 and 15.2 of the
+    [walkthrough](docs/tui-walkthrough.md)); Phase 09, developer testing,
+    waits, with the review's C6, T1 and open points 2 and 8 to decide.
 
 ## Findings from the 016–022 run, waiting for a spec
 
@@ -322,6 +322,8 @@ neither scheduled nor approved.
   --wait`. It shows and drives nothing.
 - [ ] Candidate: Save All skips files changed on disk and reports which were
   skipped and why (Fresh).
+- [ ] Candidate: Enter continues Markdown bullets, numbers and checkboxes in
+  Source, as Edit does (Fresh).
 - [ ] Candidate: add, move and remove a table's rows and columns in Edit,
   which edits the text of cells only.
 - [ ] Candidate: Mermaid diagrams drawn as text, or in the theme's colours.

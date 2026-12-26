@@ -211,6 +211,12 @@ pub fn cell(doc: &Document) -> Option<OpenCell> {
     with_live(doc, |live| live.cell().cloned())?
 }
 
+/// What a double click at a byte of the source selects.
+pub fn word_at(doc: &Document, offset: usize) -> Option<Range<usize>> {
+    let in_cell = with_live(doc, |live| live.word_in_cell(offset)).flatten();
+    in_cell.or_else(|| Some(text::current(doc, Showing::Edit)?.word_at(offset)))
+}
+
 /// Where Tab (`Some(true)`), Shift+Tab (`Some(false)`) and Enter go from the
 /// open cell: the end of the text of the one there.
 pub fn cell_towards(doc: &Document, along: Option<bool>) -> Option<usize> {

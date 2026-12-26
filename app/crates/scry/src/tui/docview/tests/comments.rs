@@ -13,6 +13,11 @@ const QUESTIONS: &str = "/s/atlas/024-questions-01.md";
 /// A document open in Edit with the cursor at the `^` of a text.
 fn at(path: &str, marked: &str) -> App {
     let (before, after) = marked.split_once('^').expect("a cursor");
+    edit_at(path, before, after)
+}
+
+/// The same between two parts of a text.
+fn edit_at(path: &str, before: &str, after: &str) -> App {
     let mut app = coloured();
     opened(&mut app, path, &format!("{before}{after}"));
     let doc = app.documents_mut().get_mut(&("alpha".to_string(), path.to_string())).unwrap();
@@ -213,4 +218,122 @@ fn a_label_stays_when_text_is_pasted_or_the_line_broken_and_goes_by_backspace() 
     assert_eq!(shown(&app, PLAN), "One two.\n\n> ^\n");
     press_with(&mut app, KeyCode::Char('z'), CTRL);
     assert_eq!((selected(&app).as_deref(), cursor(&app)), (Some(" two."), 8));
+}
+
+/// Review I6: with no label the quote is empty until something is typed; it
+/// is drawn between its blank lines all the same, so nothing moves then, and
+/// the text above stays in view.
+#[test]
+fn a_comment_with_no_label_is_drawn_where_it_is_once_typed_in() {
+    let key = ("alpha".to_string(), PLAN.to_string());
+    for (was, is) in [
+        ("Why?^\n\nEnd.\n", vec!["Why?", "", "> ", "", "End."]),
+        ("Why?^\nMore.\n\n\nEnd.\n", vec!["Why? More.", "", "> ", "", "End."]),
+        ("# Why?^\nEnd.\n", vec!["Why?", "", "> ", "", "End."]),
+        ("- a^\n- b\n", vec!["• a", "  > ", "• b"]),
+        ("^\nEnd.\n", vec!["> ", "", "End."]),
+    ] {
+        for newline in ["\n", "\r\n"] {
+            let mut app = at(PLAN, &was.replace('\n', newline));
+            draw(&mut app);
+            run(&mut app, Cmd::AddComment, PLAN);
+            let rows = |app: &mut App| view(app)[..is.len()].to_vec();
+            let expected = |quote: &str| is.iter().map(|row| row.replace("> ", quote)).collect::<Vec<_>>();
+            assert_eq!(rows(&mut app), expected(">"), "in {was:?}");
+            assert_eq!(app.docs()[&key].scroll(Presentation::Preview), 0, "in {was:?}: nothing scrolled");
+            typed(&mut app, "x");
+            assert_eq!(rows(&mut app), expected("> x"), "in {was:?}");
+        }
+    }
+    // One typed by hand is there too.
+    let mut app = at(PLAN, "Why?\n\n^\n\nEnd.\n");
+    typed(&mut app, ">");
+    assert_eq!(view(&mut app)[..5], ["Why?", "", ">", "", "End."]);
+}
+
+/// Review C3: a comment below a block that has no end would be a part of
+/// that block; it is refused, and says why.
+#[test]
+fn a_comment_is_refused_where_a_block_without_an_end_would_take_it_in() {
+    for text in [
+        "```\ncode^",
+        "```\ncode^\n",
+        "One.\n\n~~~sh\nco^de\n\nmore\n",
+        "```\ncode\n^\n",
+        "```mermaid\ngraph^\n",
+        "<!-- no^te\n\nmore\n",
+        "<script>\nx^\n",
+        "- a\n\n  ```\n  code^\n",
+    ] {
+        for newline in ["\n", "\r\n"] {
+            let text = text.replace('\n', newline);
+            let mut app = at(PLAN, &text);
+            run(&mut app, Cmd::AddComment, PLAN);
+            assert_eq!(shown(&app, PLAN), text, "nothing is written");
+            let notice = app.notice().unwrap_or_default();
+            assert!(notice.contains("no end"), "in {text:?}: {notice:?}");
+        }
+    }
+    let mut app = at(PLAN, "> ```\n> code^\n");
+    run(&mut app, Cmd::Reply, PLAN);
+    assert_eq!(shown(&app, PLAN), "> ```\n> code^\n");
+    assert!(app.notice().unwrap_or_default().contains("no end"), "{:?}", app.notice());
+    // Where what is around it ends, so does the block.
+    each(
+        Cmd::AddComment,
+        PLAN,
+        &[
+            ("> ```\n> code^\n", "> ```\n> code\n\n> ^\n"),
+            ("- ```\n  x\n\nOne.^\n", "- ```\n  x\n\nOne.\n\n> ^\n"),
+            ("<div>^\nx\n", "<div>\nx\n\n> ^\n"),
+            ("<!-- a^ -->\n", "<!-- a -->\n\n> ^\n"),
+            ("    code^\n", "    code\n\n> ^\n"),
+        ],
+    );
+}
+
+/// Review C4: below a paragraph of a footnote's definition the comment is in
+/// the definition, which goes on after it.
+#[test]
+fn a_comment_in_a_footnotes_definition_leaves_it_whole() {
+    // The cursor is at `‸`, as a footnote's mark has a `^`.
+    let marked = |app: &App| {
+        let buffer = app.docs()[&("alpha".to_string(), PLAN.to_string())].buffer.as_ref().unwrap();
+        let mut text = buffer.text().to_string();
+        text.insert(buffer.cursor(), '‸');
+        text
+    };
+    let commented = |was: &str| {
+        let (before, after) = was.split_once('‸').expect("a cursor");
+        let mut app = edit_at(PLAN, before, after);
+        run(&mut app, Cmd::AddComment, PLAN);
+        app
+    };
+    for (was, is) in [
+        ("A[^n].\n\n[^n]: note‸\n\n    more\n", "A[^n].\n\n[^n]: note\n\n    > ‸\n\n    more\n"),
+        ("[^n]: note\n\n    more‸\n\nEnd.\n", "[^n]: note\n\n    more\n\n    > ‸\n\nEnd.\n"),
+        ("[^n]: note\n‸\n    more\n", "[^n]: note\n\n    > ‸\n\n    more\n"),
+        ("[^n]: a\n\n    > sa‸id\n\n    b\n", "[^n]: a\n\n    > said\n\n    > ‸\n\n    b\n"),
+        ("[^n]: a\n\n    - b‸\n\n    c\n", "[^n]: a\n\n    - b\n\n      > ‸\n\n    c\n"),
+        ("- x\n\n  [^n]: a‸\n\n      b\n", "- x\n\n  [^n]: a\n\n      > ‸\n\n      b\n"),
+        // Below a quote with a footnote in it, and after a footnote.
+        ("> [^n]: a‸\n\nEnd.\n", "> [^n]: a\n\n> ‸\n\nEnd.\n"),
+        ("[^n]: a\n\nEnd.‸\n", "[^n]: a\n\nEnd.\n\n> ‸\n"),
+    ] {
+        for newline in ["\n", "\r\n"] {
+            let (was, is) = (was.replace('\n', newline), is.replace('\n', newline));
+            let mut app = commented(&was);
+            assert_eq!(marked(&app), is, "in {was:?}");
+            press_with(&mut app, KeyCode::Char('z'), CTRL);
+            assert_eq!(marked(&app), was, "in {was:?}, undone");
+        }
+    }
+    // What follows is drawn as it was, not as code.
+    let mut app = commented("[^n]: note‸\n\n    more\n");
+    typed(&mut app, "x");
+    let blocks = &app.docs()[&("alpha".to_string(), PLAN.to_string())].rendered().unwrap().blocks;
+    assert!(
+        !blocks.iter().any(|block| matches!(block.kind, super::super::super::markdown::Kind::Code(_))),
+        "{blocks:?}"
+    );
 }

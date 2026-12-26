@@ -66,7 +66,7 @@ None.
 
 ## Important improvements
 
-- [ ] **I1 Tab on an empty item makes it plain text unless its bullet is `-`.**
+- [x] **I1 Tab on an empty item makes it plain text unless its bullet is `-`.**
   - Where: `docview/lists.rs:121` (`started`), used by `enter` and `shift`.
   - Input: `* a⏎* ^`, then Tab. The same with `+` and `1.`, and in a quote.
   - Result: `* a⏎  * ^`, which Markdown reads as the text `a *`, since an
@@ -77,7 +77,9 @@ None.
   - Reproduced.
   - Fix: let `started` recognise any bullet or number with no text, inside an
     item's paragraph. Test Tab, Shift+Tab and Enter for each kind of bullet.
-- [ ] **I2 Tab on a numbered item joins it to the item above.**
+  - Fixed in Phase 08. Test:
+    `an_item_with_no_text_yet_is_one_for_tab_and_enter_whatever_its_bullet`.
+- [x] **I2 Tab on a numbered item joins it to the item above.**
   - Where: `docview/lists.rs:379` (`shift`).
   - Input: `1. a⏎2. b^`, then Tab.
   - Result: `1. a⏎   2. b`, drawn as one item, `1. a 2. b`. A list that
@@ -92,7 +94,10 @@ None.
     number as 1. Decision 9 is against changing lines the user did not touch;
     this is the line being edited, so the spec needs no change. Make the test
     check that the result is an item, and that Shift+Tab takes it out.
-- [ ] **I3 In a table without outer pipes, text goes into the next cell.**
+  - Fixed in Phase 08. Tests:
+    `tab_leaves_a_numbered_item_an_item_and_shift_tab_takes_it_out`, and the
+    one named above, which held the defect.
+- [x] **I3 In a table without outer pipes, text goes into the next cell.**
   - Where: `docview/cell.rs:68` (`remove`) and `markdown/cells.rs:67`, which
     drops a blank first part.
   - Input: `a | b⏎--|--⏎c^ | d`, Backspace, then type `xy`.
@@ -105,7 +110,9 @@ None.
   - Fix: when a change empties the first cell of a row with no outer pipe,
     write the outer pipe in the same undo step (`| | d`), with the cursor in
     the empty cell.
-- [ ] **I4 A paste over a selection that reaches out of a cell puts LF into a
+  - Fixed in Phase 08. Test:
+    `an_emptied_cell_stays_one_in_a_table_without_outer_pipes`.
+- [x] **I4 A paste over a selection that reaches out of a cell puts LF into a
   CRLF file.**
   - Where: `editing.rs:648`, which passes text with LF breaks to
     `cell::insert`; `docview/cell.rs:43` then inserts it as it is.
@@ -116,7 +123,8 @@ None.
   - Reproduced, by triple click and by Shift+↑ from below the table.
   - Fix: convert to the buffer's line break when the selection is beyond the
     cell. Test it in an LF and a CRLF file.
-- [ ] **I5 A double click in a compact table selects its pipes.**
+  - Fixed in Phase 08. Test: `a_paste_over_rows_has_the_files_line_breaks`.
+- [x] **I5 A double click in a compact table selects its pipes.**
   - Where: `editing.rs:1563` (`word_at`).
   - Input: `|one|b|` in a column wider than `one`; double-click right of
     `one`, then type `z`.
@@ -125,7 +133,8 @@ None.
   - Spec: What opens 4.
   - Reproduced.
   - Fix: keep a double click's selection within the open cell's bytes.
-- [ ] **I6 A comment with no label is drawn a row too low and scrolls the
+  - Fixed in Phase 08. Test: `a_double_click_in_a_cell_selects_no_pipe`.
+- [x] **I6 A comment with no label is drawn a row too low and scrolls the
   text above away.**
   - Where: `markdown/places.rs`, `fall`: the first blank line takes both gaps
     around an empty quote, so the `>` falls after them.
@@ -142,59 +151,76 @@ None.
   - Fix: give the blank lines before the mark the first gap, the mark the
     place between the gaps, and those after it the second. Test the rows
     before and after the first character.
+  - Fixed in Phase 08. Tests:
+    `a_comment_with_no_label_is_drawn_where_it_is_once_typed_in`,
+    `a_quote_with_nothing_in_it_falls_between_the_gaps_around_it`.
 
 ## Cleanup opportunities
 
-- [ ] **C1 The first key in a file that starts with a table can break it.**
+- [x] **C1 The first key in a file that starts with a table can break it.**
   `document.rs:926` (`opens`), `editing.rs:455` (`cell_key`). Nothing is open
   before the cursor is placed, so typing `x`, `|` or Tab first writes at byte
   0, before the table's pipe: `x| a | b |`. Reproduced. Fix: place the cursor
   before asking which cell is open.
-- [ ] **C2 A `\` can still break a cell in two rare cases.**
+  - Fixed in Phase 08. Test:
+    `the_first_key_in_a_file_that_starts_with_a_table_goes_into_its_first_cell`.
+- [x] **C2 A `\` can still break a cell in two rare cases.**
   `docview/cell.rs:22`. Deleting or replacing only the `\` of a `\|`, selected
   by Find, leaves a bare pipe that splits the cell. A `\` typed at the end of a
   head row with no closing pipe shows the table as text until the next
   character. Both reproduced. Fix: widen such a selection to the whole `\|`,
   and add the blank at a row's end too.
-- [ ] **C3 A comment in an unclosed code fence becomes code.**
+  - Fixed in Phase 08. Test: `a_backslash_never_breaks_a_cell`.
+- [x] **C3 A comment in an unclosed code fence becomes code.**
   `docview/lists.rs:444` (`below`). `` ```⏎code^ `` gives a `> ` line that is
   still inside the fence. The same with an unclosed `<!--`. Reproduced. Fix:
   refuse with a notice when the block has no end.
-- [ ] **C4 A comment in a footnote's definition ends the footnote.**
+  - Fixed in Phase 08. Test:
+    `a_comment_is_refused_where_a_block_without_an_end_would_take_it_in`.
+- [x] **C4 A comment in a footnote's definition ends the footnote.**
   `docview/lists.rs:444`. In `[^n]: note^⏎⏎    more` the quote goes in at the
   margin, and `more` becomes a code block. Reproduced. Fix: indent the quote as
   the footnote's text is, or put it after the whole definition.
-- [ ] **C5 Two documents are off.** `docs/tui-design.md:653` says an open block
+  - Fixed in Phase 08. Test:
+    `a_comment_in_a_footnotes_definition_leaves_it_whole`.
+- [x] **C5 Two documents are off.** `docs/tui-design.md:653` says an open block
   is "on its own background", and it has none; say it is on the view's
   background, once open point 3 is settled. `TODO.md` lost the candidate for
   Enter in Source (open point 11). Read only.
-- [ ] **C6 Developer: a short document's first rows can scroll out of sight.**
+  - Fixed in Phase 08; documents only, so no test holds it.
+- [-] **C6 Developer: a short document's first rows can scroll out of sight.**
   `docview/edit.rs:118` (`put`). Shift+Tab on `2. c` in `- a⏎  1. b⏎  2. c`
   adds a gap above the cursor; to keep the cursor's row, `- a` is scrolled off
   although everything fits. Reproduced. Moving 3 asks for both "keeps the
   cursor's row" and "text above it does not move", which cannot both hold
   here. Recommended: when the whole document fits, keep its top. I6 is fixed
   without this.
+  - Not changed. Owner: the developer, who decides.
 
 ## Technical debt register
 
-- [ ] **T1 Developer: Diff does not keep the top line.** The Edit view 2 names
+- [-] **T1 Developer: Diff does not keep the top line.** The Edit view 2 names
   Edit, Source and Diff. Coming back from Diff returns to the earlier line, but
   Diff opens at its own place. The plan records it. Recommended: say in the
   spec that Diff has its own top, as many lines have no row there. Read only.
-- [ ] **T2 Table rows are split twice.** The parser splits a row, and
+  - Not changed. Owner: the developer, who decides.
+- [-] **T2 Table rows are split twice.** The parser splits a row, and
   `markdown/cells.rs` splits it again to find the bytes. They agreed in every
   case tried. A test that compares the two on random rows would catch a parser
   update. Owner: whoever next changes tables.
-- [ ] **T3 Every caller that moves or edits must follow a sequence.** `relaid`,
+  - Not taken on. Owner: whoever next changes tables.
+- [-] **T3 Every caller that moves or edits must follow a sequence.** `relaid`,
   `edit::before`, then `edit::moved` or `edit::changed`, in `editing.rs`,
   `find.rs` and `goto.rs`. A caller that forgets scrolls wrongly without an
   error. Put it behind one method when the next caller comes.
-- [ ] **T4 Large modules.** `docview.rs` has 2,599 lines and `editing.rs` 1,691.
+  - Not taken on. Owner: whoever adds the next caller.
+- [-] **T4 Large modules.** `docview.rs` has 2,599 lines and `editing.rs` 1,691.
   Split saving and Review out of `editing.rs` when either is next changed.
-- [ ] **T5 Test time grows with the documents.** The walk over `docs/` and
+  - Not taken on. Owner: whoever next changes saving or Review.
+- [!] **T5 Test time grows with the documents.** The walk over `docs/` and
   `specs/` takes 43 s of processor time, 21 s on 4 cores, and each new spec
   adds to it; the timing test takes 18 s. Acceptable now.
+  - Nothing to do: the time is acceptable now.
 
 ## Open points
 
@@ -206,6 +232,7 @@ None.
    menu, and More… is a part of it, so this is a narrow reading. The menu holds
    eight entries. Recommended: show Reply in place of Add comment here when the
    cursor is in a quote.
+   `[-]` Not changed in Phase 08. Owner: the developer, who decides.
 3. **No background for an open code block: accept.** "The block's own
    background" is what a drawn block has, which is none. Correct the document
    (C5).
@@ -224,6 +251,7 @@ None.
    `1. Why?` leaves `two` at the margin, outside the quote and the list
    (reproduced). Recommended: a paste in a quote continues its marks, as Enter
    does. That needs a line in the spec.
+   `[-]` Not changed in Phase 08. Owner: the developer, who decides.
 9. **A comment directly under its question: accept.** Lists were drawn without
    their blank lines before this spec, and the file has the blank line.
 10. **The dark row under diagrams: not from this change.** The same row, with
@@ -252,6 +280,20 @@ None.
 - **By reading:** following a file changed on disk, Review for a draft, the
   layout that follows an edit and its random-edit test, and that an old layout
   is never read after an edit.
+
+## Resolution
+
+Phase 08 of [the plan](024-markdown-plan.md) was the one round of fixes; its
+Evidence has each fix. The commit is the one that completes Phase 08.
+
+- **Fixed:** I1 to I6 and C1 to C5. Each bug's test failed first.
+- **The developer's to decide, not changed:** C6, T1, and open points 2 (Reply
+  under More…) and 8 (`>` marks on pasted lines).
+- **Not taken on:** T2, T3 and T4, for whoever next changes that code. Nothing
+  is to be done for T5.
+- **Found while fixing, not changed:** at the end of a file, a comment with or
+  without a label, and Enter, scroll the first rows out of sight although all
+  fits. The plan's Evidence says why.
 
 ## Not checked
 

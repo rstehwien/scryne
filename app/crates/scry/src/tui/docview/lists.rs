@@ -66,6 +66,15 @@ impl Comment {
         }
     }
 
+    /// Whether it is a quote where it is to be added, and not more of the
+    /// block above.
+    fn quoted(&self, around: &Around<'_>) -> bool {
+        let text = format!("{}{}x{}{}", &around.text[..self.at], self.before, self.after, &around.text[self.at..]);
+        let mark = self.at + self.before.trim_end().len() - 1;
+        let rendered = markdown::render(&text, around.rendered.width, &Styles::terminal(false));
+        rendered.blocks.iter().any(|block| block.kind == Kind::Quote && block.source.start == mark)
+    }
+
     /// The next label, or the one before.
     pub fn turn(&mut self, forward: bool) {
         let by = if forward { 1 } else { LABELS.len() - 1 };
@@ -115,21 +124,28 @@ fn around<R>(doc: &Document, read: impl FnOnce(&Around<'_>) -> Option<R>) -> Opt
     read(&Around { rendered, buffer, text: buffer.text(), stand_in: None })
 }
 
-/// Where the line of the cursor ends when it is an item's `- ` with no text
-/// yet, right below the text of the item around it, as Tab makes it.
-/// Markdown reads that as the line under a heading until there is text.
+/// Where the line of the cursor ends when it may be an item with a mark and
+/// no text yet, right below the text of the item around it, as Tab makes it.
+/// Markdown reads that as more of the text, or a `-` as the line under a
+/// heading, until there is text after the mark.
 fn started(around: &Around<'_>) -> Option<usize> {
     let region = around.region(around.buffer.cursor())?;
     let line = around.line_of(around.buffer.cursor());
     let at = around.line(line);
     let written = around.text[at.clone()].trim_start_matches(|c| blank(c) || c == '>');
-    let under = matches!(around.kind(region.block?), Kind::Heading(_)) && line > region.lines.start;
+    let mark = written.trim_end_matches(blank);
+    let digits = mark.trim_end_matches(['.', ')']);
+    let marks = matches!(mark, "-" | "*" | "+")
+        || digits.len() + 1 == mark.len() && !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit());
+    let under = !verbatim(around.kind(region.block?)) && line > region.lines.start;
     let in_item = around.containers_of(region).first().is_some_and(|block| *around.kind(*block) != Kind::Quote);
-    (under && in_item && written.starts_with("- ") && written.trim_end() == "-").then_some(at.end)
+    (under && in_item && marks && mark.len() < written.len()).then_some(at.end)
 }
 
 /// Reads as [`around`] does what is changed in a list: an item just started
-/// is read as one, with a character for its text.
+/// is read as one, with a character for its text. A mark that makes no item
+/// with text either, as a number other than 1 there, is read as the text it
+/// is.
 fn in_list<R>(doc: &Document, read: impl Fn(&Around<'_>) -> Option<R>) -> Option<(R, Option<usize>)> {
     around(doc, |now| {
         let Some(at) = started(now) else { return Some((read(now)?, None)) };
@@ -137,7 +153,16 @@ fn in_list<R>(doc: &Document, read: impl Fn(&Around<'_>) -> Option<R>) -> Option
         buffer.set_cursor(now.buffer.cursor());
         let rendered = markdown::render(buffer.text(), now.rendered.width, &Styles::terminal(false));
         let text = buffer.text().clone();
-        Some((read(&Around { rendered: &rendered, buffer: &buffer, text: &text, stand_in: Some(at) })?, Some(at)))
+        let then = Around { rendered: &rendered, buffer: &buffer, text: &text, stand_in: Some(at) };
+        let line = then.line_of(at);
+        if then
+            .region(at)
+            .and_then(|region| then.item(region))
+            .is_none_or(|item| then.line_of(then.start(item)) != line)
+        {
+            return Some((read(now)?, None));
+        }
+        Some((read(&then)?, Some(at)))
     })
 }
 
@@ -213,12 +238,18 @@ impl Around<'_> {
         up.filter(|at| matches!(self.kind(*at), Kind::Quote | Kind::Item | Kind::Task { .. })).collect()
     }
 
+    /// The first character of a region that is not a blank.
+    fn first_of(&self, region: &Region) -> usize {
+        let line = self.line(region.lines.start);
+        line.start + blanks(&self.text[line])
+    }
+
     /// Those a region is in; for a line that draws no block, such as a
     /// quote's `>` alone, those that hold its first character.
     fn containers_of(&self, region: &Region) -> Vec<usize> {
-        let line = self.line(region.lines.start);
-        let first = line.start + blanks(&self.text[line.clone()]);
-        let block = region.block.or_else(|| self.rendered.block_at(first).filter(|_| first < line.end));
+        let first = self.first_of(region);
+        let blank = first == self.line(region.lines.start).end;
+        let block = region.block.or_else(|| self.rendered.block_at(first).filter(|_| !blank));
         block.map(|block| self.containers(block)).unwrap_or_default()
     }
 
@@ -231,7 +262,12 @@ impl Around<'_> {
     /// it starts on: the marks of the quotes around it, and blanks as wide
     /// as those of the items.
     fn before(&self, container: usize) -> String {
-        let start = self.start(container);
+        self.blanked(self.start(container))
+    }
+
+    /// The start of a line up to a place, with only the marks of quotes and
+    /// blanks as they are.
+    fn blanked(&self, start: usize) -> String {
         let line = self.line(self.line_of(start));
         self.text[line.start..start].chars().map(|c| if c == '>' || blank(c) { c } else { ' ' }).collect()
     }
@@ -375,6 +411,33 @@ impl Around<'_> {
         new(self.within(innermost))
     }
 
+    /// The number an item is written with once it moves, where that is not
+    /// the one it has: 1 where it starts a list right below the text of
+    /// `above`, which another number would be more of; and, for the first of
+    /// its list, the one after the item it comes out of.
+    fn renumbered(&self, item: usize, above: Option<usize>) -> Option<(Range<usize>, String)> {
+        let bullet = self.mark(item)?.bullet;
+        let written = &self.text[bullet.clone()];
+        let digits = written.trim_end_matches(['.', ')']);
+        let now = digits.parse::<u32>().ok()?;
+        let ends = &written[digits.len()..];
+        let number = if let Some(above) = above {
+            let before = self.line_of(bullet.start).checked_sub(1)?;
+            let text = self.region(self.buffer.line_start(before))?.block == Some(above);
+            let text = text && !self.text[self.line(before)].trim().is_empty();
+            let width = if digits.starts_with('0') { digits.len() } else { 0 };
+            (text && now != 1).then(|| format!("{:0width$}{ends}", 1))?
+        } else {
+            let list = self.rendered.blocks[item].parent;
+            let first = !self.rendered.blocks[..item].iter().any(|block| block.parent == list);
+            let outer = self.mark(self.outer(item)?)?.bullet;
+            let outer = &self.text[outer];
+            let numbered = outer.starts_with(|c: char| c.is_ascii_digit()) && outer.ends_with(ends);
+            (first && numbered).then(|| next_bullet(outer))?
+        };
+        (number != written).then_some((bullet, number))
+    }
+
     /// See [`shift`].
     fn shift(&self, deeper: bool) -> Option<Vec<(Range<usize>, String)>> {
         let item = self.item(self.region(self.buffer.cursor())?)?;
@@ -386,6 +449,7 @@ impl Around<'_> {
             columns(&before[past_quotes(&before, depth).unwrap_or(0)..])
         };
         let now = column(item);
+        let mut number = None;
         let by = if deeper {
             let is_item = |block: usize| matches!(self.kind(block), Kind::Item | Kind::Task { .. });
             let siblings = (0..item).rev().filter(|at| self.rendered.blocks[*at].parent == block.parent);
@@ -394,31 +458,41 @@ impl Around<'_> {
             let under = (above + 1..item).rev().find(|at| is_item(*at) && self.outer(*at) == Some(above));
             let within = self.within(above);
             let text = columns(&within[past_quotes(&within, depth).unwrap_or(0)..]);
+            if under.is_none() {
+                number = self.renumbered(item, Some(above));
+            }
             under.map_or(text, column).saturating_sub(now)
         } else {
+            number = self.renumbered(item, None);
             now.saturating_sub(self.outer(item).map_or(0, column))
         };
         let tab = deeper && self.buffer.indent_unit() == "\t";
-        let more = if tab { "\t".to_string() } else { " ".repeat(by) };
+        // What is in the item stays at its text, where that is once its
+        // number has more or fewer digits.
+        let (was, is) = number.as_ref().map_or((0, 0), |(was, is)| (was.len(), is.len()));
+        let (by_first, by) = (by, if deeper { (by + is).saturating_sub(was) } else { (by + was).saturating_sub(is) });
         let first = self.line_of(self.start(item));
         let last = self.line_of(block.source.end.saturating_sub(1).max(block.source.start));
         let mut changes = Vec::new();
         for line in first..=last {
             let at = self.line(line);
             let written = &self.text[at.clone()];
-            let Some(quotes) = past_quotes(written, depth).filter(|_| by > 0) else { continue };
+            let by = if line == first { by_first } else { by };
+            let Some(quotes) = past_quotes(written, depth).filter(|_| by_first > 0) else { continue };
             let (rest, start) = (&written[quotes..], at.start + quotes);
             if rest.trim().is_empty() && line > first {
                 continue;
             }
             if deeper {
-                changes.push((start..start, more.clone()));
+                changes.push((start..start, if tab { "\t".to_string() } else { " ".repeat(by) }));
+                changes.extend(number.take_if(|_| line == first));
                 continue;
             }
             let taken = rest.char_indices().find(|(end, c)| !blank(*c) || columns(&rest[..*end]) >= by);
             let taken = taken.map_or(rest.len(), |(end, _)| end);
             if taken > 0 {
                 changes.push((start..start + taken, String::new()));
+                changes.extend(number.take_if(|_| line == first));
             }
         }
         Some(changes)
@@ -452,7 +526,15 @@ impl Around<'_> {
         let quote = containers.iter().rposition(|at| *self.kind(*at) == Kind::Quote);
         let line = quote.map_or(region.lines.end - 1, |quote| self.last_line(containers[quote]));
         let item = containers.get(quote.map_or(0, |quote| quote + 1));
-        let start = item.map(|item| self.within(*item)).unwrap_or_default();
+        // In a footnote's definition, which has no block, at its text.
+        let at = quote.map_or_else(|| self.first_of(region), |quote| self.start(containers[quote]));
+        let footnote =
+            markdown::footnote_at(self.text, at).filter(|note| item.is_none_or(|item| self.start(*item) < *note));
+        let start = match (footnote, item) {
+            (Some(note), _) => format!("{}    ", self.blanked(note)),
+            (None, Some(item)) => self.within(*item),
+            (None, None) => String::new(),
+        };
         Some(self.comment(Some(line), ("", &format!("{start}> ")), label))
     }
 
@@ -491,15 +573,22 @@ pub fn shift(doc: &Document, deeper: bool) -> Option<Vec<(Range<usize>, String)>
 }
 
 /// The comment to add below the cursor's block, or the reply to the quote
-/// the cursor is in; `name` is the document's. None for a reply elsewhere.
-pub fn comment(doc: &Document, reply: bool, name: &str) -> Option<Comment> {
+/// the cursor is in; `name` is the document's. Else why there is none: a
+/// reply is only for a quote, and a block without an end, such as a code
+/// fence not closed, would take in what is written below it.
+pub fn comment(doc: &Document, reply: bool, name: &str) -> Result<Comment, &'static str> {
     let first = match (reply, name.to_lowercase().contains("questions")) {
         (true, _) => "Reply",
         (false, true) => "Decision",
         (false, false) => "",
     };
     let label = LABELS.iter().position(|label| *label == first).unwrap_or(0);
-    around(doc, |around| if reply { around.reply(label) } else { around.below(label) })
+    let comment = around(doc, |around| if reply { around.reply(label) } else { around.below(label) });
+    let comment = comment.ok_or("Reply: put the cursor in a quoted comment to reply to")?;
+    if around(doc, |around| comment.quoted(around).then_some(())).is_none() {
+        return Err("Not added: the block above has no end, such as a closing ```, so a comment would be a part of it");
+    }
+    Ok(comment)
 }
 
 /// A task's checkbox: whether it is checked, and the character that says so.
