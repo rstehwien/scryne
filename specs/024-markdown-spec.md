@@ -32,7 +32,7 @@ question in an agent's document needs no switch of views.
 
 ## What opens
 
-1. The cursor's source line is open. In a heading, list item or quote that
+1. The cursor's source line is open, a blank one as an empty row. In a heading, list item or quote that
    is one source line, the marker (`##`, `-`, `>`) shows with it.
 2. In a paragraph written over several source lines, every line of the
    paragraph opens as written, and it joins and wraps again when the cursor
@@ -40,7 +40,7 @@ question in an agent's document needs no switch of views.
 3. In a fenced code block, front matter or HTML, the whole block opens.
 4. In a table, the cursor's cell opens and the rest stays drawn. Tab and
    Shift+Tab move between cells, and Enter to the row below. Typing `|`
-   writes `\|`.
+   writes `\|`. Rows and columns are added, moved and removed in Source.
 5. An image or a Mermaid diagram opens as its source with the picture still
    drawn below. The picture is drawn again when the cursor leaves.
 6. A selection opens only the line its moving end is on. Copy takes the
@@ -59,20 +59,24 @@ question in an agent's document needs no switch of views.
    text above it does not move.
 4. A line that opens to more rows than it had pushes the text below down.
 
-## Editing help
+## Editing
 
-1. Enter in a list item starts the next one with the same bullet, the next
+1. The open text is edited as plain text, as in Source. Enter splits a line
+   or adds one, Backspace at a line's start joins it to the line above, and
+   deleting a selection removes every line in it. What is typed is Markdown
+   source, formatted once the cursor leaves.
+2. Enter in a list item starts the next one with the same bullet, the next
    number or an unchecked box; on an empty item it ends the list. In a quote
    it continues the `>`.
-2. Tab and Shift+Tab in a list item indent and outdent it.
-3. Clicking a checkbox toggles it without moving the cursor. Space toggles it
-   when the cursor is on the marker.
-4. Bold and Italic act on the selection and remove the markers when they are
-   already there. They are in the palette and the context menu.
-5. Add comment here and Reply to comment insert a blockquote below the
-   cursor's block and leave the cursor in it, ready to type. Until text is
-   typed, Tab changes its label.
-6. Each of these is one undo step.
+3. Tab and Shift+Tab in a list item indent and outdent it.
+4. Clicking a checkbox toggles it without moving the cursor. Space toggles it
+   when the cursor is on the marker, and types a space elsewhere.
+5. Add comment here and Reply to comment, in the palette and the context menu,
+   insert a blockquote below the cursor's block and leave the cursor in it.
+   Its label is selected, and Tab changes it until text is typed.
+6. A new comment's label is `Decision:` in a file whose name contains
+   `questions`, and none elsewhere.
+7. Each of these is one undo step.
 
 ## Changes from outside
 
@@ -96,7 +100,8 @@ question in an agent's document needs no switch of views.
    lost, and the text byte for byte the same.
 3. Model tests click each kind of text and find the cursor on the character
    clicked, with wide characters, tabs and links.
-4. Model tests cover each item in Editing help and undo each in one step.
+4. Model tests cover each item in Editing, adding and deleting lines in every
+   kind of block, and undo each in one step.
 5. An end-to-end test opens a questions file on a temporary daemon, answers a
    question with Add comment here, saves, and finds the file changed only
    there.
