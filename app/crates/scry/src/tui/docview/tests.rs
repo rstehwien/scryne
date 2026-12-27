@@ -1018,6 +1018,55 @@ fn a_wide_preview_table_or_code_block_scrolls_sideways_on_its_own_while_prose_wr
     assert_eq!(app.docs()[&key].block_hscroll.len(), 2);
 }
 
+/// The wheel turned on through a wide table: its bar passing under the
+/// pointer neither stops the document nor moves the table sideways.
+#[test]
+fn the_wheel_scrolls_the_document_on_past_a_wide_tables_bar() {
+    use crossterm::event::MouseEventKind;
+    let text = format!(
+        "{}| Name | Value |\n| --- | --- |\n| a | {}TABLE |\n\n{}",
+        "Before.\n\n".repeat(30),
+        "x".repeat(250),
+        "After.\n\n".repeat(60)
+    );
+    for showing in [Cmd::ShowEdit, Cmd::ShowPreview] {
+        let mut app = coloured();
+        opened(&mut app, "/s/atlas/README.md", &text);
+        app.invoke(showing, target(&app, "/s/atlas/README.md"));
+        settle(&mut app);
+        let tab = tab_of(&app, "/s/atlas/README.md").unwrap();
+        let key = ("alpha".to_string(), "/s/atlas/README.md".to_string());
+        let top = |app: &App| app.docs()[&key].scroll(Presentation::Preview);
+        let bar = |app: &App| {
+            app.hits().iter().find_map(|(_, hit)| match hit {
+                Hit::Scrollbar { scrolls: Scrolls::Block(of, _), bar, thumb: false } if *of == tab => Some(*bar),
+                _ => None,
+            })
+        };
+        let mut turns = 0;
+        while bar(&app).is_none() {
+            app.scroll_document(&key, 3);
+            buffer(&mut app);
+            turns += 1;
+            assert!(turns < 60, "{showing:?}: no bar under the table");
+        }
+        let at = bar(&app).unwrap().track;
+        let before = top(&app);
+        mouse(&mut app, MouseEventKind::ScrollDown, (at.x + 3, at.y));
+        assert_eq!(top(&app), before + 3, "{showing:?}: the document scrolls");
+        assert!(app.docs()[&key].block_hscroll.is_empty(), "{showing:?}: the table stays");
+        buffer(&mut app);
+        let at = bar(&app).unwrap().track;
+        mouse(&mut app, MouseEventKind::ScrollUp, (at.x + 3, at.y));
+        assert_eq!(top(&app), before, "{showing:?}: and back");
+        // The horizontal wheel over the bar still moves the table.
+        buffer(&mut app);
+        let at = bar(&app).unwrap().track;
+        mouse(&mut app, MouseEventKind::ScrollRight, (at.x + 3, at.y));
+        assert_eq!((app.docs()[&key].block_hscroll.len(), top(&app)), (1, before), "{showing:?}");
+    }
+}
+
 /// 020 Phase 03: Preview and Diff move a cursor through the text they
 /// show and select as Source does.
 const SHOWN: &str = "# Notes\n\nSome **bold** text and a [link](x) here.\n\n- [ ] one\n- two\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\n![alt text](pic.png)\n\nLast.\n";

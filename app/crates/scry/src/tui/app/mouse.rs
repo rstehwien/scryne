@@ -578,6 +578,12 @@ impl App {
         self.hits.iter().rev().find(|(rect, _)| rect.contains((x, y).into())).map(|(_, hit)| hit.clone())
     }
 
+    /// The topmost recorded hit at a cell that is no scrollbar.
+    fn hit_under_bars(&self, x: u16, y: u16) -> Option<Hit> {
+        let under = |(rect, hit): &&(Rect, Hit)| rect.contains((x, y).into()) && !matches!(hit, Hit::Scrollbar { .. });
+        self.hits.iter().rev().find(under).map(|(_, hit)| hit.clone())
+    }
+
     /// Where a tab dropped at a cell would go: onto a group's strip, in
     /// among its tabs; into the right or bottom quarter of its content, a
     /// split; elsewhere in its content, into the group.
@@ -816,6 +822,13 @@ impl App {
             }
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
                 let delta = if event.kind == MouseEventKind::ScrollUp { -3 } else { 3 };
+                // A bar sideways has nothing up or down: the wheel is for
+                // the view it is drawn over, as a table's bar passes under
+                // the pointer.
+                let hit = match hit {
+                    Some(Hit::Scrollbar { bar, .. }) if bar.axis == Axis::Horizontal => self.hit_under_bars(x, y),
+                    hit => hit,
+                };
                 if let Some(effects) = self.wheel_to_program(hit.as_ref(), (event.column, event.row), delta < 0) {
                     return effects;
                 }

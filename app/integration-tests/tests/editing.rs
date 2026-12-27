@@ -242,6 +242,22 @@ fn a_long_markdown_line_is_read_whole_in_source_and_edited_as_one_line() {
     assert_eq!(std::fs::read_to_string(&readme).unwrap(), format!("{question} Yes.\n\nAfter.\n"));
 }
 
+/// The wheel over the bar under a wide table, where the table's text ends
+/// up as a document is scrolled: the document scrolls on to its end.
+#[test]
+fn the_wheel_over_a_wide_tables_bar_scrolls_the_document() {
+    let sandbox = Sandbox::new();
+    let readme = sandbox.alpha.work.join("atlas").join("README.md");
+    let table = format!("| Name | Value |\n| --- | --- |\n| cell | {} |", "x".repeat(250));
+    let text = format!("A fixture repository for the Scry TUI\n\n{table}\n\n{}The end.\n", "Between.\n\n".repeat(30));
+    std::fs::write(&readme, text).unwrap();
+    let tty = sandbox.started(120, 32);
+    open_readme(&tty);
+    let cell = tty.wait_for("cell").locate("cell");
+    tty.wheel((cell.0, cell.1 + 1), -30);
+    tty.wait_for("The end.");
+}
+
 /// Spec 024 acceptance 3 in the built `scry tui`: a click in a formatted
 /// paragraph opens its line as source where it was clicked, what is typed
 /// lands there, and Save changes those bytes of the file and no others.

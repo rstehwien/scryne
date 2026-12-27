@@ -324,6 +324,19 @@ neither scheduled nor approved.
   skipped and why (Fresh).
 - [ ] Candidate: Enter continues Markdown bullets, numbers and checkboxes in
   Source, as Edit does (Fresh).
+- [ ] Presentations that do not apply are left out or greyed. A Markdown file
+  with no changes shows Edit, Source and Diff alike, and a click on Diff only
+  says there is nothing to compare (developer, 2026-12-27).
+- [ ] Context menus: put the entries used most first, as Copy relative path,
+  and leave out those that do not apply; Show changes is listed disabled
+  (developer, 2026-12-27).
+- [ ] Dialogs keep the size they open at. Many, as New project and choosing a
+  folder, change size as their content does, which is distracting; the parts
+  that grow scroll inside a fixed area instead (developer, 2026-12-27).
+- [ ] Candidate: wrap text in the cells of a wide Markdown table, in Edit and
+  Preview, in place of scrolling the table sideways.
+- [ ] Markdown styling: code and comments do not stand out enough. They look
+  mostly like regular text with a bar beside it (developer, 2026-12-27).
 - [ ] Candidate: add, move and remove a table's rows and columns in Edit,
   which edits the text of cells only.
 - [ ] Candidate: Mermaid diagrams drawn as text, or in the theme's colours.
