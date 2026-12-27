@@ -1311,12 +1311,14 @@ impl App {
         let height = self.view_height(&key);
         if let Some(doc) = self.documents_mut().get_mut(&key) {
             // Laid out at another width, Edit keeps its top; at the same, as
-            // after typing, the cursor's row.
+            // after typing, the cursor's row, and so when a picture takes
+            // other rows than what stood in for it.
             let width = |doc: &Document| doc.rendered().map(|rendered| rendered.width);
             let (top, before) = (if editing { edit::top(doc) } else { None }, width(doc));
             let held = if editing && doc.anchor.is_none() { edit::held(doc, height) } else { None };
+            let pictured = matches!(done.what, For::Visual(_));
             let laid_out = doc.finished(done);
-            if laid_out
+            if (pictured || laid_out)
                 && width(doc) == before
                 && let Some(held) = held
             {

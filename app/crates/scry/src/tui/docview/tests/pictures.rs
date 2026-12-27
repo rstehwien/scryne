@@ -138,3 +138,39 @@ fn an_images_path_is_read_when_the_cursor_leaves_its_line_or_its_cell() {
         assert_eq!(pictured(&mut app), rows, "until the new one is there");
     }
 }
+
+/// A picture made after the cursor was placed below it, as a diagram on a
+/// slow machine is, moves no row in view, be it the cursor's or, once that is
+/// scrolled away, the text at the top.
+#[test]
+fn a_picture_that_comes_late_keeps_the_cursors_row_or_the_text_at_the_top() {
+    let lines = (1..=80).map(|n| format!("Line {n} here.")).collect::<Vec<_>>().join("\n\n");
+    for scrolled in [false, true] {
+        let mut app = edit(&format!("{DIAGRAM}\n{lines}"));
+        app.documents_mut().get_mut(&key()).unwrap().clear_pictures();
+        super::edit::go(&mut app, "Line 30 ");
+        draw(&mut app);
+        let jobs: Vec<render::Job> = app
+            .reconcile()
+            .into_iter()
+            .filter_map(|effect| match effect {
+                Effect::Render(job) => Some(*job),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(jobs.len(), 1, "the diagram's picture");
+        if scrolled {
+            let doc = app.documents_mut().get_mut(&key()).unwrap();
+            let top = doc.scroll(Presentation::Preview);
+            doc.set_scroll(Presentation::Preview, top + 60);
+        }
+        let before = view(&mut app);
+        assert_eq!(app.cursor().is_none(), scrolled);
+        for job in jobs {
+            let outcome = render::run(job.work, &job.cancel, &Limits::default());
+            app.rendered(Done { doc: job.doc, what: job.what, stamp: job.stamp, outcome });
+        }
+        assert_eq!(view(&mut app), before, "scrolled {scrolled}");
+        assert_eq!(app.cursor().is_none(), scrolled);
+    }
+}

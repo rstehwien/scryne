@@ -977,6 +977,12 @@ Found and not changed:
   is unchanged since before this branch's code. Fixed after this phase: it
   failed the same way once in 25 runs of `lifecycle.rs`, and now gives the
   script to `/bin/sh` without a file.
+- Found by CI after this phase, each fixed with a test that failed first:
+  inline code over a CRLF line break led to the whole of the code
+  (`inline_code_over_a_crlf_shows_its_bytes`), and a picture made after the
+  cursor was placed below it scrolled the cursor away
+  (`a_picture_that_comes_late_keeps_the_cursors_row_or_the_text_at_the_top`).
+  On CI `speed.rs` holds the blocks laid out, and only prints the times.
 
 Checks: every command in AGENTS.md "Verification" passes; `cargo test
 --workspace` has 1562 passed, none failed or ignored, in the second full run,
