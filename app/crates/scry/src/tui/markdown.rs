@@ -572,6 +572,7 @@ impl<'a> Layout<'a> {
         let ticks = written.bytes().take_while(|byte| *byte == b'`').count();
         let inner = range.start + ticks..range.end.saturating_sub(ticks).max(range.start + ticks);
         let written = self.text.get(inner.clone()).unwrap_or_default();
+        let code = without_doubled(code, written);
         // One blank at each end may be left out.
         let blank = line_break(written).or_else(|| written.starts_with(' ').then_some(1));
         let parts = [Some(0), blank].into_iter().flatten().find_map(|from| code_parts(code, written, from));
@@ -1073,6 +1074,17 @@ fn line_break(text: &str) -> Option<usize> {
     Some(text.len() - rest.trim_start_matches([' ', '\t', '>']).len())
 }
 
+/// Inline code's text without the blank more that the parser gives for a
+/// CRLF at either end: two for each, one of which it leaves out as for LF.
+fn without_doubled<'a>(code: &'a str, written: &str) -> &'a str {
+    if code.trim().is_empty() {
+        return code;
+    }
+    let code = code.strip_prefix(' ').filter(|_| written.starts_with("\r\n")).unwrap_or(code);
+    let ends = written.trim_end_matches([' ', '\t', '>']).ends_with("\r\n");
+    code.strip_suffix(' ').filter(|_| ends).unwrap_or(code)
+}
+
 /// The parts of inline code's text with the bytes of `written` each is
 /// from, `written` read from `from` on; none when it does not match.
 fn code_parts(code: &str, written: &str, from: usize) -> Option<Vec<(Range<usize>, Range<usize>)>> {
@@ -1080,6 +1092,7 @@ fn code_parts(code: &str, written: &str, from: usize) -> Option<Vec<(Range<usize
     let mut at = from;
     // The last part is not a line break, so text right after it joins it.
     let mut exact = false;
+    let mut returns = 0;
     for (index, c) in code.char_indices() {
         let mut rest = written.get(at..)?;
         // In a table a `|` is written `\|`.
@@ -1088,6 +1101,13 @@ fn code_parts(code: &str, written: &str, from: usize) -> Option<Vec<(Range<usize
             rest = &rest[1..];
         }
         let end = index + c.len_utf8();
+        // The parser gives a CRLF as two blanks: the first is not drawn, and
+        // the second is of both.
+        if c == ' ' && rest.starts_with("\r\n") && code[end..].starts_with(' ') {
+            returns = 1;
+            at += 1;
+            continue;
+        }
         if rest.starts_with(c) {
             match parts.last_mut() {
                 Some((shown, source)) if exact && source.end == at => {
@@ -1105,7 +1125,8 @@ fn code_parts(code: &str, written: &str, from: usize) -> Option<Vec<(Range<usize
             let kept = blanks(&code[end..], code[end..].trim_start_matches(' '));
             let indent = blanks(&rest[..size], rest[..size].trim_end_matches(' '));
             let size = size - kept.min(indent);
-            parts.push((index..end, at..at + size));
+            parts.push((index..end, at - returns..at + size));
+            returns = 0;
             at += size;
             exact = false;
         }
@@ -1640,6 +1661,38 @@ mod tests {
                 assert!(sourced.contains(&(code, code)), "{code} in {text:?}: {sourced:#?}");
             }
             assert!(!sourced.iter().any(|(_, source)| source.contains('`') && !text.contains("``")), "{sourced:#?}");
+        }
+    }
+
+    /// Inline code over a line break is drawn, and leads back to what is
+    /// written, the same whatever the file's line breaks are.
+    #[test]
+    fn inline_code_over_a_crlf_shows_its_bytes() {
+        for (text, parts) in [
+            ("a `one\ntwo` b\n", ["one", "two"]),
+            ("> a `one\n> two` b\n", ["one", "two"]),
+            ("- a `one\n      two` b\n", ["one", "two"]),
+            ("a `one  \ntwo` b\n", ["one", "two"]),
+            ("`\none\ntwo\n` b\n", ["one", "two"]),
+        ] {
+            let lines = |text: &str| -> Vec<String> {
+                let rendered = render(text, 40, &Styles::terminal(true));
+                rendered
+                    .pieces
+                    .iter()
+                    .filter_map(|piece| match piece {
+                        Piece::Line(line) => Some(line.text()),
+                        Piece::Visual(_) => None,
+                    })
+                    .collect()
+            };
+            let crlf = text.replace('\n', "\r\n");
+            assert_eq!(lines(&crlf), lines(text), "{crlf:?}");
+            let rendered = render(&crlf, 40, &Styles::terminal(true));
+            let sourced = sourced(&rendered, &crlf);
+            for part in parts {
+                assert!(sourced.contains(&(part, part)), "{part} in {crlf:?}: {sourced:#?}");
+            }
         }
     }
 
